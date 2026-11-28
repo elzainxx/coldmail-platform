@@ -68,6 +68,7 @@ INSERT INTO platform.m3_entitlements (user_id, enabled, changed_by) VALUES ({U1}
 INSERT INTO platform.suppressions (user_id, email, source) VALUES ({U1}, 'seed@example.com', 'manual');
 INSERT INTO platform.suppression_removals (user_id, email, source, entry_created_at) VALUES ({U1}, 'seed-removed@example.com', 'manual', now());
 INSERT INTO platform.admin_audit (admin_id, entry_type, action, target_type, target_id, reason) VALUES ({ADM}, 'action', 'roles-seed', 'user', 'x', 'seeding');
+INSERT INTO platform.impersonations (admin_id, user_id, reason, expires_at) VALUES ({ADM}, {U1}, 'roles seed', now() + interval '1 hour');
 INSERT INTO public.job_items (campaign_id, user_id, recipient_email, rendered_subject, rendered_body) VALUES ({U1}, {U1}, 'seed@example.com', 'subject', 'body');
 INSERT INTO platform.user_settings (user_id, vendor_fallback_opt_out) VALUES ({U1}, true);
 `

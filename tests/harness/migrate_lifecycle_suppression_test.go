@@ -125,6 +125,7 @@ func TestRunnerLifecycle_Down0022RefusesWhileTheHistoryHoldsARow(t *testing.T) {
 	// the control: a database where nobody removed anything lets the same down through, and what it built is gone
 	s2, admin2 := migratedScratch(t)
 	env2 := migEnv(s2.DSN, dir, map[string]string{"PLATFORM_MIGRATE_ALLOW_DOWN": "true"})
+	migRollBackAbove(t, admin2, env2, chain, at) // the runner rolls back highest-first: what the chain holds above 0022 (platform_0023 and later) goes first, as on the first database above
 	mustExit(t, runMigrator(t, env2, "down", "0022"), 0, "down 0022 with an empty history")
 	if got := appliedVersions(t, admin2); !sameStrings(got, chain[:at]) {
 		t.Fatalf("after the down 0022 that passed: applied = %v, want %v", got, chain[:at])

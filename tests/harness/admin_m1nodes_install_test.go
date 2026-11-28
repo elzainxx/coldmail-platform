@@ -20,7 +20,7 @@ import (
 // answer stops at 500, and that calling it writes nothing.
 //
 // THE NAME. Every test is TestM1LiveNodes_*: they need module 1 migrated and the install step run, so the db-tests workflow (which has no module 1) skips them by the prefix TestM1Live (tests/harness/run-db-tests.sh) and
-// the full harness runs and counts them; newM1nEnv FAILS, never skips, where module 1 or the function is not there (the same rule as TestM1LiveProvision_*). The Go half (the store and the HTTP layer) is proven in
+// the full harness runs and counts them; newAdminNodesEnv FAILS, never skips, where module 1 or the function is not there (the same rule as TestM1LiveProvision_*). The Go half (the store and the HTTP layer) is proven in
 // db-tests as TestAdmin_M1Nodes_* (admin_m1nodes_store_test.go) against a stand-in function with the SAME result columns, which TestM1LiveNodes_TheFunctionIsStableReadOnlyAndHasExactlyTheDocumentedColumns pins.
 //
 // Nothing here commits: every seed lives in a transaction that is rolled back when the test ends (the function is called inside that transaction, as platform_app, through SET LOCAL ROLE, so it sees the seeds). The
@@ -40,16 +40,16 @@ const m1nColumns = "node_id text, label text, status text, enabled boolean, port
 // m1nTables are the only tables the function may read.
 var m1nTables = []string{"node_audits", "node_warmup", "nodes"}
 
-type m1nEnv struct {
+type adminNodesEnv struct {
 	t   *testing.T
 	ctx context.Context
 }
 
-// newM1nEnv FAILS (never skips) when the live database has no module 1 nodes table or no function: these tests need the full harness, where run.sh migrated module 1 and ran db/install/postmodule1.sql.
-func newM1nEnv(t *testing.T) *m1nEnv {
+// newAdminNodesEnv FAILS (never skips) when the live database has no module 1 nodes table or no function: these tests need the full harness, where run.sh migrated module 1 and ran db/install/postmodule1.sql.
+func newAdminNodesEnv(t *testing.T) *adminNodesEnv {
 	t.Helper()
 	requireLiveMigrated(t)
-	e := &m1nEnv{t: t, ctx: testCtx(t)}
+	e := &adminNodesEnv{t: t, ctx: testCtx(t)}
 	var present, installed bool
 	if err := liveAdmin(t).QueryRow(e.ctx, "SELECT to_regclass('verify.nodes') IS NOT NULL AND to_regclass('verify.node_audits') IS NOT NULL AND to_regclass('verify.node_warmup') IS NOT NULL, to_regprocedure($1) IS NOT NULL", m1nFn).Scan(&present, &installed); err != nil {
 		t.Fatalf("cannot ask the live database whether module 1 and the function are there: %v", err)
@@ -64,10 +64,10 @@ func newM1nEnv(t *testing.T) *m1nEnv {
 }
 
 // rw is a read-write transaction on a superuser connection to the live database; it is rolled back when the test ends and nothing run in it is ever committed.
-func (e *m1nEnv) rw() pgx.Tx { return shapeRWTx(e.t, liveAdmin(e.t)) }
+func (e *adminNodesEnv) rw() pgx.Tx { return shapeRWTx(e.t, liveAdmin(e.t)) }
 
 // exec runs statements in the transaction, failing the test on the first error.
-func (e *m1nEnv) exec(tx pgx.Tx, what string, sql ...string) {
+func (e *adminNodesEnv) exec(tx pgx.Tx, what string, sql ...string) {
 	e.t.Helper()
 	for _, s := range sql {
 		if _, err := tx.Exec(e.ctx, s); err != nil {
@@ -111,7 +111,7 @@ func m1nAclProblems(ctx context.Context, q m1pQ) ([]string, error) {
 // (through anon, authenticated, service_role and verify_app, every role the image's default privileges could have reached) and the platform's own other roles cannot call it. The paired controls: the instrument says
 // TRUE for platform_app, and each breakage below (made in a rolled-back transaction as the superuser) is reported by name, so the checker can say no.
 func TestM1LiveNodes_ExecuteIsHeldByPlatformAppAndNobodyElse(t *testing.T) {
-	e := newM1nEnv(t)
+	e := newAdminNodesEnv(t)
 	live := liveAdmin(t)
 	v, err := m1nAclProblems(e.ctx, live)
 	if err != nil {
@@ -240,7 +240,7 @@ func m1nShapeProblems(ctx context.Context, q m1pQ) ([]string, error) {
 // and not create in it, and that verify_admin holds neither right on it after the install. Each breakage below, made in a rolled-back transaction, is reported by name: a SECURITY INVOKER function, a reset path, a
 // VOLATILE declaration (the read-only guarantee), another owner, a superuser owner, an overload, a body that deletes, a body that reads another table, a body that names base_url, and a result with an extra column.
 func TestM1LiveNodes_TheFunctionIsStableReadOnlyAndHasExactlyTheDocumentedColumns(t *testing.T) {
-	e := newM1nEnv(t)
+	e := newAdminNodesEnv(t)
 	live := liveAdmin(t)
 	v, err := m1nShapeProblems(e.ctx, live)
 	if err != nil {
@@ -294,7 +294,7 @@ func TestM1LiveNodes_TheFunctionIsStableReadOnlyAndHasExactlyTheDocumentedColumn
 // engine when it is called (SQLSTATE 0A000, "not allowed in a non-volatile function"), so the declaration the previous test pins is a wall and not a label. The paired control is the same function declared
 // VOLATILE, which writes its row: the refusal is the declaration's doing.
 func TestM1LiveNodes_AStableFunctionCannotWriteTheEngineRefusesIt(t *testing.T) {
-	e := newM1nEnv(t)
+	e := newAdminNodesEnv(t)
 	mk := func(volatility string) pgx.Tx {
 		tx := e.rw()
 		e.exec(tx, "the probe", "CREATE TEMP TABLE m1n_probe (x int)",
@@ -320,8 +320,8 @@ func TestM1LiveNodes_AStableFunctionCannotWriteTheEngineRefusesIt(t *testing.T) 
 
 // ---- what it returns ----
 
-// m1nRow is one row of the function as the test reads it (its own scan, not the platform's).
-type m1nRow struct {
+// adminNodeRow is one row of the function as the test reads it (its own scan, not the platform's).
+type adminNodeRow struct {
 	ID             string
 	Label          *string
 	Status         string
@@ -344,7 +344,7 @@ const m1nSelect = `SELECT node_id, label, status, enabled, port25_open, created_
 	warmup_window_start, warmup_count, warmup_cap, warmup_updated_at, warmup_current, last_audit_failed IS NULL FROM platform.m1_nodes()`
 
 // asApp runs the function as platform_app inside the transaction (SET LOCAL ROLE, proven to have switched) and returns every row, in the function's own order.
-func (e *m1nEnv) asApp(tx pgx.Tx, where string) []m1nRow {
+func (e *adminNodesEnv) asApp(tx pgx.Tx, where string) []adminNodeRow {
 	e.t.Helper()
 	e.exec(tx, "switch to platform_app", "SET LOCAL ROLE platform_app")
 	defer e.exec(tx, "switch back", "RESET ROLE")
@@ -357,9 +357,9 @@ func (e *m1nEnv) asApp(tx pgx.Tx, where string) []m1nRow {
 		e.t.Fatalf("platform.m1_nodes() as platform_app: %v", err)
 	}
 	defer rows.Close()
-	var out []m1nRow
+	var out []adminNodeRow
 	for rows.Next() {
-		var r m1nRow
+		var r adminNodeRow
 		if err := rows.Scan(&r.ID, &r.Label, &r.Status, &r.Enabled, &r.Port25, &r.Created, &r.Registered, &r.Promoted, &r.AuditAt, &r.AuditGreen, &r.Failed,
 			&r.WhStart, &r.WhCount, &r.WhCap, &r.WhUpdated, &r.WhCurrent, &r.FailedNull); err != nil {
 			e.t.Fatalf("scan: %v", err)
@@ -375,7 +375,7 @@ func (e *m1nEnv) asApp(tx pgx.Tx, where string) []m1nRow {
 // seed writes five nodes of module 1's real tables, as the superuser, in the transaction. Their base URLs and warnings carry strings that must never come back. The audits are inserted so that the NEWEST by audit
 // time is the last inserted for some nodes and the FIRST for another (so the function cannot be picking "the last row written"), and every created_at is the same instant (one transaction), so only audited_at
 // can order them.
-func (e *m1nEnv) seed(tx pgx.Tx) {
+func (e *adminNodesEnv) seed(tx pgx.Tx) {
 	e.t.Helper()
 	today := "(date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')"
 	e.exec(tx, "seed the nodes", `INSERT INTO verify.nodes (id, label, base_url, enabled, status, port25_open, registered_at, promoted_by_audit_id) VALUES
@@ -405,7 +405,7 @@ func m1nP[T any](p *T) string {
 	return fmt.Sprint(*p)
 }
 
-func (r m1nRow) text() string {
+func (r adminNodeRow) text() string {
 	return fmt.Sprintf("%s|%s|%s|%v|%s|%v|%s|%v|%s|%s|%v(null %v)|%s|%s|%s|%s|%s", r.ID, m1nP(r.Label), r.Status, r.Enabled, m1nP(r.Port25), r.Created, m1nP(r.Registered), r.Promoted,
 		m1nP(r.AuditAt), m1nP(r.AuditGreen), r.Failed, r.FailedNull, m1nP(r.WhStart), m1nP(r.WhCount), m1nP(r.WhCap), m1nP(r.WhUpdated), m1nP(r.WhCurrent))
 }
@@ -415,7 +415,7 @@ func (r m1nRow) text() string {
 // words (an unknown key as "other", never its text), the NEWEST warm-up window with whether it is today's, and NULLs for what module 1 never recorded. No node's base URL, credential, token, host IP or audit text
 // appears anywhere in the rows. The paired controls: the same strings ARE in the tables (the filter could have caught a leak), and a node with nothing recorded shows nothing.
 func TestM1LiveNodes_TheViewShowsEachNodeWithItsLatestAuditAndNewestWindowAndNothingSecret(t *testing.T) {
-	e := newM1nEnv(t)
+	e := newAdminNodesEnv(t)
 	tx := e.rw()
 	e.seed(tx)
 
@@ -428,7 +428,7 @@ func TestM1LiveNodes_TheViewShowsEachNodeWithItsLatestAuditAndNewestWindowAndNot
 	}
 
 	all := e.asApp(tx, "")
-	mine := map[string]m1nRow{}
+	mine := map[string]adminNodeRow{}
 	var order []string
 	var ids []string
 	for _, r := range all {
@@ -497,7 +497,7 @@ func TestM1LiveNodes_TheViewShowsEachNodeWithItsLatestAuditAndNewestWindowAndNot
 // TestM1LiveNodes_AnEmptyTableGivesAnEmptyResultAndTheAnswerStopsAt500: with module 1's node table emptied (inside the rolled-back transaction) the function returns no rows; one node returns one row; 501 nodes return
 // exactly 500, the first 500 by node id, so the one with the greatest id is the one left out. The paired controls are the counts on both sides of each step (0, 1, 500), which show the instrument moving.
 func TestM1LiveNodes_AnEmptyTableGivesAnEmptyResultAndTheAnswerStopsAt500(t *testing.T) {
-	e := newM1nEnv(t)
+	e := newAdminNodesEnv(t)
 	tx := e.rw()
 	e.exec(tx, "empty module 1's node tables", "DELETE FROM verify.node_warmup", "DELETE FROM verify.node_audits", "DELETE FROM verify.nodes")
 	if rows := e.asApp(tx, ""); len(rows) != 0 {
@@ -526,7 +526,7 @@ func TestM1LiveNodes_AnEmptyTableGivesAnEmptyResultAndTheAnswerStopsAt500(t *tes
 // transaction that wrote anything would have; the seeded rows read back unchanged after the call. The paired control: a write of the test's own in a transaction of the same kind DOES assign one, so the
 // instrument can see a write.
 func TestM1LiveNodes_CallingTheFunctionWritesNothing(t *testing.T) {
-	e := newM1nEnv(t)
+	e := newAdminNodesEnv(t)
 	digest := func(tx pgx.Tx) string {
 		var d string
 		if err := tx.QueryRow(e.ctx, `SELECT md5((SELECT COALESCE(string_agg(n::text, '|' ORDER BY n.id), '') FROM verify.nodes n)

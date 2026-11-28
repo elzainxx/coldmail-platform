@@ -535,8 +535,8 @@ func checkNoDestructivePrivileges(ctx context.Context, q querier, tables []strin
 	return v, nil
 }
 
-// functionExecuteAllowed names, per function of schema platform (name and argument types, as functionKey writes them), the roles other than the owner that MAY hold EXECUTE on it directly. It holds TWO entries
-// since platform_0013: platform.job_transition(uuid, text, text, uuid, text) (platform_0011), the one sanctioned way to move a job, and platform.set_unit_reachable(text, boolean, text), the one writer of a unit's
+// functionExecuteAllowed names, per function of schema platform (name and argument types, as functionKey writes them), the roles other than the owner that MAY hold EXECUTE on it directly. It holds THREE entries
+// since platform_0023 (TWO since platform_0013): platform.job_transition(uuid, text, text, uuid, text) (platform_0011), the one sanctioned way to move a job, and platform.set_unit_reachable(text, boolean, text), the one writer of a unit's
 // reachable flag, which platform_app (the service) executes; before them the declaration was EMPTY (platform_0004
 // made the callers of require_active_admin SECURITY DEFINER instead of granting it). The grant is ALLOWED here and never required by this checker; that platform_app CAN call it and platform_admin cannot is
 // proven by behaviour (TestJobLifecycle_ThePrivilegesOfTheLifecycle).
@@ -549,6 +549,10 @@ var functionExecuteAllowed = map[string][]string{
 	"job_transition(uuid, text, text, uuid, text)": {"platform_app"},
 	// platform_0013: the only writer of unit_costs.reachable (SECURITY DEFINER: platform_app holds no UPDATE on that column), which the service runs at start-up and on every engine pass
 	"set_unit_reachable(text, boolean, text)": {"platform_app"},
+	// platform_0023 (Phase 7 C7): the closer of the impersonations whose end has passed (closes the row and writes its one `impersonation.end` audit row, SECURITY DEFINER). The migration grants EXECUTE to platform_app
+	// ON PURPOSE and to nobody else (REVOKE ALL FROM PUBLIC, then GRANT EXECUTE ... TO platform_app): the service calls it from the admin store (start, end, current, a stale header) and from the periodic sweep. The grant is
+	// allowed here and never required; that platform_admin cannot call it is proven by behaviour (admin_impersonation_table_test.go, TheClosingFunctionIsTheApplicationsAndNobodyElses).
+	"impersonation_close_expired(uuid)": {"platform_app"},
 }
 
 // functionGrantsFloor is the fewest functions schema platform holds since platform_0011: reject_mutation, jobs_guard, unit_costs_guard, unit_costs_record_history, ledger_apply_to_balance (the

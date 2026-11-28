@@ -345,13 +345,30 @@ func TestAdmin_ImpersonationSweepNoWriteRouteOfTheUserAPIChangesAnythingUnderAWi
 		t.Fatalf("the API has %d write routes: the instrument matched (almost) nothing", len(writes))
 	}
 
-	sent := int64(0)
+	// every request that REACHES the middleware with a valid header is counted, whatever the handler then says (a write refused as read-only, a 503 of module 3, an audit step): decision 12, `requests` is what the window
+	// was asked. A request the mux answers (a path no route serves: here the two routes of the account service, which this harness does not wire) never reaches the middleware and is not counted. The count is checked
+	// request by request, so a route that was not counted is named.
+	counted := func() int64 { return e.int("SELECT requests FROM platform.impersonations WHERE id = $1", im.ID) }
+	reached, sent := int64(0), int64(0)
+	var uncounted []string
+	count := func(route string, before int64, mounted bool) {
+		sent++
+		want := before
+		if mounted {
+			want++
+			reached++
+		}
+		if got := counted(); got != want {
+			uncounted = append(uncounted, fmt.Sprintf("%s (counted %d, want %d)", route, got-before, want-before))
+		}
+	}
 	for _, s := range specs {
 		impCleanup(e)
 		rq := s.prep(e)
 		before := impSnapshot(e.mnyEnv)
+		cBefore := counted()
 		r := e.call(tok, im.ID, s.method(), rq.path, rq.ctype, rq.body, rq.hdr...)
-		sent++
+		count(s.route, cBefore, true)
 		if r.Status != 403 || !bytes.Contains(r.Body, []byte(`"impersonation_read_only"`)) {
 			t.Errorf("%s under the window: %s, want 403 impersonation_read_only", s.route, impWhy(r))
 		}
@@ -367,8 +384,9 @@ func TestAdmin_ImpersonationSweepNoWriteRouteOfTheUserAPIChangesAnythingUnderAWi
 		path := strings.ReplaceAll(strings.SplitN(route, " ", 2)[1], "{id}", job.ID)
 		before := impSnapshot(e.mnyEnv)
 		auditBefore := e.int("SELECT count(*) FROM platform.admin_audit")
+		cBefore := counted()
 		r := e.call(tok, im.ID, "GET", path, "", nil)
-		sent++
+		count(route, cBefore, !notMounted[route])
 		want := 200
 		switch {
 		case notMounted[route]:
@@ -397,9 +415,12 @@ func TestAdmin_ImpersonationSweepNoWriteRouteOfTheUserAPIChangesAnythingUnderAWi
 	if servedReads < 6 {
 		t.Fatalf("%d read routes were served: the instrument matched (almost) nothing", servedReads)
 	}
-	// the window counted every request that carried the header, the refused writes included
-	if got := e.int("SELECT requests FROM platform.impersonations WHERE id = $1", im.ID); got != sent {
-		t.Fatalf("the window counted %d request(s), the sweep sent %d", got, sent)
+	// the window counted every request that reached the middleware with the header, the refused writes included, and only those
+	if len(uncounted) != 0 {
+		t.Errorf("the window did not count as it should for %d request(s): %s", len(uncounted), strings.Join(uncounted, "; "))
+	}
+	if got := counted(); got != reached || reached != sent-int64(len(notMounted)) {
+		t.Fatalf("the window counted %d request(s); the sweep sent %d, of which %d reached the middleware (the routes the mux answers by itself: %v)", got, sent, reached, notMounted)
 	}
 
 	// the control: the very same requests without the header, as the customer, are served and change the database (or say why they cannot)

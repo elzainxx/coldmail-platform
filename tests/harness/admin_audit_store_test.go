@@ -251,7 +251,8 @@ func TestAdminAudit_ExportRecordsItselfFirstAndStreamsEveryMatchingRowAPageAtATi
 	// 1200 rows of one action: more than two pages of the export
 	e.exec(`INSERT INTO platform.admin_audit (admin_id, entry_type, action, target_type, target_id, reason)
 		SELECT $1, 'action', 'test.bulk', 'bulk', g::text, 'bulk row ' || g::text FROM generate_series(1, 1200) g`, mnyAdminA)
-	wantBulk := e.rows("SELECT id::text FROM platform.admin_audit WHERE action = 'test.bulk' ORDER BY id DESC")
+	// the ORDER BY names the TABLE's column (a.id): a bare `ORDER BY id` beside `SELECT id::text` sorts by the output column, which is TEXT ("999" before "1207")
+	wantBulk := e.rows("SELECT a.id::text AS id_text FROM platform.admin_audit a WHERE a.action = 'test.bulk' ORDER BY a.id DESC")
 	if len(wantBulk) != 1200 {
 		t.Fatalf("fixture: %d bulk rows", len(wantBulk))
 	}
@@ -287,8 +288,8 @@ func TestAdminAudit_ExportRecordsItselfFirstAndStreamsEveryMatchingRowAPageAtATi
 	if openInFn != 0 {
 		t.Errorf("%d transaction(s) were open on the platform's pool while a row was handed to the client", openInFn)
 	}
-	if !reflect.DeepEqual(got, wantBulk) {
-		t.Fatalf("the export streamed %d rows (first %v), want the 1200 bulk rows newest first with none skipped or repeated across the pages", len(got), aduFirstN(got, 3))
+	if i, g, w := aduFirstDiff(got, wantBulk); i >= 0 {
+		t.Fatalf("the export streamed %d rows, want the %d bulk rows newest first with none skipped or repeated across the pages: the first difference is at index %d, got %q, want %q (first three got %v, want %v)", len(got), len(wantBulk), i, g, w, aduFirstN(got, 3), aduFirstN(wantBulk, 3))
 	}
 	if exportRows() != 1 {
 		t.Fatalf("%d export rows after one export, want 1", exportRows())
@@ -394,5 +395,113 @@ func TestAdminAudit_NoRoleThePlatformUsesCanChangeOrDeleteARow(t *testing.T) {
 	}
 	if n := e.int("SELECT count(*) FROM platform.admin_audit WHERE reason = 'the control'"); n != 1 {
 		t.Fatalf("the control row is %d times in the log after the refusals, want 1", n)
+	}
+}
+
+// aduFirstDiff is the first index at which two lists differ (-1 when they are equal, with the lengths counted), and the two values there ("<end>" past the end of the shorter).
+func aduFirstDiff(got, want []string) (int, string, string) {
+	for i := 0; i < len(got) || i < len(want); i++ {
+		g, w := "<end>", "<end>"
+		if i < len(got) {
+			g = got[i]
+		}
+		if i < len(want) {
+			w = want[i]
+		}
+		if g != w {
+			return i, g, w
+		}
+	}
+	return -1, "", ""
+}
+
+// TestAdminAudit_PagingKeysOnTheRowIdAloneSoRowsThatShareACreatedAtSpanAPageBoundaryWhole: the search and the export order by the row id and compare the cursor with it (never created_at, which many rows
+// share: one INSERT ... SELECT gives all its rows the instant of its transaction), so a page boundary inside a run of rows with ONE created_at neither skips nor repeats a row, and a log whose created_at runs
+// against its ids (the instants are the writers' to set) is still walked by id.
+func TestAdminAudit_PagingKeysOnTheRowIdAloneSoRowsThatShareACreatedAtSpanAPageBoundaryWhole(t *testing.T) {
+	e := newAduEnv(t)
+	ctx := testCtx(t)
+	// 130 rows of one action from ONE statement: one created_at; limits 50 and 7 put the page boundaries in the middle of the run
+	e.exec(`INSERT INTO platform.admin_audit (admin_id, entry_type, action, target_type, target_id, reason)
+		SELECT $1, 'action', 'test.tied', 'tied', g::text, 'tied row ' || g::text FROM generate_series(1, 130) g`, mnyAdminA)
+	// 60 rows whose created_at runs AGAINST their ids (the later the id, the older the instant)
+	e.exec(`INSERT INTO platform.admin_audit (admin_id, entry_type, action, target_type, target_id, reason, created_at)
+		SELECT $1, 'action', 'test.reversed', 'reversed', g::text, 'reversed row ' || g::text, now() - g * interval '1 minute' FROM generate_series(1, 60) g`, mnyAdminA)
+	want := func(action string) []string {
+		return e.rows("SELECT a.id::text AS id_text FROM platform.admin_audit a WHERE a.action = $1 ORDER BY a.id DESC", action)
+	}
+	if n := e.int("SELECT count(DISTINCT created_at) FROM platform.admin_audit WHERE action = 'test.tied'"); n != 1 {
+		t.Fatalf("fixture: the tied rows have %d created_at values, want 1", n)
+	}
+	for _, c := range []struct {
+		action string
+		n      int
+	}{{"test.tied", 130}, {"test.reversed", 60}} {
+		w := want(c.action)
+		if len(w) != c.n {
+			t.Fatalf("fixture: %d rows of %s", len(w), c.action)
+		}
+		for _, limit := range []int{1, 7, 50, 65, 129, 130, 200} {
+			var got []string
+			cursor, pages := "", 0
+			for {
+				es, next, err := e.st.SearchAudit(ctx, mnyAdminA, admin.AuditFilter{Action: c.action}, cursor, limit)
+				if err != nil {
+					t.Fatalf("%s, limit %d, page %d: %v", c.action, limit, pages+1, err)
+				}
+				for _, x := range es {
+					got = append(got, fmt.Sprint(x.ID))
+				}
+				pages++
+				if next == "" {
+					break
+				}
+				if len(es) != limit || pages > 200 {
+					t.Fatalf("%s, limit %d: a page of %d rows has a next cursor, or the walk does not end", c.action, limit, len(es))
+				}
+				cursor = next
+			}
+			if i, g, wv := aduFirstDiff(got, w); i >= 0 {
+				t.Fatalf("%s, limit %d: the walk returned %d rows, want %d in id order; the first difference is at index %d, got %q, want %q", c.action, limit, len(got), len(w), i, g, wv)
+			}
+			if wantPages := (c.n + limit - 1) / limit; pages != wantPages {
+				t.Errorf("%s, limit %d: %d pages, want %d", c.action, limit, pages, wantPages)
+			}
+		}
+		// the export walks the same rows (its page is 500: the run is one page, so the boundary case is the search's; the export's own 1200-row case is above)
+		var got []string
+		if err := e.st.ExportAudit(ctx, mnyAdminA, admin.AuditFilter{Action: c.action}, func(x admin.AuditEntry) error {
+			got = append(got, fmt.Sprint(x.ID))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if i, g, wv := aduFirstDiff(got, w); i >= 0 {
+			t.Fatalf("%s: the export differs from the id order at index %d, got %q, want %q", c.action, i, g, wv)
+		}
+	}
+	// the control of the oracle: the reversed rows really are in the opposite order of their created_at, so a keyset on created_at would have been told apart
+	if n := e.int("SELECT count(*) FROM platform.admin_audit a JOIN platform.admin_audit b ON b.action = a.action AND b.id > a.id WHERE a.action = 'test.reversed' AND b.created_at < a.created_at"); n == 0 {
+		t.Fatal("control: the reversed fixture has no row whose created_at runs against its id")
+	}
+	// a window that cuts the tied run (from = its instant, inclusive) keeps the whole run, whatever the page size
+	var from time.Time
+	if err := e.admin.QueryRow(ctx, "SELECT created_at FROM platform.admin_audit WHERE action = 'test.tied' LIMIT 1").Scan(&from); err != nil {
+		t.Fatal(err)
+	}
+	cursor, n := "", 0
+	for {
+		es, next, err := e.st.SearchAudit(ctx, mnyAdminA, admin.AuditFilter{Action: "test.tied", From: &from}, cursor, 33)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n += len(es)
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	if n != 130 {
+		t.Fatalf("a window that starts at the tied instant (inclusive) paged to %d of the 130 tied rows", n)
 	}
 }

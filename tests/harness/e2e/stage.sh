@@ -13,10 +13,14 @@
 # tests/floors-harness.txt (its floor is E2E_MIN_TESTS below, asserted by this stage on the report the run itself wrote).
 #
 # What is here, in the order run.sh calls it:
-#   e2e_mint          stage 2: the unsubscribe secret, the anon key and the service-role key (HS256, signed with GoTrue's secret by tests/harness/e2e/jwt.mjs) and the test users' passwords, minted, masked BEFORE anything
-#                     uses them; two lines appended mode 600 to the env file (H_E2E_UNSUBSCRIBE_SECRET, H_E2E_ANON_KEY); the rest stays in shell variables; none printed
+#   e2e_mint          stage 2: the unsubscribe secret, the anon key and the service-role key (HS256, signed with GoTrue's secret by tests/harness/e2e/jwt.mjs) and the passwords of the test users and of the administrators,
+#                     minted, masked BEFORE anything uses them; three lines appended mode 600 to the env file (H_E2E_UNSUBSCRIBE_SECRET, H_E2E_ANON_KEY and, since Phase 7, H_E2E_SERVICE_KEY: the platform is given the
+#                     service-role key for the console's invite); the passwords stay in shell variables; none printed
+#   e2e_mint_canary   (Phase 7, chunk C13, specs part 4) called by e2e_users: the ONE canary SMTP password of the break-glass specs, masked, given to no container, written to the fixtures file as `breakglassCanary`;
+#                     after the run e2e_run_tests (the run's own output), e2e_secret_leak (e2e_canary_scan: the logs of the platform, the edge, module 3, its workers and GoTrue) and the artifact scan look for it
 #   e2e_pull          stage 3: the two digest-pinned images (nginx, Playwright) are pulled, so a runner that cannot pull THAT digest is red before the migrations spend minutes
-#   e2e_scope_run     H_SCOPE=e2e, after stage 4b: E1 the web app built, E2 GoTrue, E3 module 1, E4 module 2, E5 module 3, E6 the platform and the TLS edge, E7 the users, E8 the browser, E9 the evidence; ends the run
+#   e2e_scope_run     H_SCOPE=e2e, after stage 4b: E1 the web app built, E2 GoTrue and its mail sink (e2e_mail: a real invite sent through GoTrue and read back), E3 module 1 (and its two node rows, e2e_m1_nodes), E4 module 2,
+#                     E5 module 3, E6 the platform and the TLS edge, E7 the users and the administrators (e2e_admins), E8 the browser, E9 the evidence; ends the run
 # Nothing here prints a credential: no `set -x`, no environment dump; a failing check names a file, a status and a number, never a value; the minted values are never on a command line but a container's own.
 
 E2E_STAGE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,10 +32,21 @@ E2E_SINK_SMTP_PORT=1025
 E2E_M3_SINK_HOST="10.smtp-ctl.example.test"      # the sink's alias module 3's accounts name (docker-compose.yml): private-looking, below the From domain example.test of tests/harness/m3adapter/m3dns.json
 E2E_USER_TAGS=(a b c s)                          # a, b: signed-in users (b is the other user of the cross-user specs); c: the invitee of the browser's invite flow; s: a user with no credits, no entitlement, no sending account
 E2E_FUNDED_TAGS="a b c"                          # the users who hold credits at modules 1 and 2, an entitlement at module 3 and a sending account at module 2
+# THE ADMINISTRATORS (Phase 7; web/e2e/support/admin.ts describes how a spec uses each): a, b: active, they enrol the second step (a through the screen, b through the platform's route, as the reader of the audit log);
+# nomfa: active and NEVER enrols a factor (an aal1 session must be refused); disabled: its platform.admins row carries disabled_at (it is refused everywhere as a non-admin). NO TOTP factor is made by the stage.
+E2E_ADMIN_TAGS=(a b nomfa disabled)
+e2e_admin_name() { case "$1" in a) echo "E2E Admin A";; b) echo "E2E Admin B";; nomfa) echo "E2E Admin NoMfa";; disabled) echo "E2E Admin Disabled";; *) echo "E2E Admin $1";; esac; }
+e2e_admin_state() { if [ "$1" = disabled ]; then echo disabled; else echo active; fi; }
+e2e_admin_mfa() { if [ "$1" = nomfa ]; then echo never; else echo enrol; fi; }
+# module 1's two node rows (the console's read-only view reads them through platform.m1_nodes(), db/install/postmodule1.sql): ids and the audit rows' uuids are fixed so that the selftest and the specs can name them
+E2E_M1_NODE_ACTIVE="e2e-node-active"; E2E_M1_NODE_QUARANTINED="e2e-node-quarantined"
 E2E_CREDITS=400000                               # per metered module and funded user, through the ledger
 E2E_MIN_TESTS="${E2E_MIN_TESTS:-38}"             # the floor of this scope: the lead raises it as the screens' specs land (web/e2e/README.md); the smoke spec holds ten tests
 E2E_MIN_SHOTS="${E2E_MIN_SHOTS:-100}"              # pictures the run must have left in E2E_SHOTS_DIR (the smoke spec takes one: the helper is proven; the screens' specs take one per main screen)
 E2E_UNSUB=""; E2E_ANON=""; E2E_SERVICE=""        # set by e2e_mint (only the shell's copies: the leak scans look for them)
+E2E_BG_CANARY=""                                 # set by e2e_mint_canary (Phase 7, chunk C13, specs part 4): the one canary SMTP password of the break-glass specs; the leak scans look for it too
+# the logs the canary scan reads after the run (the brief of the break-glass specs: the platform, the TLS edge, module 3 with its three workers and GoTrue); the browser run's own output is read by e2e_run_tests
+E2E_CANARY_LOGS=(e2e-platform e2e-edge m3 m3-worker m3-worker-2 m3-worker-3 gotrue)
 # the global dials of module 2 for the scope (tests/harness/jobscenario/send.go m2Dials, and why): two failed attempts end a job, a one-second retry ladder, no pause between sends, one lane per user, a 250 ms tick
 E2E_M2_DIALS=(
   'job_max_failed_attempts|2'
@@ -53,7 +68,7 @@ E2E_M3_DIALS=(
 # a compact JWT (both of the first two segments are JSON objects, so both start with eyJ): the service logs and the runner's own log hold none
 E2E_JWT_SHAPE='eyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}'
 # the services of the scope, for the exposure check and the leak scan (every one that has a log worth reading; e2e-runner is a one-off container and is removed when it ends)
-E2E_SERVICES=(postgres gotrue m1j jobsdns zbstub m2 m2-worker m3 m3-worker m3-worker-2 m3-worker-3 smtp-ctl smtp-sink m3dns e2e-platform e2e-edge)
+E2E_SERVICES=(postgres gotrue e2e-mail m1j jobsdns zbstub m2 m2-worker m3 m3-worker m3-worker-2 m3-worker-3 smtp-ctl smtp-sink m3dns e2e-platform e2e-edge)
 
 e2e_enforces_modes() { [ "$(uname -s)" = Linux ]; }       # a Windows or macOS bind mount does not keep file modes: only Linux is asked
 e2e_mode_of() { stat -c '%a' "$1" 2>/dev/null; }
@@ -72,11 +87,22 @@ e2e_json_get() {
 }
 
 # ── stage 2: secrets ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-# Called right AFTER gotrue_mint (the anon and service-role keys are signed with GoTrue's secret): it mints, masks, then appends two lines to the env file (written under umask 077, so mode 600, checked where the
-# host keeps modes). The anon key reaches the platform (it hands it to every visitor in /config.json: public by design) and the runner; the service-role key stays in the stage (it calls GoTrue's admin routes
-# with it); the passwords stay in the stage and in the fixtures file (mode 600).
+# Called right AFTER gotrue_mint (the anon and service-role keys are signed with GoTrue's secret): it mints, masks, then appends three lines to the env file (written under umask 077, so mode 600, checked where the
+# host keeps modes). The anon key reaches the platform (public by design: since Phase 7 only the service uses it, as the apikey of its calls to GoTrue) and the runner; the service-role key is called GoTrue's admin routes
+# with by the stage, and is given to the PLATFORM (PLATFORM_GOTRUE_SERVICE_KEY: the console's invite) and to nothing else; the passwords stay in the stage and in the fixtures file (mode 600).
+# e2e_mint_pw <variable> <whose>: one 24-character hexadecimal password, different from every other this mint made (`seen` is e2e_mint's: bash scopes dynamically), masked BEFORE it is stored in the variable
+e2e_mint_pw() {
+  local p
+  p="$(openssl rand -hex 12)"
+  [ "${#p}" = 24 ] || die "could not mint the password of $2 (openssl rand printed ${#p} characters, want 24)"
+  case " $seen " in *" $p "*) die "two of the e2e logins were given the same password";; esac
+  seen="$seen $p"
+  mask "$p"
+  printf -v "$1" '%s' "$p"
+}
+
 e2e_mint() {
-  local u m other tag p anon svc seen=""
+  local u m other tag anon svc seen=""
   [ -n "${GT_JWT_SECRET:-}" ] || die "GoTrue's JWT secret was not minted: e2e_mint runs after gotrue_mint (the anon key and the service-role key are signed with it)"
   u="$(openssl rand -hex 32)"
   [ "${#u}" = 64 ] || die "could not mint the e2e scope's unsubscribe secret (openssl rand printed ${#u} characters, want 64)"
@@ -90,29 +116,39 @@ e2e_mint() {
   printf '%s\n' "$anon" | grep -qE "^$E2E_JWT_SHAPE\$" || die "the anon key is not a compact token of three segments"
   printf '%s\n' "$svc" | grep -qE "^$E2E_JWT_SHAPE\$" || die "the service-role key is not a compact token of three segments"
   [ "$anon" != "$svc" ] || die "the anon key and the service-role key are the same token"
-  for tag in "${E2E_USER_TAGS[@]}"; do
-    p="$(openssl rand -hex 12)"
-    [ "${#p}" = 24 ] || die "could not mint the password of the e2e user $tag (openssl rand printed ${#p} characters, want 24)"
-    case " $seen " in *" $p "*) die "two of the e2e users were given the same password";; esac
-    seen="$seen $p"
-    mask "$p"
-    printf -v "E2E_PW_$tag" '%s' "$p"
-  done
+  for tag in "${E2E_USER_TAGS[@]}"; do e2e_mint_pw "E2E_PW_$tag" "the e2e user $tag"; done
+  for tag in "${E2E_ADMIN_TAGS[@]}"; do e2e_mint_pw "E2E_ADMIN_PW_$tag" "the e2e administrator $tag"; done
   [ -f "$WORK/harness.env" ] || die "the env file is missing: e2e_mint runs after run.sh wrote it"
   if e2e_enforces_modes; then
     m="$(e2e_mode_of "$WORK/harness.env")"
     [ "$m" = 600 ] || die "the env file $WORK/harness.env is mode ${m:-unknown}, expected 600: it holds this run's secrets"
   fi
-  ( umask 077; { echo "H_E2E_UNSUBSCRIBE_SECRET=$u"; echo "H_E2E_ANON_KEY=$anon"; } >> "$WORK/harness.env" ) || die "could not append the e2e scope's secrets to the env file"
+  ( umask 077; { echo "H_E2E_UNSUBSCRIBE_SECRET=$u"; echo "H_E2E_ANON_KEY=$anon"; echo "H_E2E_SERVICE_KEY=$svc"; } >> "$WORK/harness.env" ) || die "could not append the e2e scope's secrets to the env file"
   E2E_UNSUB="$u"; E2E_ANON="$anon"; E2E_SERVICE="$svc"
-  echo "  minted for the e2e scope: 1 unsubscribe secret (32 random bytes in hex), the anon key and the service-role key (HS256, signed with GoTrue's secret), ${#E2E_USER_TAGS[@]} test-user passwords — masked, none printed"
+  echo "  minted for the e2e scope: 1 unsubscribe secret (32 random bytes in hex), the anon key and the service-role key (HS256, signed with GoTrue's secret; the platform is given the second, the browser's container only the first), ${#E2E_USER_TAGS[@]} test-user and ${#E2E_ADMIN_TAGS[@]} administrator passwords — masked, none printed"
+}
+
+# ── stage 2b: the break-glass canary ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Phase 7, chunk C13 (specs part 4). ONE canary per run: the SMTP password of the module 3 account(s) that web/e2e/admin-breakglass.spec.ts, admin-modules.spec.ts and admin-modules-a11y.spec.ts create through the user API
+# and that the break-glass screen then reveals. The property the specs prove is that the secret travels in ONE response and rests nowhere else, so the stage looks for exactly this string everywhere it could rest: the logs
+# of the platform, the TLS edge, module 3, its workers and GoTrue, the browser run's own output and every artifact (e2e_canary_scan, e2e_canary_scan_file, e2e_infra_secrets). It is minted like the other secrets
+# (masked BEFORE anything holds it) but it is given to NO container: it is not in the env file, not in a compose file and not in any service's environment. The only places it is written are this shell's variable and
+# the fixtures file (mode 600, mounted read-only into the browser's container as `breakglassCanary`). It is minted when the users are made (e2e_users), which is before the first spec and after every service is up.
+# Not printed. 'bgcanary-' and 32 hexadecimal digits: long enough that a log line cannot hold it by chance, and a prefix that says what it is to a person who finds one.
+e2e_mint_canary() {
+  local c
+  c="bgcanary-$(openssl rand -hex 16)"
+  printf '%s\n' "$c" | grep -qE '^bgcanary-[0-9a-f]{32}$' || die "could not mint the break-glass canary (openssl rand did not print 32 hexadecimal digits: the canary is ${#c} characters, want 41)"
+  mask "$c"                                                              # masked BEFORE it is stored anywhere
+  E2E_BG_CANARY="$c"
+  echo "  minted for the break-glass specs: 1 canary SMTP password ('bgcanary-' and 32 random hexadecimal digits) — masked, given to no container, written only to the fixtures file, not printed"
 }
 
 # ── stage 3: the images ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 e2e_pull() {
   STAGE=build
-  DC pull e2e-edge e2e-runner > "$WORK/e2e-pull.log" 2>&1 || { tail -15 "$WORK/e2e-pull.log" | sed 's/^/     | /'; die "the runner could not pull a digest-pinned image of docker-compose.e2e.yml (the nginx edge or the Playwright image): the pin is NOT changed from the runner's side, report it"; }
-  echo "  the digest-pinned images are pulled: $(DC config --images 2>/dev/null | grep -E '^(nginx|mcr\.microsoft\.com/playwright)' | tr '\n' ' ')"
+  DC pull e2e-edge e2e-runner e2e-mail > "$WORK/e2e-pull.log" 2>&1 || { tail -15 "$WORK/e2e-pull.log" | sed 's/^/     | /'; die "the runner could not pull a digest-pinned image of docker-compose.e2e.yml (the nginx edge, the Playwright image or the mail sink): the pin is NOT changed from the runner's side, report it"; }
+  echo "  the digest-pinned images are pulled: $(DC config --images 2>/dev/null | grep -E '^(nginx|axllent/mailpit|mcr\.microsoft\.com/playwright)' | sort -u | tr '\n' ' ')"
 }
 
 # ── E1: the web app, built on the runner ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -163,6 +199,51 @@ e2e_tls() {
   echo "  TLS: a per-run self-signed certificate (ECDSA P-256, 2 days) for $E2E_APP_HOST and $E2E_AUTH_HOST, its key mode 600; the browser is told to ignore the self-signed chain (ignoreHTTPSErrors), nothing else trusts it"
 }
 
+# ── E2b: GoTrue's mail sink, and one real invite through GoTrue read back from it ──────────────────────────────────────────────────────────────────────────────────────────
+# Phase 7: the admin console's invite is a MAIL (GoTrue's admin POST /invite creates the login and mails the link; a mail that cannot be sent fails the invite), so the scope needs a mail server GoTrue can send to and a
+# way for a spec to read what arrived (web/e2e/support/mail.ts, through E2E_MAIL_URL). e2e-mail is a Mailpit of the scope's own (docker-compose.e2e.yml: plain SMTP, no TLS, no credential: GoTrue's SMTP client
+# verifies a certificate against the system roots and would refuse the development CA of module 3's smtp-sink). This function starts it and PROVES THE WHOLE PATH once, before any spec depends on it: it asks GoTrue,
+# from inside GoTrue's container, to invite a throw-away address with the same call the platform makes (the service-role key as bearer and apikey, redirect_to the app), then reads the mail back from the sink's API
+# and checks the link in it is under the GoTrue address of the scope and an invite. The throw-away address stays a never-confirmed login of GoTrue (busybox wget cannot DELETE, and nothing else needs it gone); it has
+# no platform user, so it can never sign in. What is checked is the SHAPE of the answers: no link, token or body is printed.
+E2E_MAILCHECK_ADDRESS="e2e-mailcheck@example.test"
+
+# e2e_mailpit_read id <address> | link: stdin is one of Mailpit's answers (the list, or one message); prints the id of the first message addressed to <address>, or the first anchor of the message that goes to
+# GoTrue's /verify (its entities decoded), and nothing at all when there is none or the document is not what it should be. The document is never echoed: it holds a link.
+e2e_mailpit_read() {
+  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);if(process.argv[1]==="id"){const a=String(process.argv[2]).toLowerCase();const m=(j.messages||[]).find(m=>(m.To||[]).some(t=>String(t.Address).toLowerCase()===a));process.stdout.write(m&&typeof m.ID==="string"?m.ID:"")}else{const ent=(x)=>x.replace(/&#x([0-9a-f]+);/gi,(_,h)=>String.fromCodePoint(parseInt(h,16))).replace(/&#(\d+);/g,(_,d)=>String.fromCodePoint(Number(d))).replace(/&amp;/g,"&");const h=[...String(j.HTML||"").matchAll(/href\s*=\s*"([^"]+)"/gi)].map(x=>ent(x[1])).find(u=>u.includes("/verify?"));process.stdout.write(h||"")}}catch{}})' "$@"
+}
+
+e2e_mail() {
+  STAGE=e2e-mail; banner E2b "the mail sink of GoTrue (e2e-mail) and one real invite through GoTrue, read back from it"
+  local addr="$E2E_MAILCHECK_ADDRESS" body shape redirect id i mid link
+  [ -n "$E2E_SERVICE" ] || die "the service-role key was not minted: e2e_mint did not run (stage 2)"
+  DC up -d --no-deps --wait --wait-timeout 120 e2e-mail > "$WORK/e2e-up-mail.log" 2>&1 || e2e_fail e2e-mail "the mail sink (service e2e-mail, a Mailpit) did not start"
+  DC exec -T gotrue wget -q -O /dev/null "http://e2e-mail:8025/api/v1/messages?limit=1" || e2e_fail e2e-mail "the mail sink's API does not answer from GoTrue's container (http://e2e-mail:8025/api/v1/messages): the name does not resolve on the private network, or the process is not Mailpit"
+  redirect="https%3A%2F%2F$E2E_APP_HOST"
+  body="$(DC exec -T gotrue wget -q -O - --header "Authorization: Bearer $E2E_SERVICE" --header "apikey: $E2E_SERVICE" --header 'Content-Type: application/json' --post-data "{\"email\":\"$addr\"}" "http://127.0.0.1:9999/invite?redirect_to=$redirect" 2>/dev/null)" \
+    || e2e_fail gotrue "GoTrue refused the test invite at POST /invite: the service-role key is not accepted, or GoTrue could not SEND the mail (it answers 500 'Error sending invite email' when its SMTP client fails: GOTRUE_SMTP_HOST, GOTRUE_SMTP_PORT, the mail sink's name)"
+  id="$(printf '%s' "$body" | e2e_json_get id)"; shape="$(printf '%s' "$body" | e2e_describe_body)"; body=""
+  case "$id" in ????????-????-????-????-????????????) ;; *) die "GoTrue's answer to the test invite has no user id: $shape";; esac
+  mid=""; i=0
+  while [ "$i" -lt 20 ]; do
+    mid="$(DC exec -T gotrue wget -q -O - "http://e2e-mail:8025/api/v1/messages?limit=50" 2>/dev/null | e2e_mailpit_read id "$addr")" || true
+    [ -n "$mid" ] && break
+    i=$((i+1)); sleep 1
+  done
+  [ -n "$mid" ] || e2e_fail gotrue "no mail reached the mail sink within 20 s of the test invite (GoTrue said it sent one): its SMTP settings point somewhere that does not take plain SMTP, or the sink is not the one GoTrue dials (GOTRUE_SMTP_HOST=e2e-mail, GOTRUE_SMTP_PORT=1025)"
+  link="$(DC exec -T gotrue wget -q -O - "http://e2e-mail:8025/api/v1/message/$mid" 2>/dev/null | e2e_mailpit_read link)" || true
+  [ -n "$link" ] || die "the mail GoTrue sent holds no link to its /verify: its default invite template changed, or the mail is not an invite"
+  case "$link" in
+    "$E2E_ISSUER/verify?"*) ;;
+    *) die "the link in the mail GoTrue sent does not start with $E2E_ISSUER/verify? (it starts with '${link%%\?*}'): the mailer's URL path (GOTRUE_MAILER_URLPATHS_INVITE=$E2E_VERIFY_PATH) or the external URL did not reach it, and the browser could not open the link";;
+  esac
+  case "$link" in *"type=invite"*) ;; *) die "the link in the mail GoTrue sent is not an invite link";; esac
+  case "$link" in *"redirect_to=https%3A%2F%2F$E2E_APP_HOST"*|*"redirect_to=https://$E2E_APP_HOST"*) ;; *) die "the link in the mail GoTrue sent does not send the browser to $E2E_APP_URL after the verification (the redirect GoTrue was asked for was not accepted: GOTRUE_URI_ALLOW_LIST)";; esac
+  link=""
+  echo "  the mail sink is up; an invite sent through GoTrue's own POST /invite (the call the platform makes) arrived there, and its link is an invite under $E2E_ISSUER/verify that sends the browser to the app (the link is not shown)"
+}
+
 # ── E3: module 1 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 e2e_m1() {
   STAGE=e2e-module1; banner E3 "module 1 (m1j) asking the fixture DNS, its vendor fallback ON and wired to its own stand-in (zbstub)"
@@ -180,6 +261,37 @@ e2e_m1() {
   printf '%s\n' "$env_out" | grep -qx 'TM_FALLBACK_MODE=enabled' || die "module 1's container does not have TM_FALLBACK_MODE=enabled: docker-compose.e2e.yml's override did not reach it"
   printf '%s\n' "$env_out" | grep -qx 'TM_EXTERNAL_ZEROBOUNCE_BASE_URL=http://zbstub:8080' || die "module 1's container does not have the stand-in as its vendor (TM_EXTERNAL_ZEROBOUNCE_BASE_URL): its vendor would be the real one, which the network cannot reach"
   echo "  fixture DNS $ip answers; module 1 (m1j) is healthy, its resolv.conf is the fixture's, its vendor fallback is ON and its vendor is the stand-in (the key is present, not shown)"
+}
+
+# ── E3b: module 1's nodes, for the console's read-only view ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Phase 7, chunk C8: module 1 has NO operator API, so the console shows its nodes through a read-only SECURITY DEFINER function of the install step 3b (db/install/postmodule1.sql: platform.m1_nodes()), which reads
+# verify.nodes, verify.node_audits and verify.node_warmup. In this scope module 1 is configured with no node at all, so those tables are empty and the screen would show nothing real. The stage writes TWO nodes,
+# as the superuser (module 1 grants its runtime role no more than it needs, and this is a fixture), with the columns of module 1's migrations 0003, 0007, 0008 and 0019:
+#   e2e-node-active        status active, enabled, port25_open, promoted by its audit (e2e00000-0000-4000-8000-000000000001, green, no warning), registered an hour ago, an audit five minutes old and today's warm-up
+#                          window at 3 of 50
+#   e2e-node-quarantined   status quarantined, enabled, port25_open false, never promoted, its audit (e2e00000-0000-4000-8000-000000000002) red with ONE warning, ptr, ten minutes old: the quarantine list
+# Module 1 never reads these rows (every statement of its control plane that touches verify.nodes names a node id from ITS configuration, and there is none: its store reads and upserts by id, never lists the
+# table), so nothing here changes what module 1 does. base_url is NOT NULL and unique, a name under .test that nothing resolves; the function never returns it. The two audit rows are written with a
+# statement of their own because verify.node_audits has no foreign key to the node (it must outlive it) and the order does not matter; one statement, so one transaction: all of it or none. The stage then asks the
+# function itself (as the superuser: it is executable by platform_app and nobody else) and is red when it does not return these two nodes in these two states, which also proves that step 3b ran.
+E2E_M1_NODES_SQL="
+INSERT INTO verify.nodes (id, label, base_url, enabled, status, port25_open, last_audit_at, audit_status, registered_at, promoted_by_audit_id)
+VALUES ('$E2E_M1_NODE_ACTIVE', 'E2E node (active)', 'http://$E2E_M1_NODE_ACTIVE.example.test:8080', true, 'active', true, now() - interval '5 minutes', 'green', now() - interval '1 hour', 'e2e00000-0000-4000-8000-000000000001'),
+       ('$E2E_M1_NODE_QUARANTINED', 'E2E node (quarantined)', 'http://$E2E_M1_NODE_QUARANTINED.example.test:8080', true, 'quarantined', false, now() - interval '10 minutes', 'red', now() - interval '1 hour', NULL);
+INSERT INTO verify.node_audits (id, node_id, audited_at, audit_status, warnings, current_host_ip)
+VALUES ('e2e00000-0000-4000-8000-000000000001', '$E2E_M1_NODE_ACTIVE', now() - interval '5 minutes', 'green', '{}'::jsonb, NULL),
+       ('e2e00000-0000-4000-8000-000000000002', '$E2E_M1_NODE_QUARANTINED', now() - interval '10 minutes', 'red', '{\"ptr\": \"reverse DNS does not match\"}'::jsonb, NULL);
+INSERT INTO verify.node_warmup (node_id, window_start, count, cap)
+VALUES ('$E2E_M1_NODE_ACTIVE', date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', 3, 50);"
+E2E_M1_NODES_CHECK="SELECT count(*) FROM platform.m1_nodes() WHERE (node_id = '$E2E_M1_NODE_ACTIVE' AND status = 'active') OR (node_id = '$E2E_M1_NODE_QUARANTINED' AND status = 'quarantined')"
+
+e2e_m1_nodes() {
+  STAGE=e2e-module1-nodes; banner E3b "module 1's two nodes (one active, one quarantined, each with an audit; the active one with a warm-up window), for the console's read-only view"
+  local n
+  psql_su "$E2E_M1_NODES_SQL" >/dev/null || die "could not write module 1's node fixtures (verify.nodes, verify.node_audits, verify.node_warmup: the columns of module 1's migrations 0003, 0007, 0008 and 0019; a refusal here means the pinned module 1 is not the one these rows were written against)"
+  n="$(psql_su "$E2E_M1_NODES_CHECK")" || die "platform.m1_nodes() could not be read: the install step 3b (db/install/postmodule1.sql, the function of Phase 7 chunk C8) has not run on this database"
+  [ "$n" = 2 ] || die "platform.m1_nodes() returned $n of the 2 nodes the stage wrote, in the states it wrote them in (want 2): the function reads module 1's tables differently from the fixture, or step 3b is older than the function"
+  echo "  module 1: 2 nodes written ($E2E_M1_NODE_ACTIVE: active, promoted, audit green, warm-up 3 of 50; $E2E_M1_NODE_QUARANTINED: quarantined, audit red with a ptr warning) and platform.m1_nodes() returns them"
 }
 
 # ── E4: module 2 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -245,22 +357,30 @@ e2e_m3() {
 }
 
 # ── E6: the platform and the TLS edge ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-# The preflight, run from the Playwright image on the private network (node's fetch, the self-signed chain ignored): the platform answers through the edge, /config.json carries exactly the public address
-# and the anon key this run was given, GoTrue answers at its hosted path, and the app's own answer for / carries the strict policy. A red here names which hop is wrong before a spec has to.
+# The preflight, run from the Playwright image on the private network (node's fetch, the self-signed chain ignored): the platform answers through the edge; since Phase 7 THE BROWSER IS GIVEN NO KEY (no /config.json
+# that carries the anon key or a GoTrue address, a policy of connect-src 'self' and nothing else); the platform's own sign-in route reaches GoTrue (a wrong password is answered 401 invalid_credentials, which the
+# platform says only when GoTrue itself refused the login: the hop platform to GoTrue, its address and its anon key, is proved by a refusal); GoTrue still answers at its hosted path (the links of its mail open
+# there); and the mail sink's API answers (what web/e2e/support/mail.ts reads). A red here names which hop is wrong before a spec has to.
 E2E_PREFLIGHT='
-const base = process.env.E2E_BASE_URL, auth = process.env.E2E_GOTRUE_URL, anon = process.env.E2E_ANON_KEY
+const base = process.env.E2E_BASE_URL, auth = process.env.E2E_GOTRUE_URL, anon = process.env.E2E_ANON_KEY, mail = process.env.E2E_MAIL_URL
 const fail = (m) => { console.error("preflight: " + m); process.exit(1) }
-const get = async (u) => { try { return await fetch(u, { signal: AbortSignal.timeout(15000) }) } catch (e) { return fail(u + " did not answer: " + (e.cause?.code ?? e.message)) } }
+const call = async (u, init) => { try { return await fetch(u, { ...init, signal: AbortSignal.timeout(15000) }) } catch (e) { return fail(u + " did not answer: " + (e.cause?.code ?? e.message)) } }
+const get = (u) => call(u, {})
 let r = await get(base + "/readyz"); if (r.status !== 200) fail(base + "/readyz answered " + r.status + " (want 200)")
-r = await get(base + "/config.json"); if (r.status !== 200) fail(base + "/config.json answered " + r.status + " (want 200): PLATFORM_WEB_DIR is not served")
-const c = await r.json().catch(() => null)
-if (!c || c.supabase_url !== auth || c.anon_key !== anon) fail("/config.json does not hold exactly the public GoTrue address and the anon key of this run")
+r = await get(base + "/config.json"); const cfg = await r.text()
+if (cfg.includes(anon) || cfg.includes("supabase_url")) fail("/config.json still hands the browser a key or a GoTrue address: the browser must hold none (Phase 7, decision 1)")
+r = await call(base + "/session/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "preflight@example.test", password: "a-password-nobody-has" }) })
+const refusal = await r.json().catch(() => null)
+if (r.status !== 401 || refusal?.error?.code !== "invalid_credentials") fail(base + "/session/login answered " + r.status + (refusal?.error?.code ? " " + refusal.error.code : "") + " to a wrong password (want 401 invalid_credentials): the platform did not reach GoTrue (PLATFORM_GOTRUE_URL, PLATFORM_PUBLIC_SUPABASE_ANON_KEY) or the session routes are not served")
 r = await get(auth + "/health"); if (r.status !== 200) fail(auth + "/health answered " + r.status + " (want 200): the edge does not hand /auth/v1/ to GoTrue")
 r = await get(base + "/"); const csp = r.headers.get("content-security-policy") ?? ""
 if (r.status !== 200) fail(base + "/ answered " + r.status + " (want 200)")
-if (!csp.includes("default-src \x27none\x27") || !csp.includes("connect-src \x27self\x27 " + new URL(auth).origin)) fail("the policy of / does not carry default-src none and connect-src self plus the GoTrue origin")
+const connect = csp.split(";").map((d) => d.trim()).find((d) => d === "connect-src" || d.startsWith("connect-src "))
+if (!csp.includes("default-src \x27none\x27") || connect !== "connect-src \x27self\x27") fail("the policy of / does not carry default-src none and exactly connect-src self (the browser no longer connects to GoTrue)")
 if (!(r.headers.get("cache-control") ?? "").includes("no-store")) fail("/ is not Cache-Control no-store")
-console.log("preflight ok: " + base + " (readyz 200, config.json equal to this run, / with its policy) and " + auth + " (health 200), reached through the TLS edge from the browser image")
+r = await get(mail + "/api/v1/messages?limit=1"); const box = await r.json().catch(() => null)
+if (r.status !== 200 || !box || !Array.isArray(box.messages)) fail(mail + "/api/v1/messages did not answer a Mailpit list (status " + r.status + "): e2e-mail is not the mail sink the specs read")
+console.log("preflight ok: " + base + " (readyz 200, no key in /config.json, a wrong password refused by GoTrue through the platform, / with its policy: connect-src self), " + auth + " (health 200) and the mail sink (a Mailpit list), reached through the TLS edge from the browser image")
 '
 
 e2e_platform() {
@@ -274,6 +394,20 @@ e2e_platform() {
   for want in "API_EXTERNAL_URL=$E2E_ISSUER" "GOTRUE_API_EXTERNAL_URL=$E2E_ISSUER" "GOTRUE_SITE_URL=$E2E_APP_URL" "GOTRUE_JWT_ISSUER=$E2E_ISSUER" "GOTRUE_MAILER_URLPATHS_INVITE=$E2E_VERIFY_PATH" "GOTRUE_MAILER_URLPATHS_RECOVERY=$E2E_VERIFY_PATH"; do
     printf '%s\n' "$env_out" | grep -qx "$want" || die "GoTrue's container does not have ${want%%=*}=${want#*=}: docker-compose.e2e.yml's override did not reach it, so the invite links and the tokens' issuer would be the harness's plain-http names"
   done
+  # Phase 7: GoTrue's mail goes to the mail sink (an empty SMTP host is a client that throws every mail away) and its TOTP factor is on
+  for want in "GOTRUE_SMTP_HOST=e2e-mail" "GOTRUE_SMTP_PORT=1025" "GOTRUE_MFA_TOTP_ENROLL_ENABLED=true" "GOTRUE_MFA_TOTP_VERIFY_ENABLED=true"; do
+    printf '%s\n' "$env_out" | grep -qx "$want" || die "GoTrue's container does not have ${want%%=*}=${want#*=}: docker-compose.e2e.yml's override did not reach it, so the console's invite and the recovery mail would go nowhere or the second step would not be on"
+  done
+  # the platform's own container: the dials of the session and the console are in it (their NAMES are said, never a value: three of them are secrets), and the dial of Phase 6 that the browser needed is gone
+  env_out="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(jobs_cid e2e-platform)" 2>/dev/null)"
+  for want in "PLATFORM_GOTRUE_URL=http://gotrue:9999" "PLATFORM_IMPERSONATION_MINUTES=2" "PLATFORM_ADMIN_MFA_FRESH_SECONDS=30" "PLATFORM_PUBLIC_BASE_URL=$E2E_APP_URL"; do
+    printf '%s\n' "$env_out" | grep -qx "$want" || die "the platform's container does not have ${want%%=*}=${want#*=}: docker-compose.e2e.yml's e2e-platform block did not reach it"
+  done
+  for want in PLATFORM_GOTRUE_SERVICE_KEY PLATFORM_M2_ADMIN_TOKEN PLATFORM_M3_ADMIN_TOKEN PLATFORM_PUBLIC_SUPABASE_ANON_KEY; do
+    printf '%s\n' "$env_out" | grep -q "^$want=." || die "the platform's container has no value for $want (the value is a secret of this run and is not shown): docker-compose.e2e.yml's e2e-platform block did not reach it"
+  done
+  want="PLATFORM_PUBLIC_SUPABASE""_URL"
+  if printf '%s\n' "$env_out" | grep -q "^$want="; then die "the platform's container still carries $want, the Phase 6 dial the browser needed: the browser is given no GoTrue address any more and the dial was removed"; fi
   mkdir -p "$WORK/e2e-artifacts"
   DC run --rm -T --no-deps -e NODE_TLS_REJECT_UNAUTHORIZED=0 --entrypoint node e2e-runner --input-type=module -e "$E2E_PREFLIGHT" > "$WORK/e2e-preflight.log" 2>&1 \
     || { sed 's/^/     | /' "$WORK/e2e-preflight.log" | tail -12; e2e_fail e2e-edge "the preflight from the Playwright image failed (what it says is above; the log of the edge follows)"; }
@@ -325,10 +459,47 @@ e2e_user() {   # <tag> <funded: 1|0>
   echo "  user $tag: invited, a platform user, $E2E_CREDITS credits at module 1 and at module 2 (ledger), module 3 enabled (ledger row written, delivery awaited below), module 2 pool and sending account at the sink"
 }
 
+# ── E7b: the administrators ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# Phase 7 (web/e2e/support/admin.ts describes the cast and how a spec uses each). One administrator = a GoTrue login with a password and a confirmed address (GoTrue's admin POST /admin/users: unlike the users above,
+# who are INVITED and set their password through the invite, an administrator signs in at once: the specs are about the second step, not about the invite) + the matching public.users row (as the harness's
+# superuser, the same INSERT as a plain user's, with GoTrue's id as id and as auth_user_id) + a row in platform.admins with a display name, made by the superuser (platform_app holds SELECT only on that table: admins
+# are made out of band, platform_0002) + for the one whose state is `disabled`: the UPDATE that sets disabled_at (the row is made ACTIVE first, then disabled: nothing in the schema forbids inserting it disabled, but
+# the order is the one an owner follows, and an update is what the database's own trigger on the audit log judges). NO TOTP FACTOR is made: the specs enrol one through the screen (a) or the platform's route (b).
+# The rows are made AFTER the users', so the first active admin by creation time (whom the stage names as the acting admin of every credit grant, e2e_user) stays the one stage 4b made. Nothing here prints a password or a body.
+e2e_admin() {   # <tag>
+  local tag="$1" email id body shape name state mfa pwn pw dis n
+  email="e2e-admin-$tag@example.test"; name="$(e2e_admin_name "$tag")"; state="$(e2e_admin_state "$tag")"; mfa="$(e2e_admin_mfa "$tag")"
+  pwn="E2E_ADMIN_PW_$tag"; pw="${!pwn:-}"
+  [ -n "$pw" ] || die "the administrator $tag has no password: e2e_mint did not run (stage 2)"
+  body="$(DC exec -T gotrue wget -q -O - --header "Authorization: Bearer $E2E_SERVICE" --header 'Content-Type: application/json' --post-data "{\"email\":\"$email\",\"password\":\"$pw\",\"email_confirm\":true}" http://127.0.0.1:9999/admin/users 2>/dev/null)" \
+    || e2e_fail gotrue "GoTrue refused to create the administrator $tag at POST /admin/users (the service-role key is not accepted, the address exists already, or the route answered an error)"
+  id="$(printf '%s' "$body" | e2e_json_get id)"
+  shape="HTTP 200 (wget exits non-zero on an HTTP error), $(printf '%s' "$body" | e2e_describe_body)"; body=""
+  case "$id" in ????????-????-????-????-????????????) ;; *) die "GoTrue's answer to the creation of the administrator $tag has no user id (the stage reads a top-level id): $shape";; esac
+  psql_su "INSERT INTO public.users (id, auth_user_id, email) VALUES ('$id', '$id', '$email')" >/dev/null || die "could not create the platform user of the administrator $tag in public.users"
+  psql_su "INSERT INTO platform.admins (id, display_name) VALUES ('$id', '$name')" >/dev/null || die "could not create the platform.admins row of the administrator $tag"
+  dis=false
+  if [ "$state" = disabled ]; then
+    psql_su "UPDATE platform.admins SET disabled_at = now() WHERE id = '$id'" >/dev/null || die "could not disable the administrator $tag (platform.admins.disabled_at)"
+    dis=true
+  fi
+  n="$(psql_su "SELECT count(*) FROM platform.admins a JOIN public.users u ON u.id = a.id WHERE a.id = '$id' AND a.display_name = '$name' AND (a.disabled_at IS NOT NULL) = $dis AND u.is_active AND u.email = '$email'")" || die "could not read back the administrator $tag"
+  [ "$n" = 1 ] || die "the administrator $tag was not stored as made (read back $n row(s), want 1: an active user with a platform.admins row of that name, $state)"
+  printf -v "E2E_ADMIN_ID_$tag" '%s' "$id"; printf -v "E2E_ADMIN_EMAIL_$tag" '%s' "$email"; printf -v "E2E_ADMIN_NAME_$tag" '%s' "$name"; printf -v "E2E_ADMIN_STATE_$tag" '%s' "$state"; printf -v "E2E_ADMIN_MFA_$tag" '%s' "$mfa"
+  echo "  administrator $tag: a GoTrue login with a password, a platform user, a platform.admins row ($name, $state), no second step ($mfa)"
+}
+
+e2e_admins() {
+  local tag
+  for tag in "${E2E_ADMIN_TAGS[@]}"; do e2e_admin "$tag"; done
+  echo "  ${#E2E_ADMIN_TAGS[@]} administrators made (${E2E_ADMIN_TAGS[*]}); none has a TOTP factor: the specs enrol through the screens"
+}
+
 e2e_users() {
-  STAGE=e2e-users; banner E7 "the users of the specs: an invite each (GoTrue's admin route), a platform user, credits at modules 1 and 2, module 3 enabled, a sending account at module 2"
+  STAGE=e2e-users; banner E7 "the users of the specs: an invite each (GoTrue's admin route), a platform user, credits at modules 1 and 2, module 3 enabled, a sending account at module 2; then the administrators"
   local tag i ok id k n
   [ -n "$E2E_SERVICE" ] || die "the service-role key was not minted: e2e_mint did not run (stage 2)"
+  e2e_mint_canary                                      # the break-glass specs' canary: minted and masked here, written to the fixtures file below, given to no container
   for tag in "${E2E_USER_TAGS[@]}"; do
     case " $E2E_FUNDED_TAGS " in *" $tag "*) e2e_user "$tag" 1;; *) e2e_user "$tag" 0;; esac
   done
@@ -343,25 +514,30 @@ e2e_users() {
     [ "$ok" = t ] || e2e_fail e2e-platform "the platform did not deliver module 3's entitlement of the user $tag within 120 s (platform.m3_sync is not converged and observed active): the leading instance's reconcile loop did not converge"
   done
   echo "  module 3's entitlement is delivered and observed active for every funded user"
+  e2e_admins
   mkdir -p "$WORK/e2e-fixtures"; chmod 700 "$WORK/e2e-fixtures"
   # the values reach fixtures.mjs through the ENVIRONMENT of that one process (a subshell exports them; an argument would be visible to every process of the host)
   ( umask 077
     export E2E_TAGS="${E2E_USER_TAGS[*]}" E2E_APP_URL E2E_AUTH_URL E2E_ISSUER E2E_M3_SINK_HOST E2E_SINK_SMTP_PORT E2E_SINK_URL="http://smtp-ctl:8025"
     for tag in "${E2E_USER_TAGS[@]}"; do for k in ID EMAIL PW LINK FUNDED M2ACCOUNT; do n="E2E_${k}_$tag"; export "$n=${!n-}"; done; done
+    export E2E_BREAKGLASS_CANARY="$E2E_BG_CANARY"   # the break-glass specs' canary: the fixtures file is the one place it is written (never a compose file, never the env file)
+    export E2E_ADMINS="${E2E_ADMIN_TAGS[*]}"   # a name of its own: E2E_ADMIN_TAGS is an array, and bash does not put an array in the environment
+    for tag in "${E2E_ADMIN_TAGS[@]}"; do for k in ID EMAIL PW NAME STATE MFA; do n="E2E_ADMIN_${k}_$tag"; export "$n=${!n-}"; done; done
     node "$E2E_STAGE_DIR/fixtures.mjs" > "$WORK/e2e-fixtures/fixtures.json" 2> "$WORK/e2e-fixtures.err" ) \
     || { sed 's/^/     | /' "$WORK/e2e-fixtures.err" | head -12; die "the fixtures file could not be written (tests/harness/e2e/fixtures.mjs refused what the stage made; it names the variable, never a value)"; }
   [ -s "$WORK/e2e-fixtures/fixtures.json" ] || die "the fixtures file is empty"
-  e2e_enforces_modes && { [ "$(e2e_mode_of "$WORK/e2e-fixtures/fixtures.json")" = 600 ] || die "the fixtures file is not mode 600: it holds the users' passwords and invite links"; }
-  echo "  fixtures written: ${#E2E_USER_TAGS[@]} users (${E2E_USER_TAGS[*]}), mode 600, mounted read-only at /fixtures in the browser's container"
+  e2e_enforces_modes && { [ "$(e2e_mode_of "$WORK/e2e-fixtures/fixtures.json")" = 600 ] || die "the fixtures file is not mode 600: it holds the users' and the administrators' passwords and the users' invite links"; }
+  echo "  fixtures written: ${#E2E_USER_TAGS[@]} users (${E2E_USER_TAGS[*]}) and ${#E2E_ADMIN_TAGS[@]} administrators (${E2E_ADMIN_TAGS[*]}), mode 600, mounted read-only at /fixtures in the browser's container"
 }
 
 # ── E8: the browser ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # The secrets of this run in the services' logs and in the runner's own log: the infrastructure's (minted per run: GoTrue's secret and database password, the unsubscribe secret, the service-role key, the modules'
 # credentials, the database passwords) never; the users' passwords and invite links never in a LOG (they are in the traces of the artifacts, of a stack that is torn down: web/e2e/README.md says so). One value per
-# line, empty ones left out (an empty pattern matches every line).
+# line, empty ones left out (an empty pattern matches every line). Since chunk C13 (specs part 4) the list holds the BREAK-GLASS CANARY too: unlike a user's password it is in NO artifact, trace included (the specs that
+# carry it switch their traces and failure pictures off and make their contexts by hand), so a hit in a file of the artifacts directory is a leak and the directory is emptied like for any infrastructure secret.
 e2e_infra_secrets() {
   local v
-  for v in "${GT_JWT_SECRET:-}" "${GT_DB_PASS:-}" "${E2E_UNSUB:-}" "${E2E_SERVICE:-}" "${M2_TOKEN:-}" "${M3_TOKEN:-}" "${M3_ADMIN_KEY:-}" "${M2_ADMIN_KEY:-}" "${M2_WORKER_TOKEN:-}" "${M3_WORKER_TOKEN:-}" "${M3_WORKER2_TOKEN:-}" "${M3_WORKER3_TOKEN:-}" "${SINK_PASS:-}" "${JOBS_M1K:-}" "${JOBS_VENDOR:-}" "${PG_PASS:-}" "${PL_PASS:-}"; do
+  for v in "${GT_JWT_SECRET:-}" "${GT_DB_PASS:-}" "${E2E_UNSUB:-}" "${E2E_SERVICE:-}" "${M2_TOKEN:-}" "${M3_TOKEN:-}" "${M3_ADMIN_KEY:-}" "${M2_ADMIN_KEY:-}" "${M2_WORKER_TOKEN:-}" "${M3_WORKER_TOKEN:-}" "${M3_WORKER2_TOKEN:-}" "${M3_WORKER3_TOKEN:-}" "${SINK_PASS:-}" "${JOBS_M1K:-}" "${JOBS_VENDOR:-}" "${PG_PASS:-}" "${PL_PASS:-}" "${E2E_BG_CANARY:-}"; do
     if [ -n "$v" ]; then printf '%s\n' "$v"; fi
   done
 }
@@ -369,6 +545,9 @@ e2e_user_secrets() {
   local tag n v
   for tag in "${E2E_USER_TAGS[@]}"; do
     for n in "E2E_PW_$tag" "E2E_LINK_$tag"; do v="${!n:-}"; if [ -n "$v" ]; then printf '%s\n' "$v"; fi; done
+  done
+  for tag in "${E2E_ADMIN_TAGS[@]}"; do
+    n="E2E_ADMIN_PW_$tag"; v="${!n:-}"; if [ -n "$v" ]; then printf '%s\n' "$v"; fi
   done
 }
 
@@ -383,6 +562,44 @@ e2e_scan_log() {
   if grep -qE "$E2E_JWT_SHAPE" "$f"; then E2E_NO_DUMP=1; die "something shaped like a JWT (an access token, a key) appears in $label (the text is not shown: it is public)"; fi
 }
 
+# e2e_canary_lines <file>: prints how many LINES of the file hold the break-glass canary, and nothing else (a number: the canary is never printed). The pattern is read from a file of mode 600, never from a command
+# line (a process list is readable by every process of the host). Returns non-zero, printing nothing, when the canary is not minted, the file is missing or grep printed no number: the caller says so and dies (a
+# `die` inside this command substitution would end only the substitution).
+e2e_canary_lines() {
+  local f="$1" list="$WORK/e2e-canary.txt" n
+  [ -n "${E2E_BG_CANARY:-}" ] || return 1
+  [ -f "$f" ] || return 1
+  ( umask 077; printf '%s\n' "$E2E_BG_CANARY" > "$list" ) || return 1
+  n="$(grep -cFf "$list" "$f" 2>/dev/null)" || true       # grep -c prints the count and exits 1 when it is 0
+  rm -f "$list"
+  case "$n" in ''|*[!0-9]*) return 1;; esac
+  printf '%s' "$n"
+}
+
+# e2e_canary_scan_file <file> <label>: red, naming the label and the NUMBER of lines and never the canary, when the file holds it. A hit sets E2E_NO_DUMP: run.sh's die then does not dump the services' logs.
+e2e_canary_scan_file() {
+  local n
+  [ -n "${E2E_BG_CANARY:-}" ] || die "the break-glass canary is empty: e2e_mint_canary did not run (it runs when the users are made), so the scan of $2 would look for nothing"
+  n="$(e2e_canary_lines "$1")" || die "the break-glass canary scan could not read $2"
+  if [ "$n" != 0 ]; then E2E_NO_DUMP=1; die "the break-glass canary (the SMTP password of the account the specs revealed) appears in $2: $n line(s) (the text is not shown: it is public)"; fi
+}
+
+# e2e_canary_scan: the logs of the containers a secret could rest in (E2E_CANARY_LOGS) are read for the break-glass canary AFTER the specs ran. Red, naming only each container and the number of lines, when one holds
+# it; green only when every log was read. A log that is empty has no line that holds it (the leak scan that follows asks the logs it must read to be non-empty: that is not this scan's question).
+e2e_canary_scan() {
+  local svc n hits="" f
+  [ -n "${E2E_BG_CANARY:-}" ] || die "the break-glass canary is empty: e2e_mint_canary did not run (it runs when the users are made), so the scan of the logs would look for nothing"
+  for svc in "${E2E_CANARY_LOGS[@]}"; do
+    f="$WORK/e2e-canary-$svc.log"
+    DC logs --no-color "$svc" > "$f" 2>&1 || { rm -f "$f"; die "could not read the log of $svc for the break-glass canary scan"; }
+    n="$(e2e_canary_lines "$f")" || { rm -f "$f"; die "the break-glass canary scan could not read the log of $svc"; }
+    rm -f "$f"
+    if [ "$n" != 0 ]; then hits="$hits $svc ($n line(s))"; fi
+  done
+  if [ -n "$hits" ]; then E2E_NO_DUMP=1; die "the break-glass canary (the SMTP password of the account the specs revealed) appears in the log of:$hits (the text is not shown: it is public)"; fi
+  echo "  the break-glass canary is in none of the logs of ${#E2E_CANARY_LOGS[@]} containers (${E2E_CANARY_LOGS[*]})"
+}
+
 e2e_run_tests() {
   STAGE=e2e-browser; banner E8 "the specs, in Playwright's Chromium inside the private network (one worker, no retry; screenshots, traces and the reports under \$H_WORK/e2e-artifacts)"
   local listed rc keep
@@ -393,7 +610,9 @@ e2e_run_tests() {
   [ "$listed" -ge "$E2E_MIN_TESTS" ] || die "$listed test(s) are listed, the floor of this scope is $E2E_MIN_TESTS (E2E_MIN_TESTS in tests/harness/e2e/stage.sh): a spec was lost, or the floor was raised before its specs landed"
   echo "  $listed test(s) are listed (floor $E2E_MIN_TESTS)"
   DC run --rm -T --no-deps e2e-runner node_modules/.bin/playwright test ${E2E_RUN_ARGS:-} > "$WORK/e2e-run.log" 2>&1; rc=$?
-  # the runner's own text is read for secrets BEFORE it is printed (a workflow log is public), and so are the artifacts BEFORE the workflow uploads them (a hit empties the directory)
+  # the runner's own text is read for secrets BEFORE it is printed (a workflow log is public), and so are the artifacts BEFORE the workflow uploads them (a hit empties the directory); the break-glass canary is asked
+  # first and by itself, so that its refusal says how many lines held it (the general scan after it says only that a secret of the run is there)
+  e2e_canary_scan_file "$WORK/e2e-run.log" "the browser run's own output"
   e2e_scan_log "$WORK/e2e-run.log" "the browser run's own output"
   if [ "$rc" = 0 ]; then keep=60; else keep=300; fi
   sed 's/^/  | /' "$WORK/e2e-run.log" | tail -"$keep"
@@ -438,6 +657,7 @@ e2e_secret_leak() {
   STAGE=e2e-leak
   local svc f=0
   [ -n "$E2E_UNSUB" ] && [ -n "$GT_JWT_SECRET" ] || die "the secrets of this run are empty: the leak scan would look for nothing"
+  e2e_canary_scan                                  # the break-glass canary first: its refusal names the container and the number of lines (the general scan below says only that a secret is there)
   for svc in "${E2E_SERVICES[@]}"; do
     [ "$svc" = postgres ] && continue
     DC logs --no-color "$svc" > "$WORK/e2e-leak-$svc.log" 2>&1 || die "could not read the log of $svc"
@@ -472,7 +692,9 @@ e2e_scope_run() {
   mkdir -p "$WORK/e2e-artifacts" "$WORK/e2e-fixtures"; chmod 700 "$WORK/e2e-fixtures"
   e2e_web
   gotrue_stage
+  e2e_mail
   e2e_m1
+  e2e_m1_nodes
   e2e_m2
   e2e_m3
   e2e_platform
@@ -494,8 +716,11 @@ e2e_not_checked() {
   - ONE browser engine: Chromium, the build the pinned Playwright image carries. Firefox, WebKit, Safari, mobile browsers and any other Chromium version are not exercised, and neither is a viewport other than Playwright's desktop default.
   - TLS is a per-run SELF-SIGNED certificate on an nginx sidecar, and the browser is told to ignore the chain (ignoreHTTPSErrors): the public edge, a real certificate chain, HSTS, HTTP/2 and the client address behind a real proxy are Phase 8's.
     The platform's own code serves plain http behind it (it has no TLS of its own), as it will in production behind the edge.
-  - GoTrue sends NO mail here (GOTRUE_SMTP_HOST is empty): the invite is minted by the admin route and its link opened by the spec, which is how Phase 7's invite sender will hand it over; the recovery ("forgot password") mail and every other
-    GoTrue mail are never sent, so a link in one is never followed. GoTrue's asymmetric keys and JWKS endpoint, MFA, SSO and social logins are not exercised (tests/harness/gotrue/stage.sh says the rest).
+  - GoTrue's mail goes to a Mailpit of its own (e2e-mail) over PLAIN SMTP with no TLS and no credential: a real mail provider, SMTP over TLS or with authentication, a bounce, a spam folder and the delivery of an invite or a recovery
+    mail to a real inbox are not exercised (the owner's smoke test, Docs/phase-7-spec.md "Not checked"). The stage's own users and administrators are made by GoTrue's admin routes, which send no mail (their invite links are minted, not mailed).
+    GoTrue's asymmetric keys and JWKS endpoint, SSO, social logins, phone and WebAuthn factors and recovery codes are not exercised; the one second step that is, is TOTP (tests/harness/gotrue/stage.sh says the rest).
+  - the administrators are four (a, b, nomfa, disabled) and module 1 holds two node rows the stage wrote: the console's screens are exercised against them, not against a fleet; module 1's nodes are read, never acted on (it has no operator API),
+    and its two rows are fixtures of the stage (module 1 never reads them, as its configuration names no node).
   - the fixtures are a handful of users (four) with large balances: a user with a low balance is made by a spec, not by the stage; a real customer's volume (lists near the engine's limit, hundreds of jobs, hours-long runs) is not exercised.
   - module 1 answers from a FIXTURE DNS and an unwired SMTP stage (names under .test: NXDOMAIN is invalid/no_mx, free.example.test has an MX and is risky/plausible, provider.example.test is routed to the vendor stand-in): a valid, a catch-all,
     a greylisted or a cached answer never occurs. The vendor is module 1's own ZeroBounce STAND-IN, never the real service.
@@ -504,8 +729,11 @@ e2e_not_checked() {
   - the unsubscribe link is opened by the browser at the platform's https name behind the edge: how a recipient's mail client, a provider's one-click POST or a link scanner reaches it is not exercised.
   - the traces of a FAILED test hold the test users' passwords and tokens (Playwright records every request and every typed value): they belong to a stack that is torn down when the run ends, and the stage reads every artifact for the
     infrastructure's secrets (the JWT secret, the service-role key, the unsubscribe secret, the modules' credentials, the database passwords) and empties the directory on a hit; it cannot read a PNG's pixels.
+  - the break-glass canary (the SMTP password the specs reveal) is looked for as TEXT: in the logs of the platform, the TLS edge, module 3 and its three workers and GoTrue, in the run's own output and in every file of the
+    artifacts (the traces unpacked). It is not looked for in the pixels of a picture (the specs mask the field and switch their failure pictures off), in module 3's database (where it is stored encrypted, by design),
+    in the memory of a process, in the browser's memory or in the clipboard of a person who presses Copy; that the screen removes it from the page after 60 seconds is proved in the DOM, not in the browser's heap.
   - the specs run with ONE worker and no retry: a race that only two browsers at once would show is not exercised; accessibility is checked by axe-core (WCAG 2 A and AA rules, contrast included) on the screens the specs open, which is an automated
     subset of what a person with assistive technology would find.
 EOF
-  echo "NOT CHECKED: any browser but Chromium, a real certificate and the public edge, GoTrue's mail flow, a real mailbox provider, real DNS, a large account, a second worker, what automated accessibility rules cannot see"
+  echo "NOT CHECKED: any browser but Chromium, a real certificate and the public edge, a real mail provider (GoTrue's mail goes to a plain-SMTP sink), a real mailbox provider, real DNS, a large account, a second worker, what automated accessibility rules cannot see"
 }

@@ -165,6 +165,15 @@ var roleStatements = []roleStmt{
 	{"platform.suppression_removals", "DELETE", `DELETE FROM platform.suppression_removals`, "23001", "append-only", ""},
 	{"platform.suppression_removals", "TRUNCATE", `TRUNCATE platform.suppression_removals`, "23001", "append-only", ""},
 
+	// platform_0023 (Phase 7 C7): the impersonations of an administrator. platform_app inserts a row (an active administrator viewing an active user who is no administrator: ADM2, who nothing else refers to, and U2; ADM holds
+	// the seeded open window, which the one-open-per-admin index would refuse a second of) and may update exactly three columns, the ones that count and close it; nobody deletes or truncates (platform_app has no privilege,
+	// and the trigger refuses the owner too); platform_admin reads. A statement that also names a column of the row's identity is refused the role for privilege (42501), and to the superuser by the guard trigger (23001).
+	{"platform.impersonations", "INSERT", `INSERT INTO platform.impersonations (admin_id, user_id, reason, expires_at) VALUES ({ADM2}, {U2}, 'roles proof', now() + interval '30 minutes')`, "", "", ""},
+	{"platform.impersonations", "UPDATE", `UPDATE platform.impersonations SET reason = reason, expires_at = expires_at`, "", "", ""},
+	{"platform.impersonations", "DELETE", `DELETE FROM platform.impersonations`, "23001", "append-only", ""},
+	{"platform.impersonations", "TRUNCATE", `TRUNCATE platform.impersonations`, "23001", "append-only", ""},
+	{"platform.impersonations", "UPDATE(ended_at,ended_by,requests)", `UPDATE platform.impersonations SET requests = requests + 1, ended_at = now(), ended_by = 'admin' WHERE admin_id = {ADM}`, "", "", "platform_app"},
+	{"platform.impersonations", "UPDATE(ended_at,ended_by,requests,reason)", `UPDATE platform.impersonations SET requests = requests + 1, ended_at = now(), ended_by = 'admin', reason = 'sneaky' WHERE admin_id = {ADM}`, "23001", "never change", ""},
 	{"platform.admin_audit", "INSERT", `INSERT INTO platform.admin_audit (admin_id, entry_type, action, target_type, target_id, reason) VALUES ({ADM}, 'action', 'roles-proof', 'user', 'x', 'proof')`, "", "", ""},
 	{"platform.admin_audit", "UPDATE", `UPDATE platform.admin_audit SET reason = 'edited'`, "23001", "append-only", ""},
 	{"platform.admin_audit", "DELETE", `DELETE FROM platform.admin_audit`, "23001", "append-only", ""},

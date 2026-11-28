@@ -49,7 +49,7 @@ var m1nSeedQuarantined = []m1nStmt{
 }
 
 type m1lEnv struct {
-	*m1nEnv
+	*adminNodesEnv
 	su    *pgx.Conn
 	pool  *pgxpool.Pool
 	store *admin.Store
@@ -58,7 +58,7 @@ type m1lEnv struct {
 
 func newM1lEnv(t *testing.T) *m1lEnv {
 	t.Helper()
-	e := &m1lEnv{m1nEnv: newM1nEnv(t)}
+	e := &m1lEnv{adminNodesEnv: newAdminNodesEnv(t)}
 	adminCS := requireEnv(t, envAdminURL)
 	e.su = dial(t, adminCS, nil) // WRITABLE superuser: seeds and removes the committed rows
 	e.pool = mnyPool(t, adminCS) // real platform_app logins, proven not to be a superuser

@@ -633,7 +633,11 @@ func TestBalance_TriggerFunctionsAreSafeDefiners(t *testing.T) {
 	// What must be a definer, owned by platform_owner: the two writers of Phase 1 and, from platform_0004, the audit-row writer and the admin check (it reads platform.admins FOR SHARE,
 	// which the application roles cannot do); from platform_0005 the two reserve checks (they read the price snapshot and platform.reserves), the writer of platform.reserves and the
 	// release check; from platform_0006 the writer of platform.m3_entitlements (the ledger trigger) and the writer of platform.m3_sync (the entitlement trigger).
-	want := []string{"admin_audit_require_active_admin|platform_owner", "job_events_check_actor|platform_owner", "ledger_apply_to_balance|platform_owner", "ledger_apply_to_entitlements|platform_owner", "ledger_apply_to_reserves|platform_owner", "ledger_audit_adjustment|platform_owner", "ledger_check_release|platform_owner", "ledger_check_reserve|platform_owner", "ledger_require_active_admin|platform_owner", "m3_entitlements_raise_sync|platform_owner", "m3_entitlements_require_active_admin|platform_owner", "require_active_admin|platform_owner", "set_unit_reachable|platform_owner", "unit_costs_guard|platform_owner", "suppressions_record_removal|platform_owner", "unit_costs_record_history|platform_owner", "user_settings_record_history|platform_owner"}
+	want := []string{"admin_audit_require_active_admin|platform_owner", "job_events_check_actor|platform_owner", "ledger_apply_to_balance|platform_owner", "ledger_apply_to_entitlements|platform_owner", "ledger_apply_to_reserves|platform_owner", "ledger_audit_adjustment|platform_owner", "ledger_check_release|platform_owner", "ledger_check_reserve|platform_owner", "ledger_require_active_admin|platform_owner", "m3_entitlements_raise_sync|platform_owner", "m3_entitlements_require_active_admin|platform_owner", "require_active_admin|platform_owner", "set_unit_reachable|platform_owner", "unit_costs_guard|platform_owner", "suppressions_record_removal|platform_owner", "unit_costs_record_history|platform_owner", "user_settings_record_history|platform_owner", "impersonation_close_expired|platform_owner", "impersonations_guard_insert|platform_owner"}
+	// platform_0023 (Phase 7 C7) adds TWO definers, each with a pinned search_path (the test below holds that) and platform_owner as owner: impersonations_guard_insert, a trigger function that calls
+	// platform.require_active_admin (no role may execute that) and row-locks public.users FOR SHARE (a concurrent deactivation of the target waits); and impersonation_close_expired, which closes the windows
+	// whose end has passed and writes their `impersonation.end` rows in platform.admin_audit: a definer so that the close and its audit row are ONE unit that the caller can neither split nor word (the row's reason
+	// and details are the function's own, whoever calls it), and so that it can lock and close every administrator's windows (the sweep) whatever the caller's privileges. The third function of the migration, impersonations_guard_update, reads only OLD, NEW and the clock and is SECURITY INVOKER, so it is not in this list.
 	// The four functions that call platform.require_active_admin are definers too (platform_0004): they are trigger functions that run for the CALLER, and no role holds EXECUTE on
 	// require_active_admin, so without SECURITY DEFINER every application write would fail 42501 (TestConstraints_DisabledAdminThroughTheRoles proves the behaviour). Anything else is a
 	// definer nobody reviewed.
@@ -681,7 +685,10 @@ func TestBalance_TriggerFunctionsAreSafeDefiners(t *testing.T) {
 			// platform_0020: the settings' history writer, a SECURITY DEFINER trigger function (it writes the history table that platform_app cannot) that no role calls by hand
 			"platform.user_settings_record_history()",
 			// platform_0022: the suppression list's removal writer, a SECURITY DEFINER trigger function (it writes the history table that platform_app cannot) that no role calls by hand
-			"platform.suppressions_record_removal()"} {
+			"platform.suppressions_record_removal()",
+			// platform_0023: the two trigger functions of platform.impersonations (the insert guard, a SECURITY DEFINER; the update guard, SECURITY INVOKER) are called by no role by hand.
+			// platform.impersonation_close_expired(uuid) is NOT here: it is the one function of the migration a role CAN call (platform_app, on purpose: functionExecuteAllowed in grants_test.go)
+			"platform.impersonations_guard_insert()", "platform.impersonations_guard_update()"} {
 			for _, role := range []string{"platform_app", "platform_admin"} {
 				if ledgerBool(t, tx, "SELECT has_function_privilege($1::text, $2::text, 'EXECUTE')", role, fn) {
 					t.Fatalf("%s can EXECUTE %s", role, fn)

@@ -12,13 +12,24 @@
 #   e2e_scan_log        every secret of the run (infrastructure and users), one case each, and anything shaped like a JWT, is red and never shown; near misses are green; too few secrets known is red
 #   e2e_scan_artifacts  clean artifacts are green; a secret in a text file or inside a zip is red, never shown, and EMPTIES the directory; an unreadable zip, an empty directory and too few secrets are red
 #   e2e_require_shots, e2e_secret_leak, e2e_run_tests, e2e_user, e2e_users, e2e_m2, e2e_m3, e2e_web, e2e_platform  against stand-ins: every sentence they die with is reached
+#   Phase 7 (chunk C13, the infrastructure half): e2e_admin and e2e_admins (the administrators' GoTrue login, public.users row, platform.admins row, the disabled one's UPDATE, the read-back; no TOTP factor is made),
+#                       e2e_mint's third env line (the service-role key for the platform) and the administrators' passwords, e2e_mail (GoTrue's mail sink, a real invite sent through GoTrue and read back: every way it can go
+#                       wrong), e2e_mailpit_read (the two readers of Mailpit's answers, run for real), e2e_m1_nodes (the exact INSERTs of module 1's node rows, in ONE statement, and the read-back through
+#                       platform.m1_nodes()), the new GoTrue and platform environment checks of e2e_platform, the preflight's new hops, fixtures.mjs's administrators; and in the compose file: TOTP MFA, GoTrue's SMTP host, the
+#                       mail sink (the same image as module 3's), the platform's session dials and their values (impersonation 2 minutes, MFA freshness 30 seconds), module 2's operator key only in the platform's container,
+#                       module 3's ADMIN_BREAK_GLASS, no dial of Phase 6's browser configuration; and the helpers of web/e2e/support (TOTP, admin, audit, mail) exist and say what the README says
+#   Phase 7 (chunk C13, specs part 4: the break-glass canary): e2e_mint_canary (minted per run, 'bgcanary-' and 32 hex digits, masked before it is kept, printed nowhere, written to no env file, compose file or container),
+#                       fixtures.mjs's `breakglassCanary` (shape, never a login's password, never shown in a refusal), e2e_infra_secrets (the canary is one of the secrets every log, output and artifact is read for),
+#                       e2e_canary_scan (the logs of the platform, the TLS edge, module 3, its three workers and GoTrue: one red case per container, naming the container and the number of lines and never the canary, a paired
+#                       green control, an unreadable log, no canary minted, a container outside the seven), e2e_canary_scan_file (the browser run's own output), their order before the general scans in e2e_secret_leak and
+#                       e2e_run_tests, the artifact scan on the canary (a report, a trace), and the specs that carry the canary (the three of them switch their traces and failure pictures off, one helper reads it)
 #   consistency         the compose file (digest-pinned images, no port, the profile, hardening, the runner holds no secret), the names in nginx.conf, the compose aliases and the stage, the dials of e2e-platform
 #                       against internal/config, the Playwright image tag against web/package.json and the lockfile, the specs against the floor, run.sh (dormant in `full`, E2E_ON evaluated for six settings), the workflows
 # NOT covered here (they need a Linux host with Docker): the real docker compose, nginx, GoTrue, the modules, the platform image and Chromium itself; e2e_scope_run, e2e_m1 and e2e_exposure run only there.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; HARNESS="$(cd "$HERE/.." && pwd)"; ROOT="$(cd "$HARNESS/../.." && pwd)"
 T="$(mktemp -d)" || exit 2; trap 'rm -rf "$T"' EXIT
-MIN=300; cases=0; ok=0; bad=0
+MIN=437; cases=0; ok=0; bad=0
 verdict() { # label want-rc want-substring out rc [forbidden-substring]
   local label="$1" want="$2" sub="$3" out="$4" rc="$5" forbid="${6:-}" n f=0
   cases=$((cases+1))
@@ -91,21 +102,26 @@ mint_run() { # mode: good | empty | short | nogotrue | noenv | mode644 | mode600
       mode600) e2e_enforces_modes() { return 0; }; e2e_mode_of() { echo 600; };;
       *)       e2e_enforces_modes() { return 1; };;
     esac
-    e2e_mint; for t in a b c s; do n="E2E_PW_$t"; printf '%s\n' "${!n}" >> "$WORK/pw.txt"; done; echo "KEYS: ${#E2E_UNSUB} ${#E2E_ANON} ${#E2E_SERVICE}" ) 2>&1
+    e2e_mint; for t in a b c s; do n="E2E_PW_$t"; printf '%s\n' "${!n}" >> "$WORK/pw.txt"; done; for t in a b nomfa disabled; do n="E2E_ADMIN_PW_$t"; printf '%s\n' "${!n}" >> "$WORK/pw.txt"; done
+    echo "KEYS: ${#E2E_UNSUB} ${#E2E_ANON} ${#E2E_SERVICE}"; echo "SERVICE-KEY-HASH: $(printf '%s' "$E2E_SERVICE" | command openssl dgst -sha256 -r | cut -c1-16)" ) 2>&1
 }
 out="$(mint_run good)"; rc=$?
 verdict "e2e_mint: a good mint" 0 "masked, none printed" "$out" "$rc"
 env="$T/w-good/harness.env"
-verdict "e2e_mint: exactly two H_ lines in the env file, one of each name" 0 "two" "$([ "$(grep -c '^H_' "$env")" = 2 ] && [ "$(grep -c '^H_E2E_UNSUBSCRIBE_SECRET=' "$env")" = 1 ] && [ "$(grep -c '^H_E2E_ANON_KEY=' "$env")" = 1 ] && echo two || echo "$(grep -c '^H_' "$env") lines")" 0
+verdict "e2e_mint: exactly three H_ lines in the env file, one of each name (the unsubscribe secret, the anon key and, since Phase 7, the service-role key the platform is given)" 0 "three" "$([ "$(grep -c '^H_' "$env")" = 3 ] && [ "$(grep -c '^H_E2E_UNSUBSCRIBE_SECRET=' "$env")" = 1 ] && [ "$(grep -c '^H_E2E_ANON_KEY=' "$env")" = 1 ] && [ "$(grep -c '^H_E2E_SERVICE_KEY=' "$env")" = 1 ] && echo three || echo "$(grep -c '^H_' "$env") lines")" 0
 usec="$(sed -n 's/^H_E2E_UNSUBSCRIBE_SECRET=//p' "$env")"; anon="$(sed -n 's/^H_E2E_ANON_KEY=//p' "$env")"
 verdict "e2e_mint: the unsubscribe secret is 64 hexadecimal characters" 0 "hex64" "$(printf '%s\n' "$usec" | grep -qE '^[0-9a-f]{64}$' && echo hex64 || echo "$usec")" 0
 verdict "e2e_mint: the unsubscribe secret is not GoTrue's" 0 "different" "$([ "$usec" != "$SEC" ] && echo different || echo same)" 0
 verdict "e2e_mint: the anon key verifies under GoTrue's secret (computed by openssl)" 0 "ok" "$(hs256_ok "$anon" "$SEC")" 0
 verdict "e2e_mint: the anon key has the role anon" 0 "anon" "$(claim "$anon" role)" 0
-verdict "e2e_mint: all seven secrets were masked BEFORE they were written or used" 0 "7 before, 0 after" "$(printf '%s before, %s after' "$(grep -c BEFORE_WRITE "$T/w-good/mask.log")" "$(grep -c AFTER_WRITE "$T/w-good/mask.log" || true)")" 0
+svckey="$(sed -n 's/^H_E2E_SERVICE_KEY=//p' "$env")"
+verdict "e2e_mint: the service-role key the platform is given verifies under GoTrue's secret (computed by openssl)" 0 "ok" "$(hs256_ok "$svckey" "$SEC")" 0
+verdict "e2e_mint: ... it has the role service_role (what GoTrue's admin routes, the invite among them, ask for) and is not the anon key" 0 "service_role" "$([ "$svckey" != "$anon" ] && claim "$svckey" role || echo same-as-anon)" 0
+verdict "e2e_mint: ... and it is the very key the stage keeps for its own calls to GoTrue (one key, two users of it)" 0 "same-key" "$([ "$(printf '%s' "$svckey" | openssl dgst -sha256 -r | cut -c1-16)" = "$(printf '%s\n' "$out" | sed -n 's/^SERVICE-KEY-HASH: //p')" ] && echo same-key || echo different)" 0
+verdict "e2e_mint: all eleven secrets (three keys, four users' passwords, four administrators' passwords) were masked BEFORE they were written or used" 0 "11 before, 0 after" "$(printf '%s before, %s after' "$(grep -c BEFORE_WRITE "$T/w-good/mask.log")" "$(grep -c AFTER_WRITE "$T/w-good/mask.log" || true)")" 0
 verdict "e2e_mint: the two keys and the unsubscribe secret are kept for the leak scans" 0 "KEYS: 64" "$out" "$rc"
-verdict "e2e_mint: four distinct 24-character passwords" 0 "four-distinct" "$([ "$(sort -u "$T/w-good/pw.txt" | wc -l | tr -d ' ')" = 4 ] && [ "$(awk '{ if (length($0) != 24) bad=1 } END { print bad+0 }' "$T/w-good/pw.txt")" = 0 ] && echo four-distinct || echo wrong)" 0
-leaked=no; for v in "$usec" "$anon" $(cat "$T/w-good/pw.txt"); do [ -z "$v" ] || case "$out" in *"$v"*) leaked=yes;; esac; done
+verdict "e2e_mint: eight distinct 24-character passwords (four users, four administrators)" 0 "eight-distinct" "$([ "$(sort -u "$T/w-good/pw.txt" | wc -l | tr -d ' ')" = 8 ] && [ "$(awk '{ if (length($0) != 24) bad=1 } END { print bad+0 }' "$T/w-good/pw.txt")" = 0 ] && echo eight-distinct || echo wrong)" 0
+leaked=no; for v in "$usec" "$anon" "$svckey" $(cat "$T/w-good/pw.txt"); do [ -z "$v" ] || case "$out" in *"$v"*) leaked=yes;; esac; done
 verdict "e2e_mint: the output never shows a secret, a key or a password" 0 "no" "$leaked" 0
 out="$(mint_run empty)"; rc=$?
 verdict "e2e_mint: a tool that printed nothing is refused" 1 "could not mint the e2e scope's unsubscribe secret" "$out" "$rc"
@@ -194,6 +210,8 @@ verdict "check-report: a floor of zero is refused" 2 "usage: check-report.mjs" "
 # ── fixtures.mjs ──
 FX="$HERE/fixtures.mjs"
 UUID_A="11111111-1111-4111-8111-111111111111"; UUID_B="22222222-2222-4222-8222-222222222222"; UUID_S="33333333-3333-4333-8333-333333333333"
+UUID_ADA="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"; UUID_ADB="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"; UUID_ADN="cccccccc-cccc-4ccc-8ccc-cccccccccccc"; UUID_ADD="dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+BGC="bgcanary-$(rnd 16)"   # the break-glass canary of the fixtures set: built here, never stored
 LINK="https://auth.harness.test/auth/v1/verify?token=a1b2c3&type=invite&redirect_to=https%3A%2F%2Fapp.harness.test"
 fx_env() { # prints the variables of a good fixture set, one per line, for a subshell to export
   cat <<EOF
@@ -222,6 +240,32 @@ E2E_PW_s=ssssssssssssssssssssssss
 E2E_LINK_s=$LINK
 E2E_FUNDED_s=0
 E2E_M2ACCOUNT_s=
+E2E_ADMINS=a b nomfa disabled
+E2E_ADMIN_ID_a=$UUID_ADA
+E2E_ADMIN_EMAIL_a=e2e-admin-a@example.test
+E2E_ADMIN_PW_a=1aaaaaaaaaaaaaaaaaaaaaaa
+E2E_ADMIN_NAME_a=E2E Admin A
+E2E_ADMIN_STATE_a=active
+E2E_ADMIN_MFA_a=enrol
+E2E_ADMIN_ID_b=$UUID_ADB
+E2E_ADMIN_EMAIL_b=e2e-admin-b@example.test
+E2E_ADMIN_PW_b=1bbbbbbbbbbbbbbbbbbbbbbb
+E2E_ADMIN_NAME_b=E2E Admin B
+E2E_ADMIN_STATE_b=active
+E2E_ADMIN_MFA_b=enrol
+E2E_ADMIN_ID_nomfa=$UUID_ADN
+E2E_ADMIN_EMAIL_nomfa=e2e-admin-nomfa@example.test
+E2E_ADMIN_PW_nomfa=1cccccccccccccccccccccc
+E2E_ADMIN_NAME_nomfa=E2E Admin NoMfa
+E2E_ADMIN_STATE_nomfa=active
+E2E_ADMIN_MFA_nomfa=never
+E2E_ADMIN_ID_disabled=$UUID_ADD
+E2E_ADMIN_EMAIL_disabled=e2e-admin-disabled@example.test
+E2E_ADMIN_PW_disabled=1dddddddddddddddddddddd
+E2E_ADMIN_NAME_disabled=E2E Admin Disabled
+E2E_ADMIN_STATE_disabled=disabled
+E2E_ADMIN_MFA_disabled=enrol
+E2E_BREAKGLASS_CANARY=$BGC
 EOF
 }
 fx_run() { # <sed expression applied to the variable lines, or empty> -> output and status of fixtures.mjs
@@ -229,7 +273,7 @@ fx_run() { # <sed expression applied to the variable lines, or empty> -> output 
 }
 out="$(fx_run)"; rc=$?
 verdict "fixtures.mjs: a good set writes the document" 0 '"version": 1' "$out" "$rc"
-verdict "fixtures.mjs: ... valid JSON with the three users, the urls and no stray member" 0 "shape-ok" "$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const u=Object.keys(j.users).join(",");console.log(Object.keys(j).join(",")==="version,urls,users"&&u==="a,b,s"&&j.users.a.funded===true&&j.users.s.funded===false&&j.users.s.m2_account_id===null&&j.users.a.m2_account_id==="acct-a"&&j.urls.sink_smtp_port===1025?"shape-ok":s)})')" 0
+verdict "fixtures.mjs: ... valid JSON with the three users, the four administrators, the urls, the break-glass canary and no stray member" 0 "shape-ok" "$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const u=Object.keys(j.users).join(",");console.log(Object.keys(j).join(",")==="version,urls,users,admins,breakglassCanary"&&/^bgcanary-[0-9a-f]{32}$/.test(j.breakglassCanary)&&Object.keys(j.admins).join(",")==="a,b,nomfa,disabled"&&j.admins.a.active===true&&j.admins.a.mfa==="enrol"&&j.admins.nomfa.mfa==="never"&&j.admins.disabled.active===false&&j.admins.a.display_name==="E2E Admin A"&&j.admins.a.password.length>=16&&u==="a,b,s"&&j.users.a.funded===true&&j.users.s.funded===false&&j.users.s.m2_account_id===null&&j.users.a.m2_account_id==="acct-a"&&j.urls.sink_smtp_port===1025?"shape-ok":s)})')" 0
 out="$(fx_run 's/^E2E_ID_a=.*/E2E_ID_a=not-a-uuid/')"; rc=$?
 verdict "fixtures.mjs: an id that is not a uuid" 1 "E2E_ID_a: must be a lower-case uuid" "$out" "$rc"
 out="$(fx_run '/^E2E_PW_b=/d')"; rc=$?
@@ -260,10 +304,58 @@ out="$(fx_run 's/^E2E_TAGS=.*/E2E_TAGS=/')"; rc=$?
 verdict "fixtures.mjs: no user at all" 2 "E2E_TAGS names no user" "$out" "$rc"
 out="$(fx_run 's/^E2E_TAGS=.*/E2E_TAGS=a B s/')"; rc=$?
 verdict "fixtures.mjs: a tag that is not lower case" 1 "the tag 'B' must be lower case letters and digits" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_ID_a=.*/E2E_ADMIN_ID_a=not-a-uuid/')"; rc=$?
+verdict "fixtures.mjs: an administrator id that is not a uuid" 1 "E2E_ADMIN_ID_a: must be a lower-case uuid" "$out" "$rc"
+out="$(fx_run '/^E2E_ADMIN_PW_b=/d')"; rc=$?
+verdict "fixtures.mjs: a missing administrator password names the variable" 1 "E2E_ADMIN_PW_b: is not set" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_PW_a=.*/E2E_ADMIN_PW_a=short/')"; rc=$?
+verdict "fixtures.mjs: an administrator password under 16 characters" 1 "E2E_ADMIN_PW_a: must be at least 16 characters" "$out" "$rc"
+case "$out" in *short*) leaked=yes;; *) leaked=no;; esac
+verdict "fixtures.mjs: ... and a refusal never shows the value" 0 "no" "$leaked" 0
+out="$(fx_run 's/^E2E_ADMIN_PW_a=.*/E2E_ADMIN_PW_a=aaaaaaaaaaaaaaaaaaaaaaaa/')"; rc=$?
+verdict "fixtures.mjs: an administrator with a user's password" 1 "E2E_ADMIN_PW_a: equals another login's password" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_EMAIL_a=.*/E2E_ADMIN_EMAIL_a=e2e-a@example.test/')"; rc=$?
+verdict "fixtures.mjs: an administrator with a user's address" 1 "E2E_ADMIN_EMAIL_a: equals another login's email" "$out" "$rc"
+out="$(fx_run "s/^E2E_ADMIN_ID_b=.*/E2E_ADMIN_ID_b=$UUID_ADA/")"; rc=$?
+verdict "fixtures.mjs: two administrators with one id" 1 "E2E_ADMIN_ID_b: equals another login's id" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_NAME_b=.*/E2E_ADMIN_NAME_b=E2E Admin A/')"; rc=$?
+verdict "fixtures.mjs: two administrators with one display name (the audit log could not tell them apart)" 1 "E2E_ADMIN_NAME_b: equals another administrator's display name" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_NAME_a=.*/E2E_ADMIN_NAME_a= /')"; rc=$?
+verdict "fixtures.mjs: a blank display name (platform.admins refuses it)" 1 "E2E_ADMIN_NAME_a: must not be blank" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_STATE_a=.*/E2E_ADMIN_STATE_a=gone/')"; rc=$?
+verdict "fixtures.mjs: an administrator state that is neither active nor disabled" 1 "E2E_ADMIN_STATE_a: must be active or disabled" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_MFA_a=.*/E2E_ADMIN_MFA_a=maybe/')"; rc=$?
+verdict "fixtures.mjs: a second-step setting that is neither enrol nor never" 1 "E2E_ADMIN_MFA_a: must be enrol or never" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_STATE_disabled=.*/E2E_ADMIN_STATE_disabled=active/')"; rc=$?
+verdict "fixtures.mjs: no disabled administrator (nobody to prove a disabled admin is refused)" 1 "the fixtures need a disabled administrator" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_MFA_nomfa=.*/E2E_ADMIN_MFA_nomfa=enrol/')"; rc=$?
+verdict "fixtures.mjs: no administrator who never enrols (nobody to prove an aal1 session is refused)" 1 "the fixtures need an active administrator who never enrols a second step" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_MFA_b=.*/E2E_ADMIN_MFA_b=never/')"; rc=$?
+verdict "fixtures.mjs: only one administrator who may enrol (the audit log needs a second name)" 1 "at least two active administrators who may enrol a second step" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMINS=.*/E2E_ADMINS=/')"; rc=$?
+verdict "fixtures.mjs: no administrator at all" 1 "E2E_ADMINS: names no administrator" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMINS=.*/E2E_ADMINS=a B nomfa disabled/')"; rc=$?
+verdict "fixtures.mjs: an administrator tag that is not lower case" 1 "the tag 'B' must be lower case letters and digits" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMINS=.*/E2E_ADMINS=a b b nomfa disabled/')"; rc=$?
+verdict "fixtures.mjs: an administrator tag named twice" 1 "the tag 'b' is named twice" "$out" "$rc"
+# the break-glass canary (Phase 7, chunk C13, specs part 4)
+verdict "fixtures.mjs: the canary is written under the member breakglassCanary, exactly as it was given" 0 "canary-kept" "$([ "$(fx_run | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).breakglassCanary))')" = "$BGC" ] && echo canary-kept || echo wrong)" 0
+out="$(fx_run '/^E2E_BREAKGLASS_CANARY=/d')"; rc=$?
+verdict "fixtures.mjs: no canary" 1 "E2E_BREAKGLASS_CANARY: is not set" "$out" "$rc"
+out="$(fx_run 's/^E2E_BREAKGLASS_CANARY=.*/E2E_BREAKGLASS_CANARY=a-password-of-sorts/')"; rc=$?
+verdict "fixtures.mjs: a canary that is not of the minted shape ('bgcanary-' and 32 hexadecimal digits)" 1 "E2E_BREAKGLASS_CANARY: must be 'bgcanary-' and 32 lower-case hexadecimal digits" "$out" "$rc"
+case "$out" in *"a-password-of-sorts"*) leaked=yes;; *) leaked=no;; esac
+verdict "fixtures.mjs: ... and a refusal of the canary never shows its value" 0 "no" "$leaked" 0
+out="$(fx_run 's/^E2E_BREAKGLASS_CANARY=.*/E2E_BREAKGLASS_CANARY=BGCANARY-0123456789ABCDEF0123456789ABCDEF/')"; rc=$?
+verdict "fixtures.mjs: a canary in upper case is not the shape either" 1 "E2E_BREAKGLASS_CANARY: must be 'bgcanary-'" "$out" "$rc"
+out="$(fx_run "s/^E2E_PW_a=.*/E2E_PW_a=$BGC/")"; rc=$?
+verdict "fixtures.mjs: a canary that is also a login's password (the two leaks could not be told apart)" 1 "E2E_BREAKGLASS_CANARY: equals a login's password" "$out" "$rc"
+out="$(fx_run "s/^E2E_ADMIN_PW_b=.*/E2E_ADMIN_PW_b=$BGC/")"; rc=$?
+verdict "fixtures.mjs: ... an administrator's password as well" 1 "E2E_BREAKGLASS_CANARY: equals a login's password" "$out" "$rc"
 
 # ── the stand-ins of the secrets of a run, and of the services ──
-SECRETVARS="GT_JWT_SECRET GT_DB_PASS E2E_UNSUB E2E_SERVICE M2_TOKEN M3_TOKEN M3_ADMIN_KEY M2_ADMIN_KEY M2_WORKER_TOKEN M3_WORKER_TOKEN M3_WORKER2_TOKEN M3_WORKER3_TOKEN SINK_PASS JOBS_M1K JOBS_VENDOR PG_PASS PL_PASS"
-USERVARS="E2E_PW_a E2E_PW_b E2E_PW_c E2E_PW_s E2E_LINK_a E2E_LINK_b E2E_LINK_c E2E_LINK_s"
+SECRETVARS="GT_JWT_SECRET GT_DB_PASS E2E_UNSUB E2E_SERVICE M2_TOKEN M3_TOKEN M3_ADMIN_KEY M2_ADMIN_KEY M2_WORKER_TOKEN M3_WORKER_TOKEN M3_WORKER2_TOKEN M3_WORKER3_TOKEN SINK_PASS JOBS_M1K JOBS_VENDOR PG_PASS PL_PASS E2E_BG_CANARY"
+USERVARS="E2E_PW_a E2E_PW_b E2E_PW_c E2E_PW_s E2E_LINK_a E2E_LINK_b E2E_LINK_c E2E_LINK_s E2E_ADMIN_PW_a E2E_ADMIN_PW_b E2E_ADMIN_PW_nomfa E2E_ADMIN_PW_disabled"
 setsecrets() { local v; for v in $SECRETVARS; do printf -v "$v" '%s' "$(rnd 20)"; done; for v in $USERVARS; do printf -v "$v" '%s' "$(rnd 16)"; done; }
 
 # ── e2e_scan_log: one case per secret ──
@@ -292,8 +384,10 @@ out="$(scan_run 'a header eyJhbGci on its own, and a.b.c, and eyJ.x.y')"; rc=$?
 verdict "e2e_scan_log: strings that only start like a token are not a token (the pattern is not absurdly broad)" 0 "" "$out" "$rc"
 out="$(scan_run 'fine' all)"; rc=$?
 verdict "e2e_scan_log: with no secret known the scan refuses to run (it would look for nothing)" 1 "of this run are known to the scan of the log of x: it would look for almost nothing" "$out" "$rc"
+out="$(scan_run 'fine' "$SECRETVARS E2E_ADMIN_PW_a E2E_ADMIN_PW_b E2E_ADMIN_PW_nomfa E2E_ADMIN_PW_disabled")"; rc=$?
+verdict "e2e_scan_log: with only the four users' passwords and their four invite links known it still refuses (eight is under the floor of ten)" 1 "are known to the scan" "$out" "$rc"
 out="$(scan_run 'fine' "$SECRETVARS")"; rc=$?
-verdict "e2e_scan_log: with only the users' secrets known it still refuses (eight is under the floor of ten)" 1 "are known to the scan" "$out" "$rc"
+verdict "e2e_scan_log: the administrators' four passwords count among the secrets it looks for (twelve user-side secrets are over the floor, so the scan runs: the control of the case above)" 0 "" "$out" "$rc" "are known to the scan"
 
 # the values themselves never appear in the output of a red scan (checked for a real value, not a marker)
 leak_val() { ( set -u; W="$T/sl2"; rm -rf "$W"; mkdir -p "$W"; WORK="$W"; export WORK; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets; printf '%s' "$GT_JWT_SECRET" > "$W/secret.txt"; printf 'x %s y\n' "$GT_JWT_SECRET" > "$W/log.txt"; e2e_scan_log "$W/log.txt" "the log of x" ) 2>&1; }
@@ -313,6 +407,8 @@ art_run() { # mode: clean | secret-html | secret-zip | empty | nodir | fewsecret
     case "$1" in
       secret-html) printf '<html>%s</html>' "$M2_TOKEN" > "$W/e2e-artifacts/report/index.html";;
       secret-zip)  printf 'PK\000trace %s end' "$E2E_SERVICE" > "$W/e2e-artifacts/test-results/t1/trace.zip";;
+      canary-html) printf '<html>%s</html>' "$E2E_BG_CANARY" > "$W/e2e-artifacts/report/index.html";;
+      canary-zip)  printf 'PK\000trace %s end' "$E2E_BG_CANARY" > "$W/e2e-artifacts/test-results/t1/trace.zip";;
       empty)       rm -rf "$W/e2e-artifacts"; mkdir -p "$W/e2e-artifacts";;
       nodir)       rm -rf "$W/e2e-artifacts";;
       fewsecrets)  for v in $SECRETVARS; do case "$v" in GT_JWT_SECRET|E2E_UNSUB|M2_TOKEN) ;; *) printf -v "$v" '%s' "";; esac; done;;
@@ -329,6 +425,12 @@ out="$(art_run secret-zip)"; rc=$?
 verdict "e2e_scan_artifacts: a secret inside a trace (a zip)" 1 "appears inside the zip test-results/t1/trace.zip (not shown; the artifacts directory was emptied" "$out" "$rc"
 verdict "e2e_scan_artifacts: ... and nothing is left to upload (the directory is emptied)" 0 "FILES-LEFT: 0" "$( cd "$T/art-secret-zip" && echo "FILES-LEFT: $(find e2e-artifacts -type f | wc -l | tr -d ' ')" )" 0
 verdict "e2e_scan_artifacts: ... for the text file too" 0 "FILES-LEFT: 0" "$( cd "$T/art-secret-html" && echo "FILES-LEFT: $(find e2e-artifacts -type f | wc -l | tr -d ' ')" )" 0
+out="$(art_run canary-html)"; rc=$?
+verdict "e2e_scan_artifacts: the break-glass canary in the HTML report is red like any infrastructure secret (CONTROL: the clean run above has the same canary set and is green)" 1 "appears in the artifact report/index.html (not shown; the artifacts directory was emptied" "$out" "$rc"
+verdict "e2e_scan_artifacts: ... and nothing is left to upload" 0 "FILES-LEFT: 0" "$( cd "$T/art-canary-html" && echo "FILES-LEFT: $(find e2e-artifacts -type f | wc -l | tr -d ' ')" )" 0
+out="$(art_run canary-zip)"; rc=$?
+verdict "e2e_scan_artifacts: the break-glass canary inside a trace (a zip: what a failed test's API call would leave)" 1 "appears inside the zip test-results/t1/trace.zip (not shown; the artifacts directory was emptied" "$out" "$rc"
+verdict "e2e_scan_artifacts: ... and nothing is left to upload (the zip case too)" 0 "FILES-LEFT: 0" "$( cd "$T/art-canary-zip" && echo "FILES-LEFT: $(find e2e-artifacts -type f | wc -l | tr -d ' ')" )" 0
 out="$(art_run empty)"; rc=$?
 verdict "e2e_scan_artifacts: an empty directory (the run wrote nothing)" 1 "the artifacts directory is empty after the run" "$out" "$rc"
 out="$(art_run nodir)"; rc=$?
@@ -360,7 +462,7 @@ leak_run() { # <service whose log holds the text> <text> [empty: service whose l
     e2e_secret_leak ) 2>&1
 }
 out="$(leak_run none 'nothing')"; rc=$?
-verdict "e2e_secret_leak: clean logs of fifteen services" 0 "appears in the logs of 15 services or in the browser run's own output" "$out" "$rc"
+verdict "e2e_secret_leak: clean logs of sixteen services (GoTrue's mail sink is one of them)" 0 "appears in the logs of 16 services or in the browser run's own output" "$out" "$rc"
 out="$(leak_run e2e-platform "dsn password $(rnd 20)")"; rc=$?
 verdict "e2e_secret_leak: a harmless line is not a leak" 0 "none of this run's secrets" "$out" "$rc"
 out="$(leak_run e2e-platform "token $FAKE_JWT")"; rc=$?
@@ -369,6 +471,94 @@ out="$( W="$T/lk2"; rm -rf "$W"; mkdir -p "$W"; ( set -u; WORK="$W"; export WORK
 verdict "e2e_secret_leak: an empty log of GoTrue is a scan of nothing" 1 "the log of gotrue, which the leak check must read, is empty" "$out" "$rc"
 out="$( W="$T/lk3"; rm -rf "$W"; mkdir -p "$W"; ( set -u; WORK="$W"; export WORK; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets; E2E_UNSUB=""; DC() { echo line; }; e2e_secret_leak ) 2>&1 )"; rc=$?
 verdict "e2e_secret_leak: no secret of the run known to the shell" 1 "the secrets of this run are empty: the leak scan would look for nothing" "$out" "$rc"
+
+# ── the break-glass canary (Phase 7, chunk C13, specs part 4): minted, scanned for in the logs, in the run's own output and in the artifacts ──
+CANARY_SVCS="$( . "$HERE/stage.sh"; echo "${E2E_CANARY_LOGS[*]}" )"
+cm_run() { # mode: good | empty | short -> the output of e2e_mint_canary; the canary it made is in $T/cm-<mode>/canary.txt
+  W="$T/cm-$1"; rm -rf "$W"; mkdir -p "$W"
+  ( set -u; WORK="$W"; export WORK; . "$T/scan-env.sh"; . "$HERE/stage.sh"
+    mask() { printf '%s\n' "$1" >> "$WORK/masked.log"; }
+    case "$1" in empty) openssl() { :; };; short) openssl() { rnd 5; };; esac
+    e2e_mint_canary; rc=$?; printf '%s' "$E2E_BG_CANARY" > "$WORK/canary.txt"; echo "RC: $rc" ) 2>&1
+}
+out="$(cm_run good)"; rc=$?
+verdict "e2e_mint_canary: a good mint" 0 "minted for the break-glass specs: 1 canary SMTP password" "$out" "$rc"
+canary_a="$(cat "$T/cm-good/canary.txt")"
+verdict "e2e_mint_canary: ... it is 'bgcanary-' and 32 random hexadecimal digits, 41 characters" 0 "shape" "$(printf '%s\n' "$canary_a" | grep -qE '^bgcanary-[0-9a-f]{32}$' && [ "${#canary_a}" = 41 ] && echo shape || echo "${#canary_a} characters")" 0
+verdict "e2e_mint_canary: ... it was masked (once, whole), and the mask came from the very value the shell kept" 0 "masked" "$([ "$(grep -cxF "$canary_a" "$T/cm-good/masked.log")" = 1 ] && [ "$(wc -l < "$T/cm-good/masked.log" | tr -d ' ')" = 1 ] && echo masked || echo wrong)" 0
+case "$out" in *"$canary_a"*) leaked=yes;; *) leaked=no;; esac
+verdict "e2e_mint_canary: ... and it is never printed" 0 "no" "$leaked" 0
+out2="$(cm_run good)"; canary_b="$(cat "$T/cm-good/canary.txt")"
+verdict "e2e_mint_canary: ... CONTROL: every run mints its own (two mints are two different values)" 0 "different" "$([ -n "$canary_a" ] && [ -n "$canary_b" ] && [ "$canary_a" != "$canary_b" ] && echo different || echo same)" 0
+out="$(cm_run empty)"; rc=$?
+verdict "e2e_mint_canary: a tool that printed nothing is refused" 1 "could not mint the break-glass canary (openssl rand did not print 32 hexadecimal digits" "$out" "$rc"
+out="$(cm_run short)"; rc=$?
+verdict "e2e_mint_canary: a canary of the wrong length is refused" 1 "could not mint the break-glass canary" "$out" "$rc"
+verdict "e2e_mint_canary: ... a refused canary is not masked as if it were a secret of the run (nothing was kept)" 0 "unmasked" "$([ ! -s "$T/cm-short/masked.log" ] && echo unmasked || echo masked)" 0
+verdict "e2e_mint_canary: it writes no env file, no compose file and no container's environment (the function never names the env file or a docker command)" 0 "nowhere" "$(sed -n '/^e2e_mint_canary() {/,/^}/p' "$HERE/stage.sh" | grep -v '^[[:space:]]*#' | grep -qE 'harness\.env|H_E2E|DC |docker|--env' && echo written || echo nowhere)" 0
+verdict "e2e_mint_canary: ... and no compose file of the harness names it (the browser reads it from the fixtures file)" 0 "none" "$(grep -liE 'canary|breakglass_canary|BG_CANARY' "$HARNESS"/docker-compose*.yml | head -1 | grep . || echo none)" 0
+verdict "e2e_infra_secrets: the canary is among the secrets every log and artifact is read for" 0 "1" "$( ( set -u; WORK="$T"; . "$T/scan-env.sh"; . "$HERE/stage.sh"; E2E_BG_CANARY=probe-canary-value; e2e_infra_secrets | grep -cxF probe-canary-value ) 2>&1 )" 0
+verdict "e2e_infra_secrets: ... and an unminted canary adds no empty line (an empty pattern would match every line)" 0 "0" "$( ( set -u; WORK="$T"; . "$T/scan-env.sh"; . "$HERE/stage.sh"; E2E_BG_CANARY=""; e2e_infra_secrets | grep -cx '' ) 2>&1 )" 0
+
+cs_run() { # <function and its arguments>; the caller's SC_CANARY_SVC (a list of services whose log holds the canary), SC_CANARY_LINES (how many lines), SC_LOGS_FAIL (a service whose log cannot be read), SC_CANARY_EMPTY=1
+  W="$T/cs"; rm -rf "$W"; mkdir -p "$W"
+  ( set -u; WORK="$W"; export WORK; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets
+    printf '%s' "$E2E_BG_CANARY" > "$W/canary.txt"
+    [ "${SC_CANARY_EMPTY:-0}" != 1 ] || E2E_BG_CANARY=""
+    DC() {
+      [ "$1" = logs ] || return 1
+      local svc="${@: -1}" i=0
+      [ "${SC_LOGS_FAIL:-}" != "$svc" ] || return 1
+      echo "ordinary line of $svc"
+      case " ${SC_CANARY_SVC:-} " in *" $svc "*) while [ "$i" -lt "${SC_CANARY_LINES:-1}" ]; do echo "leaked $(cat "$WORK/canary.txt") here"; i=$((i+1)); done;; esac
+      return 0
+    }
+    "$@"; echo "RC: $?" ) 2>&1
+}
+out="$(cs_run e2e_canary_scan)"; rc=$?
+verdict "e2e_canary_scan: no log holds the canary" 0 "the break-glass canary is in none of the logs of 7 containers (e2e-platform e2e-edge m3 m3-worker m3-worker-2 m3-worker-3 gotrue)" "$out" "$rc"
+verdict "e2e_canary_scan: the seven containers are the platform, the TLS edge, module 3, its three workers and GoTrue, all of them services of the scope" 0 "seven" "$( . "$HERE/stage.sh"; [ "${E2E_CANARY_LOGS[*]}" = "e2e-platform e2e-edge m3 m3-worker m3-worker-2 m3-worker-3 gotrue" ] || { echo "the list is ${E2E_CANARY_LOGS[*]}"; exit 0; }; for s in "${E2E_CANARY_LOGS[@]}"; do printf ' %s ' "${E2E_SERVICES[@]}" | grep -q " $s " || { echo "$s is no service of the scope"; exit 0; }; done; echo seven )" 0
+for svc in $CANARY_SVCS; do
+  out="$(SC_CANARY_SVC="$svc" cs_run e2e_canary_scan)"; rc=$?
+  verdict "e2e_canary_scan: the canary in the log of $svc is red, names the container and the number of lines" 1 "appears in the log of: $svc (1 line(s)) (the text is not shown: it is public)" "$out" "$rc" "$(cat "$T/cs/canary.txt")"
+done
+out="$(SC_CANARY_SVC=e2e-platform SC_CANARY_LINES=3 cs_run e2e_canary_scan)"; rc=$?
+verdict "e2e_canary_scan: ... the number is the number of LINES that hold it" 1 "e2e-platform (3 line(s))" "$out" "$rc"
+out="$(SC_CANARY_SVC="m3 gotrue" cs_run e2e_canary_scan)"; rc=$?
+verdict "e2e_canary_scan: two containers that hold it are both named" 1 "appears in the log of: m3 (1 line(s)) gotrue (1 line(s))" "$out" "$rc"
+verdict "e2e_canary_scan: ... a hit tells run.sh not to dump the services' logs (a workflow log is public)" 1 "NO_DUMP=1" "$out" "$rc"
+out="$(SC_LOGS_FAIL=e2e-edge cs_run e2e_canary_scan)"; rc=$?
+verdict "e2e_canary_scan: a log that cannot be read is red, not a scan of nothing" 1 "could not read the log of e2e-edge for the break-glass canary scan" "$out" "$rc"
+out="$(SC_CANARY_EMPTY=1 cs_run e2e_canary_scan)"; rc=$?
+verdict "e2e_canary_scan: no canary minted (e2e_mint_canary did not run) is red: it would look for nothing" 1 "the break-glass canary is empty: e2e_mint_canary did not run" "$out" "$rc"
+out="$(SC_CANARY_SVC=smtp-ctl cs_run e2e_canary_scan)"; rc=$?
+verdict "e2e_canary_scan: a container outside the seven (the sink) is not this scan's business" 0 "none of the logs of 7 containers" "$out" "$rc"
+out="$(SC_CANARY_SVC=smtp-ctl cs_run e2e_secret_leak)"; rc=$?
+verdict "e2e_secret_leak: ... but the general leak scan reads that log too, and the canary is one of the secrets of the run, so it is red there" 1 "a secret of this run appears in the log of smtp-ctl (the text is not shown: it is public)" "$out" "$rc" "$(cat "$T/cs/canary.txt")"
+out="$(SC_CANARY_SVC=e2e-platform SC_CANARY_LINES=2 cs_run e2e_secret_leak)"; rc=$?
+verdict "e2e_secret_leak: the canary in the platform's log is judged by the canary scan FIRST: the answer names the container and the 2 lines" 1 "appears in the log of: e2e-platform (2 line(s))" "$out" "$rc" "a secret of this run appears in the log of"
+verdict "e2e_secret_leak: ... and never shows it" 0 "no" "$( case "$out" in *"$(cat "$T/cs/canary.txt")"*) echo yes;; *) echo no;; esac )" 0
+out="$(cs_run e2e_secret_leak)"; rc=$?
+verdict "e2e_secret_leak: CONTROL: with the canary in no log the same function is green and says the canary scan ran" 0 "the break-glass canary is in none of the logs of 7 containers" "$out" "$rc"
+
+cf_run() { # <number of lines that hold the canary> [empty | missing]: the scan of one file, as e2e_run_tests makes it of the run's own output
+  W="$T/cf"; rm -rf "$W"; mkdir -p "$W"
+  ( set -u; WORK="$W"; export WORK; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets
+    printf '%s' "$E2E_BG_CANARY" > "$W/canary.txt"
+    echo "ordinary line" > "$W/f.log"; i=0; while [ "$i" -lt "$1" ]; do echo "leaked $E2E_BG_CANARY here" >> "$W/f.log"; i=$((i+1)); done
+    [ "${2:-}" != empty ] || E2E_BG_CANARY=""
+    [ "${2:-}" != missing ] || rm -f "$W/f.log"
+    e2e_canary_scan_file "$W/f.log" "the browser run's own output"; echo "RC: $?" ) 2>&1
+}
+out="$(cf_run 0)"; rc=$?
+verdict "e2e_canary_scan_file: a file with no canary is green" 0 "RC: 0" "$out" "$rc" "appears in"
+out="$(cf_run 2)"; rc=$?
+verdict "e2e_canary_scan_file: a file that holds it is red, names the label and the number of lines" 1 "the break-glass canary (the SMTP password of the account the specs revealed) appears in the browser run's own output: 2 line(s) (the text is not shown: it is public)" "$out" "$rc" "$(cat "$T/cf/canary.txt")"
+verdict "e2e_canary_scan_file: ... and tells run.sh not to dump the logs" 1 "NO_DUMP=1" "$out" "$rc"
+out="$(cf_run 1 missing)"; rc=$?
+verdict "e2e_canary_scan_file: a file that does not exist is red, not green" 1 "the break-glass canary scan could not read the browser run's own output" "$out" "$rc"
+out="$(cf_run 1 empty)"; rc=$?
+verdict "e2e_canary_scan_file: no canary minted is red" 1 "the break-glass canary is empty: e2e_mint_canary did not run" "$out" "$rc"
 
 
 # ── the stand-ins of the services (module 2's operator surface, GoTrue's admin route, psql, the compose CLI) ──
@@ -385,20 +575,55 @@ jobs_cid() { echo "cid-$1"; }
 m2w_stage_5c() { echo "5c-called"; }
 m3w_stage_5b() { echo "5b-called probe=${M3W_PROBE_SVC:-}"; }
 psql_su() {
-  printf '%s\n' "$1" >> "$WORK/sql.log"
+  printf -- '--CALL--\n%s\n' "$1" >> "$WORK/sql.log"
   case "$1" in
     *"select converged_version"*) echo "${SC_M3:-t}";;
     *"WITH i AS"*) echo "${SC_LEDGER:-1}";;
     *"WITH u AS"*) echo "${SC_DIAL:-1}";;
+    *"INSERT INTO platform.admins"*) [ "${SC_ADMIN_SQL_FAIL:-}" = insert ] && return 1;;
+    *"UPDATE platform.admins SET disabled_at"*) [ "${SC_ADMIN_SQL_FAIL:-}" = disable ] && return 1;;
+    *"FROM platform.admins a JOIN public.users u"*) echo "${SC_ADMIN_ROWS:-1}";;
+    *"INSERT INTO verify.nodes"*) [ "${SC_NODES_FAIL:-0}" = 1 ] && return 1;;
+    *"FROM platform.m1_nodes()"*) [ "${SC_NODES_READ_FAIL:-0}" = 1 ] && return 1; echo "${SC_NODES:-2}";;
   esac
   return 0
 }
 POOL_DEFAULT='{"id":"55555555-5555-4555-8555-555555555555"}'; ACCT_DEFAULT='{"id":"acct-1"}'
+admin_uuid_of() { case "$1" in *e2e-admin-a@*) echo aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa;; *e2e-admin-b@*) echo bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb;; *e2e-admin-nomfa@*) echo cccccccc-cccc-4ccc-8ccc-cccccccccccc;; *e2e-admin-disabled@*) echo dddddddd-dddd-4ddd-8ddd-dddddddddddd;; esac; }
 uuid_of() { case "$1" in *e2e-a@*) echo 11111111-1111-4111-8111-111111111111;; *e2e-b@*) echo 22222222-2222-4222-8222-222222222222;; *e2e-c@*) echo 33333333-3333-4333-8333-333333333333;; *e2e-s@*) echo 44444444-4444-4444-8444-444444444444;; esac; }
 DC() {
   printf '%s\n' "$*" >> "$WORK/dc.log"
   case "$*" in
     "exec -T gotrue wget"*)
+      case "$*" in
+        *"/admin/users"*)
+          [ "${SC_ADMIN_FAIL:-0}" = 1 ] && return 1
+          case "${SC_ADMIN:-good}" in
+            good) printf '{"id":"%s","aud":"authenticated","email":"x"}' "$(admin_uuid_of "$*")";;
+            noid) printf '{"aud":"authenticated"}';;
+          esac
+          return 0;;
+        *"/invite?"*)
+          [ "${SC_MAIL_INVITE_FAIL:-0}" = 1 ] && return 1
+          case "${SC_MAIL_INVITE:-good}" in
+            good) printf '{"id":"66666666-6666-4666-8666-666666666666","email":"e2e-mailcheck@example.test"}';;
+            noid) printf '{"email":"e2e-mailcheck@example.test"}';;
+          esac
+          return 0;;
+        *"/api/v1/messages"*)
+          [ "${SC_MAIL_API_FAIL:-0}" = 1 ] && return 1
+          if [ "${SC_MAIL_NONE:-0}" = 1 ]; then printf '{"total":0,"messages":[]}'; else printf '{"total":2,"messages":[{"ID":"OTHER1","To":[{"Name":"","Address":"someone@example.test"}]},{"ID":"MSG1","To":[{"Name":"","Address":"e2e-mailcheck@example.test"}]}]}'; fi
+          return 0;;
+        *"/api/v1/message/"*)
+          case "${SC_MAIL_LINK:-good}" in
+            good)        printf '{"ID":"MSG1","HTML":"<h2>You have been invited</h2><p><a href=\\"https://auth.harness.test/auth/v1/verify?token=a1b2c3&amp;type=invite&amp;redirect_to=https://app.harness.test\\">Accept invitation</a></p>"}';;
+            defaultpath) printf '{"ID":"MSG1","HTML":"<p><a href=\\"https://auth.harness.test/verify?token=a1b2c3&amp;type=invite&amp;redirect_to=https://app.harness.test\\">Accept invitation</a></p>"}';;
+            noanchor)    printf '{"ID":"MSG1","HTML":"<p>No link in this one</p>"}';;
+            recovery)    printf '{"ID":"MSG1","HTML":"<p><a href=\\"https://auth.harness.test/auth/v1/verify?token=a1b2c3&amp;type=recovery&amp;redirect_to=https://app.harness.test\\">Reset</a></p>"}';;
+            badredirect) printf '{"ID":"MSG1","HTML":"<p><a href=\\"https://auth.harness.test/auth/v1/verify?token=a1b2c3&amp;type=invite&amp;redirect_to=http%%3A%%2F%%2Flocalhost\\">Accept</a></p>"}';;
+          esac
+          return 0;;
+      esac
       [ "${SC_WGET_FAIL:-0}" = 1 ] && return 1
       id="$(uuid_of "$*")"; email="$(printf '%s' "$*" | grep -o 'e2e-[a-z]@example.test' | head -1)"
       case "${SC_INVITE:-good}" in
@@ -559,14 +784,134 @@ verdict "e2e_describe_body: nothing" 0 "0 bytes, empty" "$(desc '')" 0
 verdict "e2e_describe_body: an HTML page" 0 "NOT JSON (it starts with a < character)" "$(desc '<html>nope</html>')" 0
 verdict "e2e_describe_body: a truncated JSON document (what a cut body looks like)" 0 "NOT JSON (it starts with a { character)" "$(desc '{"id":"abc","kind":"dedi')" 0
 
-# ── e2e_users: the four users and the fixtures file ──
+# ── e2e_admin, e2e_admins (Phase 7): the administrators ──
+ADMIN_ID_A="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"; ADMIN_ID_D="dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+out="$(us_run e2e_admin a)"; rc=$?
+verdict "e2e_admin: an active administrator" 0 "administrator a: a GoTrue login with a password, a platform user, a platform.admins row (E2E Admin A, active), no second step (enrol)" "$out" "$rc"
+verdict "e2e_admin: ... GoTrue's admin route makes the login with the address, a minted password and a confirmed address (no invite, no mail)" 0 "created" "$(grep -q 'exec -T gotrue wget .*--post-data {"email":"e2e-admin-a@example.test","password":"[0-9a-f]\{32\}","email_confirm":true} http://127.0.0.1:9999/admin/users$' "$T/us/dc.log" && echo created || echo missing)" 0
+verdict "e2e_admin: ... the platform user has GoTrue's id as id and as auth_user_id, in public.users" 0 "row" "$(grep -q "INSERT INTO public.users (id, auth_user_id, email) VALUES ('$ADMIN_ID_A', '$ADMIN_ID_A', 'e2e-admin-a@example.test')" "$T/us/sql.log" && echo row || echo missing)" 0
+verdict "e2e_admin: ... the platform.admins row has the same id and a display name" 0 "admin-row" "$(grep -q "INSERT INTO platform.admins (id, display_name) VALUES ('$ADMIN_ID_A', 'E2E Admin A')" "$T/us/sql.log" && echo admin-row || echo missing)" 0
+verdict "e2e_admin: ... an active administrator is never disabled" 0 "none" "$(! grep -q 'UPDATE platform.admins' "$T/us/sql.log" && echo none || echo disabled)" 0
+verdict "e2e_admin: ... the read-back asks for an ACTIVE row of that name, an active user and the address" 0 "readback" "$(grep -q "(a.disabled_at IS NOT NULL) = false AND u.is_active AND u.email = 'e2e-admin-a@example.test'" "$T/us/sql.log" && echo readback || echo missing)" 0
+verdict "e2e_admin: ... NO TOTP factor is made (the stage calls no factor route and writes no factor)" 0 "none" "$(! grep -qiE 'factor|mfa' "$T/us/dc.log" "$T/us/sql.log" && echo none || echo present)" 0
+apw="$(grep -o '"password":"[0-9a-f]*"' "$T/us/dc.log" | head -1 | sed 's/.*:"\(.*\)"/\1/')"
+verdict "e2e_admin: ... CONTROL: the password was found in the call (so the leak check below looked for something)" 0 "found" "$([ "${#apw}" = 32 ] && echo found || echo "${#apw}")" 0
+case "$out" in *"$apw"*) leaked=yes;; *) leaked=no;; esac
+verdict "e2e_admin: ... the password is nowhere in the output" 0 "no" "$leaked" 0
+out="$(us_run e2e_admin disabled)"; rc=$?
+verdict "e2e_admin: the disabled administrator" 0 "administrator disabled: a GoTrue login with a password, a platform user, a platform.admins row (E2E Admin Disabled, disabled), no second step (enrol)" "$out" "$rc"
+verdict "e2e_admin: ... is made ACTIVE first and disabled afterwards by an UPDATE of disabled_at (the order of the log)" 0 "ordered" "$(i="$(grep -n 'INSERT INTO platform.admins' "$T/us/sql.log" | head -1 | cut -d: -f1)"; u="$(grep -n "UPDATE platform.admins SET disabled_at = now() WHERE id = '$ADMIN_ID_D'" "$T/us/sql.log" | head -1 | cut -d: -f1)"; [ -n "$i" ] && [ -n "$u" ] && [ "$i" -lt "$u" ] && echo ordered || echo "insert $i update $u")" 0
+verdict "e2e_admin: ... and is read back as disabled" 0 "readback" "$(grep -q '(a.disabled_at IS NOT NULL) = true' "$T/us/sql.log" && echo readback || echo missing)" 0
+out="$(us_run e2e_admin nomfa)"; rc=$?
+verdict "e2e_admin: the administrator who never enrols" 0 "administrator nomfa: a GoTrue login with a password, a platform user, a platform.admins row (E2E Admin NoMfa, active), no second step (never)" "$out" "$rc"
+out="$(SC_ADMIN_FAIL=1 us_run e2e_admin a)"; rc=$?
+verdict "e2e_admin: GoTrue that refuses to create the administrator" 1 "GoTrue refused to create the administrator a at POST /admin/users" "$out" "$rc"
+verdict "e2e_admin: ... the log of GoTrue is printed first" 1 "LOG-MARKER of gotrue" "$out" "$rc"
+out="$(SC_ADMIN=noid us_run e2e_admin a)"; rc=$?
+verdict "e2e_admin: an answer with no user id" 1 "GoTrue's answer to the creation of the administrator a has no user id (the stage reads a top-level id): HTTP 200" "$out" "$rc"
+verdict "e2e_admin: ... says what it did get: the key names, never a value" 1 "a JSON object with the keys: aud" "$out" "$rc"
+out="$(SC_ADMIN_SQL_FAIL=insert us_run e2e_admin a)"; rc=$?
+verdict "e2e_admin: a platform.admins row that cannot be made" 1 "could not create the platform.admins row of the administrator a" "$out" "$rc"
+out="$(SC_ADMIN_SQL_FAIL=disable us_run e2e_admin disabled)"; rc=$?
+verdict "e2e_admin: a disabling that fails" 1 "could not disable the administrator disabled" "$out" "$rc"
+out="$(SC_ADMIN_ROWS=0 us_run e2e_admin a)"; rc=$?
+verdict "e2e_admin: a read-back that finds no such row" 1 "the administrator a was not stored as made (read back 0 row(s), want 1" "$out" "$rc"
+out="$( W="$T/us"; rm -rf "$W"; mkdir -p "$W"; ( set -u; WORK="$W"; export WORK; . "$T/user-env.sh"; . "$HERE/stage.sh"; setsecrets; E2E_SERVICE=x; E2E_ADMIN_PW_a=""; e2e_admin a ) 2>&1 )"; rc=$?
+verdict "e2e_admin: no password minted (e2e_mint did not run)" 1 "the administrator a has no password: e2e_mint did not run" "$out" "$rc"
+out="$(us_run e2e_admins)"; rc=$?
+verdict "e2e_admins: the four administrators" 0 "4 administrators made (a b nomfa disabled); none has a TOTP factor" "$out" "$rc"
+verdict "e2e_admins: ... four platform.admins rows, ONE disabling" 0 "four-one" "$([ "$(grep -c 'INSERT INTO platform.admins' "$T/us/sql.log")" = 4 ] && [ "$(grep -c 'UPDATE platform.admins' "$T/us/sql.log")" = 1 ] && echo four-one || echo wrong)" 0
+verdict "e2e_admins: ... four distinct addresses of the shape e2e-admin-<tag>@example.test, none a user's" 0 "addresses" "$([ "$(grep -o "INSERT INTO public.users (id, auth_user_id, email) VALUES ('[0-9a-f-]*', '[0-9a-f-]*', 'e2e-admin-[a-z]*@example.test')" "$T/us/sql.log" | sort -u | wc -l | tr -d ' ')" = 4 ] && echo addresses || echo wrong)" 0
+
+# ── e2e_mailpit_read: the two readers of Mailpit's answers, run for real ──
+rd() { ( set -u; . "$HERE/stage.sh"; e2e_mailpit_read "$@" ); }
+LISTJ='{"messages":[{"ID":"OTHER1","To":[{"Address":"someone@example.test"}]},{"ID":"WANT1","To":[{"Name":"x","Address":"E2E-Mailcheck@Example.test"}]}]}'
+verdict "e2e_mailpit_read id: the id of the message addressed to the address (case-insensitive), not the first message of the list" 0 "WANT1" "$(printf '%s' "$LISTJ" | rd id e2e-mailcheck@example.test)" 0
+verdict "e2e_mailpit_read id: CONTROL: an address nobody wrote to finds nothing" 0 "none" "$(r="$(printf '%s' "$LISTJ" | rd id nobody@example.test)"; [ -z "$r" ] && echo none || echo "$r")" 0
+verdict "e2e_mailpit_read id: an empty list finds nothing" 0 "none" "$(r="$(printf '%s' '{"messages":[]}' | rd id e2e-mailcheck@example.test)"; [ -z "$r" ] && echo none || echo "$r")" 0
+verdict "e2e_mailpit_read: a document that is not JSON prints nothing and does not fail" 0 "quiet" "$(r="$(printf '%s' 'not json at all' | rd id x@example.test)"; [ -z "$r" ] && echo quiet || echo "$r")" 0
+MSGJ='{"HTML":"<p><a href=\"https://app.harness.test/u/abc\">Unsubscribe</a> <a href=\"https://auth.harness.test/auth/v1/verify?token=t0k&amp;type=invite&#43;x&amp;redirect_to=https://app.harness.test\">Accept</a></p>"}'
+verdict "e2e_mailpit_read link: the anchor that goes to /verify (the first anchor, to another place, is skipped), its entities decoded" 0 "https://auth.harness.test/auth/v1/verify?token=t0k&type=invite+x&redirect_to=https://app.harness.test" "$(printf '%s' "$MSGJ" | rd link)" 0
+verdict "e2e_mailpit_read link: CONTROL: a message with no anchor to /verify has no link" 0 "none" "$(r="$(printf '%s' '{"HTML":"<p><a href=\"https://app.harness.test/u/abc\">Unsubscribe</a></p>"}' | rd link)"; [ -z "$r" ] && echo none || echo "$r")" 0
+verdict "e2e_mailpit_read link: a message with no HTML has no link" 0 "none" "$(r="$(printf '%s' '{"Text":"hello"}' | rd link)"; [ -z "$r" ] && echo none || echo "$r")" 0
+
+# ── e2e_mail (Phase 7): GoTrue's mail sink and one real invite through GoTrue ──
+out="$(us_run e2e_mail)"; rc=$?
+verdict "e2e_mail: the sink starts, an invite sent through GoTrue arrives there, its link is an invite under the GoTrue address of the scope" 0 "the mail sink is up; an invite sent through GoTrue's own POST /invite (the call the platform makes) arrived there" "$out" "$rc"
+verdict "e2e_mail: ... the sink is started alone and waited for" 0 "started" "$(grep -q '^up -d --no-deps --wait --wait-timeout 120 e2e-mail$' "$T/us/dc.log" && echo started || echo missing)" 0
+mk="$(grep -o 'Bearer [0-9a-f]*' "$T/us/dc.log" | head -1 | sed 's/^Bearer //')"
+verdict "e2e_mail: ... the invite is GoTrue's POST /invite on its own loopback, the service-role key as bearer and as apikey, the app as the redirect (the call the platform makes)" 0 "invite-asked" "$(grep -q "exec -T gotrue wget .*Authorization: Bearer $mk --header apikey: $mk .*--post-data {\"email\":\"e2e-mailcheck@example.test\"} http://127.0.0.1:9999/invite?redirect_to=https%3A%2F%2Fapp.harness.test" "$T/us/dc.log" && echo invite-asked || echo missing)" 0
+verdict "e2e_mail: ... the mail is read back from the sink's own API from inside GoTrue's container: the list, then the one message" 0 "read-back" "$(grep -q 'exec -T gotrue wget -q -O - http://e2e-mail:8025/api/v1/messages?limit=50' "$T/us/dc.log" && grep -q 'exec -T gotrue wget -q -O - http://e2e-mail:8025/api/v1/message/MSG1' "$T/us/dc.log" && echo read-back || echo missing)" 0
+case "$out" in *a1b2c3*) leaked=yes;; *) leaked=no;; esac
+verdict "e2e_mail: ... the link and its token are never printed" 0 "no" "$leaked" 0
+case "$out" in *"$mk"*) leaked=yes;; *) leaked=no;; esac
+verdict "e2e_mail: ... the service-role key is nowhere in the output (CONTROL: it was found on the call: ${#mk} characters)" 0 "no" "$leaked" 0
+out="$(SC_UP_FAIL=e2e-mail us_run e2e_mail)"; rc=$?
+verdict "e2e_mail: a mail sink that does not start" 1 "the mail sink (service e2e-mail, a Mailpit) did not start" "$out" "$rc"
+verdict "e2e_mail: ... its log is printed first" 1 "LOG-MARKER of e2e-mail" "$out" "$rc"
+out="$(SC_MAIL_API_FAIL=1 us_run e2e_mail)"; rc=$?
+verdict "e2e_mail: a sink whose API does not answer from GoTrue's container" 1 "the mail sink's API does not answer from GoTrue's container" "$out" "$rc"
+out="$(SC_MAIL_INVITE_FAIL=1 us_run e2e_mail)"; rc=$?
+verdict "e2e_mail: GoTrue that cannot send the invite (it answers 500 when its SMTP client fails)" 1 "GoTrue refused the test invite at POST /invite" "$out" "$rc"
+verdict "e2e_mail: ... the sentence names the SMTP settings to look at" 1 "GOTRUE_SMTP_HOST, GOTRUE_SMTP_PORT" "$out" "$rc"
+verdict "e2e_mail: ... and the log of GoTrue is printed first" 1 "LOG-MARKER of gotrue" "$out" "$rc"
+out="$(SC_MAIL_INVITE=noid us_run e2e_mail)"; rc=$?
+verdict "e2e_mail: an invite answer with no user id" 1 "GoTrue's answer to the test invite has no user id: " "$out" "$rc"
+out="$(SC_MAIL_NONE=1 us_run e2e_mail)"; rc=$?
+verdict "e2e_mail: no mail reaches the sink" 1 "no mail reached the mail sink within 20 s of the test invite" "$out" "$rc"
+out="$(SC_MAIL_LINK=noanchor us_run e2e_mail)"; rc=$?
+verdict "e2e_mail: a mail that holds no link to GoTrue's /verify" 1 "the mail GoTrue sent holds no link to its /verify" "$out" "$rc"
+out="$(SC_MAIL_LINK=defaultpath us_run e2e_mail)"; rc=$?
+verdict "e2e_mail: the link of the first runner run (our host, no /auth/v1: the mailer's URL path was the default)" 1 "does not start with https://auth.harness.test/auth/v1/verify? (it starts with 'https://auth.harness.test/verify')" "$out" "$rc" "a1b2c3"
+verdict "e2e_mail: ... and the sentence names the variable, not the token" 1 "GOTRUE_MAILER_URLPATHS_INVITE=/auth/v1/verify" "$out" "$rc" "a1b2c3"
+out="$(SC_MAIL_LINK=recovery us_run e2e_mail)"; rc=$?
+verdict "e2e_mail: a link that is not an invite" 1 "the link in the mail GoTrue sent is not an invite link" "$out" "$rc"
+out="$(SC_MAIL_LINK=badredirect us_run e2e_mail)"; rc=$?
+verdict "e2e_mail: a link that does not send the browser to the app" 1 "does not send the browser to https://app.harness.test after the verification" "$out" "$rc"
+out="$( W="$T/us"; rm -rf "$W"; mkdir -p "$W"; ( set -u; WORK="$W"; export WORK; . "$T/user-env.sh"; . "$HERE/stage.sh"; E2E_SERVICE=""; e2e_mail ) 2>&1 )"; rc=$?
+verdict "e2e_mail: no service-role key (e2e_mint did not run)" 1 "the service-role key was not minted" "$out" "$rc"
+
+# ── e2e_m1_nodes (Phase 7): the two node rows of module 1 ──
+nd_run() { W="$T/nd"; rm -rf "$W"; mkdir -p "$W"; ( set -u; WORK="$W"; export WORK; . "$T/user-env.sh"; . "$HERE/stage.sh"; setsecrets; "$@"; echo "RC: $?" ) 2>&1; }
+out="$(nd_run e2e_m1_nodes)"; rc=$?
+verdict "e2e_m1_nodes: two nodes written and read back through platform.m1_nodes()" 0 "module 1: 2 nodes written (e2e-node-active: active, promoted, audit green, warm-up 3 of 50; e2e-node-quarantined: quarantined, audit red with a ptr warning) and platform.m1_nodes() returns them" "$out" "$rc"
+nodecall="$(awk '/^--CALL--$/ {n++; next} n==1 {print}' "$T/nd/sql.log")"
+verdict "e2e_m1_nodes: ... the three INSERTs are ONE statement string, one call, so one transaction (all of it or none), nodes then audits then warm-up" 0 "one-call" "$(a="$(printf '%s\n' "$nodecall" | grep -n '^INSERT INTO verify.nodes ' | cut -d: -f1)"; b="$(printf '%s\n' "$nodecall" | grep -n '^INSERT INTO verify.node_audits ' | cut -d: -f1)"; c="$(printf '%s\n' "$nodecall" | grep -n '^INSERT INTO verify.node_warmup ' | cut -d: -f1)"; [ "$(grep -c '^--CALL--$' "$T/nd/sql.log")" = 2 ] && [ -n "$a" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && echo one-call || echo "calls $(grep -c '^--CALL--$' "$T/nd/sql.log") a=$a b=$b c=$c")" 0
+verdict "e2e_m1_nodes: ... the nodes INSERT names module 1's columns (migrations 0003, 0007, 0008, 0019) and the two rows' values" 0 "nodes-row" "$(f() { printf '%s\n' "$nodecall" | grep -qF -- "$1"; }; f "INSERT INTO verify.nodes (id, label, base_url, enabled, status, port25_open, last_audit_at, audit_status, registered_at, promoted_by_audit_id)" && f "VALUES ('e2e-node-active', 'E2E node (active)', 'http://e2e-node-active.example.test:8080', true, 'active', true, now() - interval '5 minutes', 'green', now() - interval '1 hour', 'e2e00000-0000-4000-8000-000000000001')," && f "('e2e-node-quarantined', 'E2E node (quarantined)', 'http://e2e-node-quarantined.example.test:8080', true, 'quarantined', false, now() - interval '10 minutes', 'red', now() - interval '1 hour', NULL);" && echo nodes-row || echo missing)" 0
+verdict "e2e_m1_nodes: ... the audits INSERT: a green audit with no warning and a red one with one ptr warning, each the node's own" 0 "audit-rows" "$(f() { printf '%s\n' "$nodecall" | grep -qF -- "$1"; }; f "INSERT INTO verify.node_audits (id, node_id, audited_at, audit_status, warnings, current_host_ip)" && f "VALUES ('e2e00000-0000-4000-8000-000000000001', 'e2e-node-active', now() - interval '5 minutes', 'green', '{}'::jsonb, NULL)," && f "('e2e00000-0000-4000-8000-000000000002', 'e2e-node-quarantined', now() - interval '10 minutes', 'red', '{\"ptr\": \"reverse DNS does not match\"}'::jsonb, NULL);" && echo audit-rows || echo missing)" 0
+verdict "e2e_m1_nodes: ... the warm-up INSERT: today's window (UTC) at 3 of 50 for the active node alone" 0 "warmup-row" "$(f() { printf '%s\n' "$nodecall" | grep -qF -- "$1"; }; f "INSERT INTO verify.node_warmup (node_id, window_start, count, cap)" && f "VALUES ('e2e-node-active', date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', 3, 50);" && [ "$(printf '%s\n' "$nodecall" | grep -c "INTO verify.node_warmup")" = 1 ] && echo warmup-row || echo missing)" 0
+verdict "e2e_m1_nodes: ... the audit that promoted the active node is the audit row that is written for it (promoted_by_audit_id = its audit id)" 0 "promoter" "$(a="$(printf '%s\n' "$nodecall" | grep -o "'e2e00000-0000-4000-8000-000000000001'" | wc -l | tr -d ' ')"; [ "$a" = 2 ] && echo promoter || echo "$a")" 0
+verdict "e2e_m1_nodes: ... the two base URLs are different (module 1's column is unique) and names under .test that nothing resolves" 0 "unique" "$(u="$(printf '%s\n' "$nodecall" | grep -o "'http://[a-z0-9.-]*:8080'" | sort -u | wc -l | tr -d ' ')"; [ "$u" = 2 ] && ! printf '%s\n' "$nodecall" | grep -o "'http://[a-z0-9.-]*:8080'" | grep -qv '\.example\.test:8080' && echo unique || echo "$u")" 0
+verdict "e2e_m1_nodes: ... the read-back asks the install function for the two nodes IN their two states" 0 "readback" "$(grep -q "SELECT count(\*) FROM platform.m1_nodes() WHERE (node_id = 'e2e-node-active' AND status = 'active') OR (node_id = 'e2e-node-quarantined' AND status = 'quarantined')" "$T/nd/sql.log" && echo readback || echo missing)" 0
+out="$(SC_NODES_FAIL=1 nd_run e2e_m1_nodes)"; rc=$?
+verdict "e2e_m1_nodes: a node row that module 1's tables refuse" 1 "could not write module 1's node fixtures" "$out" "$rc"
+out="$(SC_NODES_READ_FAIL=1 nd_run e2e_m1_nodes)"; rc=$?
+verdict "e2e_m1_nodes: the install function that does not exist (step 3b not run)" 1 "platform.m1_nodes() could not be read: the install step 3b" "$out" "$rc"
+out="$(SC_NODES=1 nd_run e2e_m1_nodes)"; rc=$?
+verdict "e2e_m1_nodes: the function returns one of the two" 1 "platform.m1_nodes() returned 1 of the 2 nodes the stage wrote" "$out" "$rc"
+
+# ── what the stage reads every log and artifact for ──
+out="$( ( set -u; WORK="$T"; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets; e2e_infra_secrets | grep -cxF -e "$M2_ADMIN_KEY" -e "$E2E_SERVICE" ) 2>&1 )"; rc=$?
+verdict "e2e_infra_secrets: module 2's operator key and the service-role key (both are in the platform's container now) are among the secrets every log and artifact is read for" 0 "2" "$out" "$rc"
+out="$( ( set -u; WORK="$T"; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets; e2e_user_secrets | grep -cxF -e "$E2E_ADMIN_PW_a" -e "$E2E_ADMIN_PW_b" -e "$E2E_ADMIN_PW_nomfa" -e "$E2E_ADMIN_PW_disabled" ) 2>&1 )"; rc=$?
+verdict "e2e_user_secrets: the four administrators' passwords are among the user-side secrets the logs are read for" 0 "4" "$out" "$rc"
+
+# ── e2e_users: the users, the administrators and the fixtures file ──
 out="$(us_run e2e_users)"; rc=$?
-verdict "e2e_users: four users, the entitlements delivered, the fixtures written" 0 "fixtures written: 4 users (a b c s), mode 600" "$out" "$rc"
+verdict "e2e_users: four users and four administrators, the entitlements delivered, the fixtures written" 0 "fixtures written: 4 users (a b c s) and 4 administrators (a b nomfa disabled), mode 600" "$out" "$rc"
+verdict "e2e_users: ... the administrators are made AFTER the users and the module 3 delivery (the acting admin of the grants stays the one stage 4b made), before the fixtures are written" 0 "ordered" "$(u="$(printf '%s\n' "$out" | grep -n 'user s: invited' | cut -d: -f1)"; m="$(printf '%s\n' "$out" | grep -n "module 3's entitlement is delivered" | cut -d: -f1)"; a="$(printf '%s\n' "$out" | grep -n 'administrator a: a GoTrue login' | cut -d: -f1)"; f="$(printf '%s\n' "$out" | grep -n 'fixtures written' | cut -d: -f1)"; [ -n "$u" ] && [ "$u" -lt "$m" ] && [ "$m" -lt "$a" ] && [ "$a" -lt "$f" ] && echo ordered || echo "user $u m3 $m admin $a fixtures $f")" 0
 verdict "e2e_users: ... module 3's entitlement is awaited for the three funded users" 0 "module 3's entitlement is delivered and observed active for every funded user" "$out" "$rc"
 verdict "e2e_users: ... the ledger holds three module 3 enables and none for the user without credits" 0 "three" "$([ "$(grep -c "'m3', 'm3_enable'" "$T/us/sql.log")" = 3 ] && ! grep -q "'m3_enable'.*44444444-4444-4444-8444-444444444444" "$T/us/sql.log" && echo three || echo wrong)" 0
 fxj="$T/us/e2e-fixtures/fixtures.json"
 verdict "e2e_users: ... the document has four users, three funded with a sending account, one without" 0 "doc-ok" "$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const u=j.users;console.log(Object.keys(u).join()==="a,b,c,s"&&u.a.funded&&u.b.funded&&u.c.funded&&!u.s.funded&&u.s.m2_account_id===null&&u.a.m2_account_id==="acct-1"&&j.urls.app==="https://app.harness.test"&&j.urls.auth==="https://auth.harness.test/auth/v1"&&j.urls.sink==="http://smtp-ctl:8025"&&j.urls.m3_sink_host==="10.smtp-ctl.example.test"?"doc-ok":"wrong")' "$fxj")" 0
+verdict "e2e_users: ... the document names the four administrators, each with its own id, display name, state and second-step rule, and a password no user has" 0 "admins-ok" "$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const a=j.admins,u=j.users;const ids=new Set([...Object.values(a),...Object.values(u)].map(x=>x.id));const pw=new Set([...Object.values(a),...Object.values(u)].map(x=>x.password));console.log(Object.keys(a).join()==="a,b,nomfa,disabled"&&a.a.id==="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"&&a.a.email==="e2e-admin-a@example.test"&&a.a.display_name==="E2E Admin A"&&a.a.active&&a.a.mfa==="enrol"&&a.b.active&&a.b.mfa==="enrol"&&a.nomfa.active&&a.nomfa.mfa==="never"&&!a.disabled.active&&a.disabled.display_name==="E2E Admin Disabled"&&ids.size===8&&pw.size===8?"admins-ok":"wrong")' "$fxj")" 0
 verdict "e2e_users: ... every user has its own id, its own password and the invite link GoTrue gave" 0 "distinct" "$(node -e 'const u=Object.values(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).users);const d=(k)=>new Set(u.map(x=>x[k])).size===4;console.log(d("id")&&d("password")&&d("email")&&u.every(x=>x.invite_link.startsWith("https://auth.harness.test/auth/v1/verify?"))?"distinct":"wrong")' "$fxj")" 0
+canary_doc="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).breakglassCanary||"")' "$fxj")"
+verdict "e2e_users: ... the document holds the break-glass canary the stage minted ('bgcanary-' and 32 hexadecimal digits), which was masked before it was written" 0 "canary-doc" "$(printf '%s\n' "$canary_doc" | grep -qE '^bgcanary-[0-9a-f]{32}$' && grep -qxF "$canary_doc" "$T/us/masked.log" && echo canary-doc || echo wrong)" 0
+verdict "e2e_users: ... the canary is on no command line (no docker call, no SQL), in none of the output, and is no login's password" 0 "nowhere" "$([ -n "$canary_doc" ] && ! grep -qF "$canary_doc" "$T/us/dc.log" && ! grep -qF "$canary_doc" "$T/us/sql.log" && ! printf '%s' "$out" | grep -qF "$canary_doc" && node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const pw=[...Object.values(j.users),...Object.values(j.admins)].map(x=>x.password);process.stdout.write(pw.includes(j.breakglassCanary)?"is-a-password":"nowhere")' "$fxj" || echo present)" 0
+verdict "e2e_users: ... and the canary is minted once, before the first user" 0 "first" "$(u="$(printf '%s\n' "$out" | grep -n 'minted for the break-glass specs' | cut -d: -f1)"; a="$(printf '%s\n' "$out" | grep -n 'user a: invited' | cut -d: -f1)"; [ "$(printf '%s\n' "$u" | grep -c .)" = 1 ] && [ "$u" -lt "$a" ] && echo first || echo "canary $u user a $a")" 0
+out="$(SC_ADMIN_FAIL=1 us_run e2e_users)"; rc=$?
+verdict "e2e_users: an administrator that GoTrue refuses stops the stage before the fixtures are written" 1 "GoTrue refused to create the administrator a at POST /admin/users" "$out" "$rc"
 out="$(SC_M3=f us_run e2e_users)"; rc=$?
 verdict "e2e_users: an entitlement the platform never delivers" 1 "the platform did not deliver module 3's entitlement of the user a within 120 s" "$out" "$rc"
 verdict "e2e_users: ... the log of the platform is printed first" 1 "LOG-MARKER of e2e-platform" "$out" "$rc"
@@ -627,6 +972,11 @@ out="$(SC_RUN_RC=1 SC_NOARTIFACTS=1 rt_run)"; rc=$?
 verdict "e2e_run_tests: a run that failed before it wrote anything" 1 "failed (exit 1) before it wrote a single artifact" "$out" "$rc"
 out="$(SC_RUN_LEAK=M2_TOKEN rt_run)"; rc=$?
 verdict "e2e_run_tests: a secret in the run's own output is red and the output is not printed" 1 "a secret of this run appears in the browser run's own output (the text is not shown: it is public)" "$out" "$rc" "the run printed a line"
+out="$(SC_RUN_LEAK=E2E_BG_CANARY rt_run)"; rc=$?
+verdict "e2e_run_tests: the break-glass canary in the run's own output is red, says how many lines held it, and the output is not printed" 1 "the break-glass canary (the SMTP password of the account the specs revealed) appears in the browser run's own output: 1 line(s)" "$out" "$rc" "the run printed a line"
+verdict "e2e_run_tests: ... it is asked first and by itself (the general scan, which only says that a secret of the run is there, was not the one that spoke)" 1 "appears in the browser run's own output: 1 line(s)" "$out" "$rc" "a secret of this run appears"
+out="$(SC_ARTIFACT_LEAK=E2E_BG_CANARY rt_run)"; rc=$?
+verdict "e2e_run_tests: the break-glass canary in an artifact is red even when the run passed (the upload must not hold it)" 1 "appears in the artifact report/index.html" "$out" "$rc"
 out="$(SC_ARTIFACT_LEAK=E2E_SERVICE rt_run)"; rc=$?
 verdict "e2e_run_tests: a secret in an artifact is red even when the run passed" 1 "appears in the artifact report/index.html" "$out" "$rc"
 out="$(SC_REPORT='9 0 0 1' rt_run)"; rc=$?
@@ -683,7 +1033,23 @@ banner() { echo "BANNER [$1] $2"; }
 STAGE=selftest
 jobs_cid() { echo "cid-$1"; }
 e2e_tls() { echo "tls-made"; }
-docker() { if [ "${SC_NOGOTRUE_ENV:-0}" = 1 ]; then printf 'API_EXTERNAL_URL=http://gotrue:9999\nGOTRUE_SITE_URL=http://gotrue:9999\nGOTRUE_JWT_ISSUER=http://gotrue:9999/auth/v1\n'; elif [ "${SC_NOURLPATH:-0}" = 1 ]; then printf 'PATH=/bin\nAPI_EXTERNAL_URL=https://auth.harness.test/auth/v1\nGOTRUE_API_EXTERNAL_URL=https://auth.harness.test/auth/v1\nGOTRUE_SITE_URL=https://app.harness.test\nGOTRUE_JWT_ISSUER=https://auth.harness.test/auth/v1\n'; else printf 'PATH=/bin\nAPI_EXTERNAL_URL=https://auth.harness.test/auth/v1\nGOTRUE_API_EXTERNAL_URL=https://auth.harness.test/auth/v1\nGOTRUE_SITE_URL=https://app.harness.test\nGOTRUE_JWT_ISSUER=https://auth.harness.test/auth/v1\nGOTRUE_MAILER_URLPATHS_INVITE=/auth/v1/verify\nGOTRUE_MAILER_URLPATHS_RECOVERY=/auth/v1/verify\n'; fi; }
+docker() {
+  case "${@: -1}" in
+    cid-e2e-platform)
+      printf 'PATH=/bin\nPLATFORM_GOTRUE_URL=http://gotrue:9999\nPLATFORM_IMPERSONATION_MINUTES=%s\nPLATFORM_ADMIN_MFA_FRESH_SECONDS=30\nPLATFORM_PUBLIC_BASE_URL=https://app.harness.test\nPLATFORM_GOTRUE_SERVICE_KEY=%s\nPLATFORM_M3_ADMIN_TOKEN=m3admin\nPLATFORM_PUBLIC_SUPABASE_ANON_KEY=anon\n' "${SC_IMP:-2}" "${SC_SVC-svckey}"
+      [ "${SC_PL_NOM2:-0}" = 1 ] || printf 'PLATFORM_M2_ADMIN_TOKEN=m2admin\n'
+      [ "${SC_PL_OLDDIAL:-0}" != 1 ] || printf 'PLATFORM_PUBLIC_SUPABASE''_URL=https://auth.harness.test/auth/v1\n'
+      ;;
+    *)
+      if [ "${SC_NOGOTRUE_ENV:-0}" = 1 ]; then printf 'API_EXTERNAL_URL=http://gotrue:9999\nGOTRUE_SITE_URL=http://gotrue:9999\nGOTRUE_JWT_ISSUER=http://gotrue:9999/auth/v1\n'
+      elif [ "${SC_NOURLPATH:-0}" = 1 ]; then printf 'PATH=/bin\nAPI_EXTERNAL_URL=https://auth.harness.test/auth/v1\nGOTRUE_API_EXTERNAL_URL=https://auth.harness.test/auth/v1\nGOTRUE_SITE_URL=https://app.harness.test\nGOTRUE_JWT_ISSUER=https://auth.harness.test/auth/v1\n'
+      else
+        printf 'PATH=/bin\nAPI_EXTERNAL_URL=https://auth.harness.test/auth/v1\nGOTRUE_API_EXTERNAL_URL=https://auth.harness.test/auth/v1\nGOTRUE_SITE_URL=https://app.harness.test\nGOTRUE_JWT_ISSUER=https://auth.harness.test/auth/v1\nGOTRUE_MAILER_URLPATHS_INVITE=/auth/v1/verify\nGOTRUE_MAILER_URLPATHS_RECOVERY=/auth/v1/verify\n'
+        [ "${SC_NOSMTP:-0}" = 1 ] || printf 'GOTRUE_SMTP_HOST=e2e-mail\nGOTRUE_SMTP_PORT=1025\n'
+        [ "${SC_NOMFA:-0}" = 1 ] || printf 'GOTRUE_MFA_TOTP_ENROLL_ENABLED=true\nGOTRUE_MFA_TOTP_VERIFY_ENABLED=true\n'
+      fi;;
+  esac
+}
 DC() {
   printf '%s\n' "$*" >> "$WORK/dc.log"
   case "$*" in
@@ -691,7 +1057,7 @@ DC() {
     "up -d --no-deps --wait --wait-timeout 120 e2e-edge") [ "${SC_EDGE_FAIL:-0}" = 1 ] && return 1; return 0;;
     "logs --no-color e2e-platform") [ "${SC_NOUNSUB:-0}" = 1 ] || echo '{"msg":"unsubscribe link configured","enabled":true}'; return 0;;
     "logs "*) echo "LOG-MARKER of ${@: -1}"; return 0;;
-    "run --rm -T --no-deps -e NODE_TLS_REJECT_UNAUTHORIZED=0 --entrypoint node e2e-runner --input-type=module -e "*) [ "${SC_PREFLIGHT_RC:-0}" = 0 ] && { echo "preflight ok: stand-in"; return 0; }; echo "preflight: https://app.harness.test/config.json answered 404 (want 200): PLATFORM_WEB_DIR is not served"; return 1;;
+    "run --rm -T --no-deps -e NODE_TLS_REJECT_UNAUTHORIZED=0 --entrypoint node e2e-runner --input-type=module -e "*) [ "${SC_PREFLIGHT_RC:-0}" = 0 ] && { echo "preflight ok: stand-in"; return 0; }; echo "preflight: https://app.harness.test/session/login answered 503 (want 401 invalid_credentials): the platform did not reach GoTrue"; return 1;;
   esac
   return 0
 }
@@ -717,8 +1083,21 @@ verdict "e2e_platform: a GoTrue that kept the plain-http names" 1 "GoTrue's cont
 out="$(SC_NOURLPATH=1 pl_run)"; rc=$?
 verdict "e2e_platform: a GoTrue with the right external URL and no mailer URL path (the fault of the first runner run)" 1 "GoTrue's container does not have GOTRUE_MAILER_URLPATHS_INVITE=/auth/v1/verify" "$out" "$rc"
 out="$(SC_PREFLIGHT_RC=1 pl_run)"; rc=$?
-verdict "e2e_platform: a preflight that fails says which hop" 1 "preflight: https://app.harness.test/config.json answered 404 (want 200): PLATFORM_WEB_DIR is not served" "$out" "$rc"
+verdict "e2e_platform: a preflight that fails says which hop" 1 "preflight: https://app.harness.test/session/login answered 503 (want 401 invalid_credentials): the platform did not reach GoTrue" "$out" "$rc"
 verdict "e2e_platform: ... and the edge's log follows" 1 "the preflight from the Playwright image failed" "$out" "$rc"
+out="$(SC_NOSMTP=1 pl_run)"; rc=$?
+verdict "e2e_platform: a GoTrue that still throws its mail away (no SMTP host reached it)" 1 "GoTrue's container does not have GOTRUE_SMTP_HOST=e2e-mail" "$out" "$rc"
+out="$(SC_NOMFA=1 pl_run)"; rc=$?
+verdict "e2e_platform: a GoTrue whose TOTP factor is not named on" 1 "GoTrue's container does not have GOTRUE_MFA_TOTP_ENROLL_ENABLED=true" "$out" "$rc"
+out="$(SC_IMP=30 pl_run)"; rc=$?
+verdict "e2e_platform: a platform whose impersonation window is the default 30 minutes (a spec could not wait for the expiry)" 1 "the platform's container does not have PLATFORM_IMPERSONATION_MINUTES=2" "$out" "$rc"
+out="$(SC_PL_NOM2=1 pl_run)"; rc=$?
+verdict "e2e_platform: a platform without module 2's operator key" 1 "the platform's container has no value for PLATFORM_M2_ADMIN_TOKEN" "$out" "$rc"
+out="$(SC_SVC= pl_run)"; rc=$?
+verdict "e2e_platform: a platform whose service-role key is empty (it could not send an invite)" 1 "the platform's container has no value for PLATFORM_GOTRUE_SERVICE_KEY" "$out" "$rc"
+verdict "e2e_platform: ... a refusal says the NAME of the dial and never its value (the values are secrets of the run)" 1 "(the value is a secret of this run and is not shown)" "$out" "$rc" "m2admin"
+out="$(SC_PL_OLDDIAL=1 pl_run)"; rc=$?
+verdict "e2e_platform: a platform that still carries the Phase 6 dial the browser needed" 1 "still carries PLATFORM_PUBLIC_SUPABASE""_URL, the Phase 6 dial the browser needed" "$out" "$rc"
 verdict "e2e_platform: the preflight script is a valid ES module (top-level await, parsed by node)" 0 "parses" "$( . "$HERE/stage.sh"; printf '%s\n' "$E2E_PREFLIGHT" > "$T/preflight.mjs"; node --check "$T/preflight.mjs" 2>&1 && echo parses )" 0
 
 # ── e2e_fail ──
@@ -731,7 +1110,9 @@ verdict "e2e_fail: ... and the message" 1 "DIE: module 2 broke" "$out" "$rc"
 out="$( ( set -u; . "$HERE/stage.sh"; e2e_not_checked ) 2>&1 )"; rc=$?
 verdict "e2e_not_checked: says it is one browser engine" 0 "ONE browser engine: Chromium" "$out" "$rc"
 verdict "e2e_not_checked: ... a self-signed certificate and no real edge" 0 "SELF-SIGNED certificate" "$out" "$rc"
-verdict "e2e_not_checked: ... no mail from GoTrue" 0 "GoTrue sends NO mail here" "$out" "$rc"
+verdict "e2e_not_checked: ... GoTrue's mail goes to a sink over plain SMTP, never to a provider" 0 "GoTrue's mail goes to a Mailpit of its own (e2e-mail) over PLAIN SMTP" "$out" "$rc"
+verdict "e2e_not_checked: ... the second step that is exercised is TOTP, the others are not" 0 "the one second step that is, is TOTP" "$out" "$rc"
+verdict "e2e_not_checked: ... the console's fixtures are named: four administrators and two module 1 node rows that module 1 never reads" 0 "module 1 holds two node rows the stage wrote" "$out" "$rc"
 verdict "e2e_not_checked: ... what the traces hold" 0 "the traces of a FAILED test hold the test users' passwords and tokens" "$out" "$rc"
 verdict "e2e_not_checked: ends with one grep-able line" 0 "line-ok" "$(printf '%s\n' "$out" | tail -1 | grep -q '^NOT CHECKED: any browser but Chromium' && echo line-ok || echo LINE-MISSING)" 0
 
@@ -742,7 +1123,9 @@ nginx_img="$(sed -n 's/^    image: \(nginx:[A-Za-z0-9._-]*@sha256:[0-9a-f]\{64\}
 pw_img="$(sed -n 's#^    image: \(mcr.microsoft.com/playwright:v[0-9.]*-[a-z]*@sha256:[0-9a-f]\{64\}\)$#\1#p' "$COMPOSE")"
 verdict "consistency: the nginx image is pinned name:tag@sha256:<64 hex>" 0 "pinned" "$([ -n "$nginx_img" ] && [ "$(printf '%s\n' "$nginx_img" | wc -l | tr -d ' ')" = 1 ] && echo pinned || echo "none or many")" 0
 verdict "consistency: the Playwright image is pinned name:tag@sha256:<64 hex>" 0 "pinned" "$([ -n "$pw_img" ] && [ "$(printf '%s\n' "$pw_img" | wc -l | tr -d ' ')" = 1 ] && echo pinned || echo "none or many")" 0
-verdict "consistency: those are the only two images the file names" 0 "two" "$([ "$(grep -cE '^[[:space:]]*image:' "$COMPOSE")" = 2 ] && echo two || echo "$(grep -cE '^[[:space:]]*image:' "$COMPOSE")")" 0
+verdict "consistency: those two and the mail sink's are the only three images the file names" 0 "three" "$([ "$(grep -cE '^[[:space:]]*image:' "$COMPOSE")" = 3 ] && echo three || echo "$(grep -cE '^[[:space:]]*image:' "$COMPOSE")")" 0
+mail_img="$(sed -n 's/^    image: \(axllent\/mailpit:v[0-9.]*@sha256:[0-9a-f]\{64\}\)$/\1/p' "$COMPOSE")"
+verdict "consistency: the mail sink's image is pinned name:tag@sha256:<64 hex>" 0 "pinned" "$([ -n "$mail_img" ] && [ "$(printf '%s\n' "$mail_img" | wc -l | tr -d ' ')" = 1 ] && echo pinned || echo "none or many")" 0
 pkg_pw="$(node -e 'const p=require(process.argv[1]);process.stdout.write(p.devDependencies["@playwright/test"]||"")' "$ROOT/web/package.json")"
 lock_pw="$(node -e 'const l=require(process.argv[1]);process.stdout.write((l.packages["node_modules/@playwright/test"]||{}).version||"")' "$ROOT/web/package-lock.json")"
 lock_core="$(node -e 'const l=require(process.argv[1]);process.stdout.write((l.packages["node_modules/playwright-core"]||{}).version||"")' "$ROOT/web/package-lock.json")"
@@ -754,8 +1137,8 @@ verdict "consistency: @axe-core/playwright is pinned to an exact version too" 0 
 verdict "consistency: the Playwright version is not in dependencies (a test tool is a devDependency)" 0 "dev-only" "$(node -e 'const p=require(process.argv[1]);process.stdout.write(Object.keys(p.dependencies||{}).some(k=>/playwright|axe/.test(k))?"in dependencies":"dev-only")' "$ROOT/web/package.json")" 0
 verdict "consistency: the compose file publishes no port" 0 "none" "$(grep -qE '^[[:space:]]*ports:' "$COMPOSE" && echo "a ports: key" || echo none)" 0
 svcs="$(grep -E '^  [a-z0-9-]+:$' "$COMPOSE" | tr -d ' :' | tr '\n' ' ')"
-verdict "consistency: the file touches exactly gotrue, smtp-sink, m1j, e2e-platform, e2e-edge and e2e-runner" 0 "six" "$([ "$svcs" = "gotrue smtp-sink m1j e2e-platform e2e-edge e2e-runner " ] && echo six || echo "$svcs")" 0
-verdict "consistency: the three services it ADDS are in the profile e2e (they cannot start by accident)" 0 "profiled" "$(n=0; for s in e2e-platform e2e-edge e2e-runner; do blk "$s" | grep -q '^    profiles: \[e2e\]$' && n=$((n+1)); done; [ "$n" = 3 ] && echo profiled || echo "$n of 3")" 0
+verdict "consistency: the file touches exactly gotrue, e2e-mail, m3, smtp-sink, m1j, e2e-platform, e2e-edge and e2e-runner" 0 "eight" "$([ "$svcs" = "gotrue e2e-mail m3 smtp-sink m1j e2e-platform e2e-edge e2e-runner " ] && echo eight || echo "$svcs")" 0
+verdict "consistency: the four services it ADDS are in the profile e2e (they cannot start by accident)" 0 "profiled" "$(n=0; for s in e2e-platform e2e-edge e2e-runner e2e-mail; do blk "$s" | grep -q '^    profiles: \[e2e\]$' && n=$((n+1)); done; [ "$n" = 4 ] && echo profiled || echo "$n of 4")" 0
 verdict "consistency: the three added services are no-new-privileges, drop every capability and sit on the private network only" 0 "hardened" "$(n=0; for s in e2e-platform e2e-edge e2e-runner; do b="$(blk "$s")"; printf '%s\n' "$b" | grep -q 'no-new-privileges:true' && printf '%s\n' "$b" | grep -q 'cap_drop: \[ALL\]' && printf '%s\n' "$b" | grep -qE 'networks: \[private\]|^      private:' && n=$((n+1)); done; [ "$n" = 3 ] && echo hardened || echo "$n of 3")" 0
 verdict "consistency: the platform and the edge have a read-only file system" 0 "read-only" "$(n=0; for s in e2e-platform e2e-edge; do blk "$s" | grep -q '^    read_only: true$' && n=$((n+1)); done; [ "$n" = 2 ] && echo read-only || echo "$n of 2")" 0
 verdict "consistency: no service of the file sets a fault point or the build tag that arms it (the platform here is the production build)" 0 "none" "$(grep -vE '^[[:space:]]*#' "$COMPOSE" | grep -qiE 'faultpoint|GO_TAGS' && echo present || echo none)" 0
@@ -773,13 +1156,61 @@ verdict "names: the compose file's two anchors are those addresses" 0 "anchors" 
 verdict "names: the edge answers to both names (aliases), and nginx.conf has a server for each" 0 "aliases" "$(blk e2e-edge | grep -q 'aliases: \[app.harness.test, auth.harness.test\]' && grep -q 'server_name app.harness.test;' "$NGINX" && grep -q 'server_name auth.harness.test;' "$NGINX" && echo aliases || echo wrong)" 0
 verdict "names: nginx.conf hands the app name to the platform's service and port, and /auth/v1/ to GoTrue's (the port GoTrue's own compose file listens on)" 0 "upstreams" "$(gp="$(sed -n 's/^      GOTRUE_API_PORT: "\([0-9]*\)"$/\1/p' "$GOTRUE_COMPOSE")"; pp="$(blk e2e-platform | sed -n 's/^      PLATFORM_HTTP_ADDR: ":\([0-9]*\)"$/\1/p')"; grep -q "proxy_pass http://e2e-platform:$pp;" "$NGINX" && grep -q "location /auth/v1/ { proxy_pass http://gotrue:$gp/; }" "$NGINX" && echo upstreams || echo "gotrue $gp platform $pp")" 0
 verdict "names: GoTrue is told its public address, its site and its issuer (the platform's names, by the anchors)" 0 "gotrue-names" "$(b="$(blk gotrue)"; printf '%s\n' "$b" | grep -q '^      API_EXTERNAL_URL: \*e2e-issuer$' && printf '%s\n' "$b" | grep -q '^      GOTRUE_SITE_URL: \*e2e-app$' && printf '%s\n' "$b" | grep -q '^      GOTRUE_JWT_ISSUER: \*e2e-issuer$' && echo gotrue-names || echo wrong)" 0
-verdict "names: the platform is told the same issuer, the app's own address as its public address and GoTrue's address as its public Supabase URL" 0 "platform-names" "$(b="$(blk e2e-platform)"; printf '%s\n' "$b" | grep -q '^      PLATFORM_JWT_ISSUER: \*e2e-issuer$' && printf '%s\n' "$b" | grep -q '^      PLATFORM_PUBLIC_BASE_URL: \*e2e-app$' && printf '%s\n' "$b" | grep -q '^      PLATFORM_PUBLIC_SUPABASE_URL: \*e2e-issuer$' && echo platform-names || echo wrong)" 0
+verdict "names: the platform is told the same issuer and the app's own address as its public address (GoTrue's address for the browser is a dial it no longer has)" 0 "platform-names" "$(b="$(blk e2e-platform)"; printf '%s\n' "$b" | grep -q '^      PLATFORM_JWT_ISSUER: \*e2e-issuer$' && printf '%s\n' "$b" | grep -q '^      PLATFORM_PUBLIC_BASE_URL: \*e2e-app$' && echo platform-names || echo wrong)" 0
 verdict "names: the browser's container is given the same two addresses" 0 "runner-names" "$(b="$(blk e2e-runner)"; printf '%s\n' "$b" | grep -q '^      E2E_BASE_URL: \*e2e-app$' && printf '%s\n' "$b" | grep -q '^      E2E_GOTRUE_URL: \*e2e-issuer$' && echo runner-names || echo wrong)" 0
 verdict "names: the platform's public address is https (a dial the platform refuses otherwise) and the stage's certificate names both hosts" 0 "https-sans" "$(grep -q '^x-e2e-app: &e2e-app "https://' "$COMPOSE" && grep -q 'subjectAltName=DNS:$E2E_APP_HOST,DNS:$E2E_AUTH_HOST' "$STG" && echo https-sans || echo wrong)" 0
 verdict "names: the platform's JWT secret and audience are GoTrue's (one variable, one value; the audience GoTrue stamps)" 0 "same-secret" "$(ga="$(sed -n 's/^      GOTRUE_JWT_AUD: //p' "$GOTRUE_COMPOSE")"; grep -q '^      PLATFORM_JWT_SECRET: ${H_JWT_SECRET:?}$' "$COMPOSE" && grep -q '^      GOTRUE_JWT_SECRET: ${H_JWT_SECRET:?}$' "$GOTRUE_COMPOSE" && grep -q "^      PLATFORM_JWT_AUDIENCE: $ga\$" "$COMPOSE" && echo same-secret || echo "audience $ga")" 0
 verdict "names: the unsubscribe secret is a variable of its own, never GoTrue's or module 1's" 0 "own" "$(grep -q '^      PLATFORM_UNSUBSCRIBE_SECRET: ${H_E2E_UNSUBSCRIBE_SECRET:?}$' "$COMPOSE" && ! grep -q 'PLATFORM_UNSUBSCRIBE_SECRET: ${H_JWT_SECRET\|PLATFORM_UNSUBSCRIBE_SECRET: ${H_JOBS' "$COMPOSE" && echo own || echo wrong)" 0
 verdict "names: the sink alias module 3's accounts name is the one the compose file of the harness gives the sink, and the stage and the runner agree" 0 "alias" "$(grep -q 'aliases: \[smtp.gmail.com, 10.smtp-ctl.example.test\]' "$HARNESS/docker-compose.yml" && . "$STG" && [ "$E2E_M3_SINK_HOST" = 10.smtp-ctl.example.test ] && blk e2e-runner | grep -q '^      E2E_M3_SINK_HOST: 10.smtp-ctl.example.test$' && echo alias || echo wrong)" 0
 verdict "names: the sink's control address is the one the stage writes into the fixtures and the runner is given, on the port the sink's compose file serves it on" 0 "sink" "$(blk e2e-runner | grep -q '^      E2E_SINK_URL: http://smtp-ctl:8025$' && grep -q 'E2E_SINK_URL="http://smtp-ctl:8025"' "$STG" && grep -q 'SINK_HTTP_ADDR: ":8025"' "$HARNESS/docker-compose.yml" && echo sink || echo wrong)" 0
+
+# ── Phase 7 (chunk C13): the session, the console, GoTrue's mail and its second step, in the compose file ──
+smtp_sink_img="$(awk '$0=="  smtp-sink:" {p=1; next} p && /^  [a-z0-9]/ {p=0} p' "$HARNESS/docker-compose.yml" | sed -n 's/^    image: //p')"
+verdict "phase 7 mail sink: it is module 3's smtp-sink image to the digest (copied, so one pin), a service of its own in the profile e2e, on the private network, with no port, no volume and no health check (the image has no shell)" 0 "mail-sink" "$([ -n "$mail_img" ] && [ "$mail_img" = "$smtp_sink_img" ] && b="$(blk e2e-mail)" && printf '%s\n' "$b" | grep -q '^    profiles: \[e2e\]$' && printf '%s\n' "$b" | grep -q '^    networks: \[private\]$' && ! printf '%s\n' "$b" | grep -qE '^    (ports|volumes|healthcheck):' && printf '%s\n' "$b" | grep -q '^      MP_DISABLE_VERSION_CHECK: "true"$' && echo mail-sink || echo "mail [$mail_img] smtp-sink [$smtp_sink_img]")" 0
+verdict "phase 7 mail sink: it is NOT module 3's smtp-sink (that one requires STARTTLS with a certificate of module 3's development CA, which GoTrue's SMTP client would refuse): this one sets none of the TLS variables" 0 "plain" "$(blk e2e-mail | grep -v '^[[:space:]]*#' | grep -qE 'MP_SMTP_(TLS|REQUIRE|AUTH)' && echo tls-set || echo plain)" 0
+g7="$(blk gotrue)"
+verdict "phase 7 gotrue: its SMTP host is the mail sink's service name, on Mailpit's SMTP port, with a minimum of one second between two mails to one user" 0 "smtp" "$(printf '%s\n' "$g7" | grep -q '^      GOTRUE_SMTP_HOST: e2e-mail$' && printf '%s\n' "$g7" | grep -q '^      GOTRUE_SMTP_PORT: "1025"$' && printf '%s\n' "$g7" | grep -q '^      GOTRUE_SMTP_MAX_FREQUENCY: 1s$' && grep -qE '^  e2e-mail:$' "$COMPOSE" && echo smtp || echo wrong)" 0
+verdict "phase 7 gotrue: TOTP enrol and verify are named on explicitly, with the challenge-and-verify rate limit lifted" 0 "totp" "$(printf '%s\n' "$g7" | grep -q '^      GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true"$' && printf '%s\n' "$g7" | grep -q '^      GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true"$' && printf '%s\n' "$g7" | grep -q '^      GOTRUE_MFA_RATE_LIMIT_CHALLENGE_AND_VERIFY: "1000"$' && echo totp || echo wrong)" 0
+verdict "phase 7 gotrue: the base file's empty SMTP host (the setting this overlay replaces) is still empty there, so every other scope keeps its no-op mailer" 0 "base-empty" "$(grep -q '^      GOTRUE_SMTP_HOST: ""$' "$GOTRUE_COMPOSE" && echo base-empty || echo changed)" 0
+p7="$(blk e2e-platform)"
+gp="$(sed -n 's/^      GOTRUE_API_PORT: "\([0-9]*\)"$/\1/p' "$GOTRUE_COMPOSE")"
+verdict "phase 7 platform: GoTrue's address is its ROOT on the private network, at the port GoTrue's own file listens on (the path of a hosted project is a gateway's, and there is none here)" 0 "root" "$([ -n "$gp" ] && printf '%s\n' "$p7" | grep -q "^      PLATFORM_GOTRUE_URL: http://gotrue:$gp\$" && echo root || echo "port [$gp]")" 0
+verdict "phase 7 platform: the service-role key is the env file's, the anon key is kept, module 2's operator key is the env file's plaintext key" 0 "keys" "$(printf '%s\n' "$p7" | grep -q '^      PLATFORM_GOTRUE_SERVICE_KEY: ${H_E2E_SERVICE_KEY:?}$' && printf '%s\n' "$p7" | grep -q '^      PLATFORM_PUBLIC_SUPABASE_ANON_KEY: ${H_E2E_ANON_KEY:?}$' && printf '%s\n' "$p7" | grep -q '^      PLATFORM_M2_ADMIN_TOKEN: ${H_M2_ADMIN_KEY:?}$' && printf '%s\n' "$p7" | grep -q '^      PLATFORM_M3_ADMIN_TOKEN: ${H_M3_ADMIN_KEY:?}$' && echo keys || echo wrong)" 0
+verdict "phase 7 platform: an impersonation window of 2 minutes (a spec can wait for the expiry) and an MFA freshness of 30 seconds (the dial's own minimum: a spec waits 35 seconds to be stale)" 0 "short" "$(printf '%s\n' "$p7" | grep -q '^      PLATFORM_IMPERSONATION_MINUTES: "2"$' && printf '%s\n' "$p7" | grep -q '^      PLATFORM_ADMIN_MFA_FRESH_SECONDS: "30"$' && echo short || echo wrong)" 0
+verdict "phase 7 platform: the session lifetime and the stuck-job age keep their defaults (no line sets them)" 0 "defaults" "$(printf '%s\n' "$p7" | grep -qE '^      PLATFORM_(SESSION_MAX_DAYS|STUCK_JOB_MINUTES):' && echo set || echo defaults)" 0
+verdict "phase 7 platform: the browser's GoTrue address, a dial Phase 6 gave it and Phase 7 removed, is set nowhere in the file (the browser holds no address and no key of GoTrue)" 0 "gone" "$(n="PLATFORM_PUBLIC_SUPABASE""_URL"; grep -q "$n" "$COMPOSE" && echo present || echo gone)" 0
+keyhits() { local f="$1" k="$2" hits="" sv; for sv in gotrue e2e-mail m3 smtp-sink m1j e2e-platform e2e-edge e2e-runner; do awk -v s="  $sv:" '$0==s {p=1; next} p && /^  [a-z0-9]/ {p=0} p' "$f" | grep -v '^[[:space:]]*#' | grep -q "$k" && hits="$hits $sv"; done; printf '%s' "$hits"; }
+verdict "phase 7 keys: the service-role key and module 2's operator key are given to the PLATFORM and to no other service of this file (comments are not read)" 0 "platform-only" "$(for k in H_E2E_SERVICE_KEY H_M2_ADMIN_KEY; do h="$(keyhits "$COMPOSE" "$k")"; [ "$h" = " e2e-platform" ] || { echo "$k is in:$h"; exit 0; }; done; echo platform-only)" 0
+sed '/^      E2E_BASE_URL: \*e2e-app$/a\      LEAKED: ${H_M2_ADMIN_KEY:?}' "$COMPOSE" > "$T/compose-leak.yml"
+verdict "phase 7 keys: CONTROL: the same check, run on a copy of the file with module 2's key added to the runner's environment, names the runner" 0 "caught" "$([ "$(keyhits "$T/compose-leak.yml" H_M2_ADMIN_KEY)" = " e2e-platform e2e-runner" ] && echo caught || echo "$(keyhits "$T/compose-leak.yml" H_M2_ADMIN_KEY)")" 0
+verdict "phase 7 keys: the browser's container is given the mail sink's API address and neither of those keys, nor module 3's operator key" 0 "runner" "$(b="$(blk e2e-runner | grep -v '^[[:space:]]*#')"; printf '%s\n' "$b" | grep -q '^      E2E_MAIL_URL: http://e2e-mail:8025[[:space:]]' && ! printf '%s\n' "$b" | grep -qE 'H_E2E_SERVICE_KEY|H_M2_ADMIN_KEY|H_M3_ADMIN_KEY|H_JWT_SECRET' && echo runner || echo wrong)" 0
+verdict "phase 7 m3: module 3 gets ADMIN_BREAK_GLASS=enabled from this file and from no other (the route is off by default; this file is read only under the scope e2e), and nothing else of module 3's environment is touched here" 0 "break-glass" "$(b="$(blk m3 | grep -v '^[[:space:]]*#')"; [ "$(printf '%s\n' "$b" | grep -c '^      [A-Z_0-9]*:')" = 1 ] && printf '%s\n' "$b" | grep -q '^      ADMIN_BREAK_GLASS: enabled$' && [ "$(grep -l 'ADMIN_BREAK_GLASS' "$HARNESS"/docker-compose*.yml | wc -l | tr -d ' ')" = 1 ] && echo break-glass || echo wrong)" 0
+verdict "phase 7 m3: CONTROL: the base file's module 3 does not set it (so every other scope runs with the route off)" 0 "off" "$(awk '$0=="  m3:" {p=1; next} p && /^  [a-z0-9]/ {p=0} p' "$HARNESS/docker-compose.yml" | grep -q 'ADMIN_BREAK_GLASS' && echo on || echo off)" 0
+verdict "phase 7 m2: the m2worker overlay, which the scope merges, mounts module 2's admin API with the hash of the key the platform is given (H_M2_ADMIN_KEY_HASH beside H_M2_ADMIN_KEY)" 0 "mounted" "$(grep -q '^      ADMIN_API_KEY_HASHES: ${H_M2_ADMIN_KEY_HASH:?}$' "$HARNESS/docker-compose.m2worker.yml" && grep -q 'echo "H_M2_ADMIN_KEY=' "$HARNESS/m2worker/stage.sh" && grep -q 'echo "H_M2_ADMIN_KEY_HASH=' "$HARNESS/m2worker/stage.sh" && echo mounted || echo wrong)" 0
+
+# ── Phase 7: what the stage does with them, in order ──
+sr="$(sed -n '/^e2e_scope_run() {/,/^}/p' "$STG" | grep -E '^  (e2e_[a-z_0-9]+|gotrue_stage)$' | sed 's/^  //' | tr '\n' ' ')"
+verdict "phase 7 stage: the scope runs the web build, GoTrue, its mail sink, module 1, module 1's nodes, modules 2 and 3, the platform, the users (the administrators with them), the browser, the leak scan and the exposure check, in that order" 0 "order" "$([ "$sr" = "e2e_web gotrue_stage e2e_mail e2e_m1 e2e_m1_nodes e2e_m2 e2e_m3 e2e_platform e2e_users e2e_run_tests e2e_secret_leak e2e_exposure e2e_not_checked " ] && echo order || echo "$sr")" 0
+verdict "phase 7 stage: e2e_users makes the administrators after the module 3 delivery and before it writes the fixtures" 0 "between" "$(b="$(sed -n '/^e2e_users() {/,/^}/p' "$STG")"; m="$(printf '%s\n' "$b" | grep -n "delivered and observed active" | cut -d: -f1)"; a="$(printf '%s\n' "$b" | grep -n '^  e2e_admins$' | cut -d: -f1)"; f="$(printf '%s\n' "$b" | grep -n 'fixtures.mjs' | head -1 | cut -d: -f1)"; [ -n "$m" ] && [ "$m" -lt "$a" ] && [ "$a" -lt "$f" ] && echo between || echo "m3 $m admins $a fixtures $f")" 0
+verdict "phase 7 stage: the mail sink is among the services whose logs are read for secrets and whose ports are checked, and its image is pulled with the other two" 0 "listed" "$( . "$STG"; printf ' %s ' "${E2E_SERVICES[@]}" | grep -q ' e2e-mail ' && sed -n '/^e2e_pull() {/,/^}/p' "$STG" | grep -q 'DC pull e2e-edge e2e-runner e2e-mail' && echo listed || echo missing)" 0
+verdict "phase 7 stage: the four administrators, their names, states and second-step rules (one disabled, one that never enrols, three distinct display names)" 0 "cast" "$( . "$STG"; names=""; dis=0; nev=0; for t in "${E2E_ADMIN_TAGS[@]}"; do names="$names|$(e2e_admin_name "$t")"; [ "$(e2e_admin_state "$t")" = disabled ] && dis=$((dis+1)); [ "$(e2e_admin_mfa "$t")" = never ] && nev=$((nev+1)); done; [ "${E2E_ADMIN_TAGS[*]}" = "a b nomfa disabled" ] && [ "$dis" = 1 ] && [ "$nev" = 1 ] && [ "$(printf '%s' "$names" | tr '|' '\n' | grep -c .)" = 4 ] && [ "$(printf '%s' "$names" | tr '|' '\n' | sort -u | grep -c .)" = 4 ] && [ "$(e2e_admin_state disabled)" = disabled ] && [ "$(e2e_admin_mfa nomfa)" = never ] && echo cast || echo "dis $dis never $nev $names")" 0
+verdict "phase 7 stage: no helper of the stage creates a TOTP factor or writes the factor table (the specs enrol through the screens)" 0 "none" "$(sed -n '/^e2e_admin() {/,/^}/p;/^e2e_admins() {/,/^}/p' "$STG" | grep -v '^[[:space:]]*#' | grep -qiE '/factors|mfa_factors|mfa_challenges' && echo present || echo none)" 0
+pf="$( . "$STG"; printf '%s\n' "$E2E_PREFLIGHT" )"
+verdict "phase 7 preflight: it proves the platform's own sign-in route reaches GoTrue (a wrong password answered 401 invalid_credentials), that /config.json hands the browser no key and that the policy is exactly connect-src 'self'" 0 "hops" "$(printf '%s\n' "$pf" | grep -q '/session/login' && printf '%s\n' "$pf" | grep -q 'invalid_credentials' && printf '%s\n' "$pf" | grep -q 'cfg.includes(anon)' && printf '%s\n' "$pf" | grep -q 'connect !== "connect-src \\x27self\\x27"' && echo hops || echo wrong)" 0
+verdict "phase 7 preflight: it reads the mail sink's API as the runner will (E2E_MAIL_URL, a Mailpit message list), and no longer asks /config.json for the GoTrue address" 0 "mail-read" "$(printf '%s\n' "$pf" | grep -q 'mail + "/api/v1/messages' && printf '%s\n' "$pf" | grep -q 'process.env.E2E_MAIL_URL' && ! printf '%s\n' "$pf" | grep -q 'c.supabase_url' && echo mail-read || echo wrong)" 0
+
+# ── Phase 7: the support files of the specs, and the install function the node fixture reads ──
+P7SPECS="$ROOT/web/e2e"; P7SUP="$P7SPECS/support"
+verdict "phase 7 support: totp.ts, admin.ts, audit.ts, mail.ts and the unit tests of the pure parts (totp.test.ts, mail.test.ts) exist" 0 "present" "$(for f in totp.ts totp.test.ts admin.ts audit.ts mail.ts mail.test.ts; do [ -s "$P7SUP/$f" ] || { echo "missing $f"; exit 0; }; done; echo present)" 0
+verdict "phase 7 support: the unit tests of the helpers run with the app's tests (vite.config.ts includes e2e/support/**/*.test.ts) and not the browser specs" 0 "included" "$(grep -q "include: \['src/\*\*/\*.test.{ts,tsx}', 'e2e/support/\*\*/\*.test.ts'\]" "$ROOT/web/vite.config.ts" && echo included || echo wrong)" 0
+verdict "phase 7 support: the TOTP tests carry the RFC 6238 vectors (the first and the last of appendix B) and the paired controls" 0 "vectors" "$(grep -q "\[59, '94287082'\]" "$P7SUP/totp.test.ts" && grep -q "\[20000000000, '65353130'\]" "$P7SUP/totp.test.ts" && [ "$(grep -c 'CONTROL' "$P7SUP/totp.test.ts")" -ge 4 ] && echo vectors || echo wrong)" 0
+verdict "phase 7 support: admin.ts gives the specs signInAs, enrolMfa, signInWithMfa, freshCode, adminToken and api" 0 "exports" "$(for e in 'export async function signInAs' 'export async function enrolMfa' 'export async function signInWithMfa' "export { freshCode } from './totp.ts'" 'export async function adminToken' 'export function api('; do grep -qF -- "$e" "$P7SUP/admin.ts" || { echo "missing: $e"; exit 0; }; done; echo exports)" 0
+verdict "phase 7 support: every code admin.ts types or sends comes from freshCode (the replay guard): no helper calls totpAt or codeForStep itself" 0 "guarded" "$(grep -qE 'totpAt|codeForStep|hotp\(' "$P7SUP/admin.ts" && echo bypass || echo guarded)" 0
+verdict "phase 7 support: audit.ts reads the log through the admin API as an admin of the cast and gives auditRows, auditMark, expectAudit and expectNoAudit" 0 "audit" "$(for e in 'export async function auditRows' 'export async function auditMark' 'export async function expectAudit' 'export async function expectNoAudit' "'/v1/admin/audit'" 'adminToken(request, AUDITOR)'; do grep -qF -- "$e" "$P7SUP/audit.ts" || { echo "missing: $e"; exit 0; }; done; echo audit)" 0
+verdict "phase 7 support: mail.ts reads the mail sink through E2E_MAIL_URL and gives actionLink, waitForMail, mailCount and linkOf" 0 "mail" "$(for e in "need('E2E_MAIL_URL')" 'export async function actionLink' 'export async function waitForMail' 'export async function mailCount' 'export function linkOf'; do grep -qF -- "$e" "$P7SUP/mail.ts" || { echo "missing: $e"; exit 0; }; done; echo mail)" 0
+verdict "phase 7 support: the new helpers print nothing (no console.log: a password, a token, a secret or a link must not reach the run's output)" 0 "quiet" "$(grep -lE 'console\.(log|error|warn|info)' "$P7SUP/totp.ts" "$P7SUP/admin.ts" "$P7SUP/audit.ts" "$P7SUP/mail.ts" | head -1 | grep . || echo quiet)" 0
+verdict "phase 7 support: the README says how to use the administrators, the second step, the audit log and the mail" 0 "readme" "$(for e in '## The administrators' '## The second step' '## The audit log' '## GoTrue.s mail'; do grep -qE -- "^$e" "$P7SPECS/README.md" || { echo "missing heading: $e"; exit 0; }; done; echo readme)" 0
+verdict "phase 7 install: the function the node fixture reads, platform.m1_nodes(), is declared by the install step with the two columns the stage filters on (node_id, status) and reads the three tables the fixture writes" 0 "function" "$(f="$ROOT/db/install/postmodule1.sql"; [ -s "$f" ] && grep -q 'FUNCTION platform.m1_nodes()' "$f" && r="$(sed -n '/FUNCTION platform.m1_nodes()/,/^)/p' "$f")" && printf '%s\n' "$r" | grep -qE '^[[:space:]]+node_id[[:space:]]+text' && printf '%s\n' "$r" | grep -qE '^[[:space:]]+status[[:space:]]+text' && grep -q 'FROM verify.nodes n' "$f" && grep -q 'FROM verify.node_audits' "$f" && grep -q 'FROM verify.node_warmup' "$f" && echo function || echo "function or columns missing in db/install/postmodule1.sql")" 0
 
 # ── GoTrue's variables: the names its image reads, and the link they make (the fault of the first runner run) ──
 gblk="$(blk gotrue)"
@@ -802,15 +1233,17 @@ gonames="$(for f in "$ROOT"/internal/config/*.go; do case "$f" in *_test.go) ;; 
 mynames="$(blk e2e-platform | grep -oE '^      PLATFORM_[A-Z0-9_]+' | tr -d ' ' | sort -u)"
 verdict "dials: the Go code names at least thirty PLATFORM_ dials (the instrument matched something)" 0 "found" "$([ "$(printf '%s\n' "$gonames" | wc -l | tr -d ' ')" -ge 30 ] && echo found || echo "$(printf '%s\n' "$gonames" | wc -l | tr -d ' ')")" 0
 verdict "dials: every PLATFORM_ variable of e2e-platform is a dial internal/config reads (a renamed or misspelt dial is red)" 0 "all-known" "$(miss=""; for n in $mynames; do printf '%s\n' "$gonames" | grep -qx "$n" || miss="$miss $n"; done; [ -z "$miss" ] && echo all-known || echo "unknown to the Go code:$miss")" 0
-verdict "dials: the three dials of the web app (chunk A2) are among them" 0 "web-dials" "$(for n in PLATFORM_WEB_DIR PLATFORM_PUBLIC_SUPABASE_URL PLATFORM_PUBLIC_SUPABASE_ANON_KEY; do printf '%s\n' "$mynames" | grep -qx "$n" && printf '%s\n' "$gonames" | grep -qx "$n" || { echo "missing $n"; exit 0; }; done; echo web-dials)" 0
-verdict "dials: the dials that make a send job confirmable and the engine run are set" 0 "needed" "$(for n in PLATFORM_JOB_ENGINE_ENABLED PLATFORM_UNSUBSCRIBE_SECRET PLATFORM_PUBLIC_BASE_URL PLATFORM_JWT_SECRET PLATFORM_JWT_ISSUER PLATFORM_JWT_AUDIENCE PLATFORM_M1_URL PLATFORM_M1_KEY_SECRET PLATFORM_M2_URL PLATFORM_M2_SERVICE_TOKEN PLATFORM_M3_URL PLATFORM_M3_SERVICE_TOKEN PLATFORM_M3_ADMIN_TOKEN PLATFORM_DATABASE_URL; do printf '%s\n' "$mynames" | grep -qx "$n" || { echo "missing $n"; exit 0; }; done; echo needed)" 0
+verdict "dials: the dials of the web app and of the session (Phase 6 chunk A2, Phase 7 chunk C1) are among them, and the Go code reads each" 0 "web-dials" "$(for n in PLATFORM_WEB_DIR PLATFORM_GOTRUE_URL PLATFORM_GOTRUE_SERVICE_KEY PLATFORM_PUBLIC_SUPABASE_ANON_KEY; do printf '%s\n' "$mynames" | grep -qx "$n" && printf '%s\n' "$gonames" | grep -qx "$n" || { echo "missing $n"; exit 0; }; done; echo web-dials)" 0
+verdict "dials: the dials of the admin console (Phase 7: the impersonation window, the MFA freshness, module 2's operator key) are among them, and the Go code reads each" 0 "console-dials" "$(for n in PLATFORM_IMPERSONATION_MINUTES PLATFORM_ADMIN_MFA_FRESH_SECONDS PLATFORM_M2_ADMIN_TOKEN; do printf '%s\n' "$mynames" | grep -qx "$n" && printf '%s\n' "$gonames" | grep -qx "$n" || { echo "missing $n"; exit 0; }; done; echo console-dials)" 0
+verdict "dials: the dial of Phase 6 that gave the browser GoTrue's address is neither set by the file nor read by the Go code any more (internal/config/removed.go alone may still name it, to warn an operator who keeps it)" 0 "removed" "$(n="PLATFORM_PUBLIC_SUPABASE""_URL"; live="$(for f in "$ROOT"/internal/config/*.go; do case "$f" in *_test.go|*/removed.go) ;; *) cat "$f";; esac; done | grep -oE '"PLATFORM_[A-Z0-9_]+"' | tr -d '"' | sort -u)"; if printf '%s\n' "$mynames" | grep -qx "$n"; then echo "still set"; elif printf '%s\n' "$live" | grep -qx "$n"; then echo "still read by internal/config"; else echo removed; fi)" 0
+verdict "dials: the dials that make a send job confirmable and the engine run are set" 0 "needed" "$(for n in PLATFORM_JOB_ENGINE_ENABLED PLATFORM_UNSUBSCRIBE_SECRET PLATFORM_PUBLIC_BASE_URL PLATFORM_JWT_SECRET PLATFORM_JWT_ISSUER PLATFORM_JWT_AUDIENCE PLATFORM_M1_URL PLATFORM_M1_KEY_SECRET PLATFORM_M2_URL PLATFORM_M2_SERVICE_TOKEN PLATFORM_M3_URL PLATFORM_M3_SERVICE_TOKEN PLATFORM_M3_ADMIN_TOKEN PLATFORM_M2_ADMIN_TOKEN PLATFORM_DATABASE_URL; do printf '%s\n' "$mynames" | grep -qx "$n" || { echo "missing $n"; exit 0; }; done; echo needed)" 0
 verdict "dials: the engine is ON and no fault point is armed" 0 "engine-on" "$(blk e2e-platform | grep -q '^      PLATFORM_JOB_ENGINE_ENABLED: "true"$' && ! blk e2e-platform | grep -q 'FAULTPOINT' && echo engine-on || echo wrong)" 0
 missing=""
 for v in $(grep -o '\${H_[A-Z0-9_]*' "$COMPOSE" | sed 's/^\${//' | sort -u); do
   grep -q "^$v=" "$RUNSH" || grep -q "echo \"$v=" "$STG" "$HARNESS/gotrue/stage.sh" "$HARNESS/jobs/stage.sh" "$HARNESS/m2worker/stage.sh" || missing="$missing $v"
 done
-verdict "dials: every H_ variable the compose file needs is written by run.sh or by a stage's mint (H_E2E_UNSUBSCRIBE_SECRET and H_E2E_ANON_KEY by e2e_mint)" 0 "written" "$([ -z "$missing" ] && echo written || echo "nobody writes:$missing")" 0
-verdict "dials: e2e_mint writes exactly the two e2e variables" 0 "two" "$([ "$(sed -n '/^e2e_mint() {/,/^}/p' "$STG" | grep -o 'echo "H_E2E_[A-Z_]*=' | wc -l | tr -d ' ')" = 2 ] && echo two || echo wrong)" 0
+verdict "dials: every H_ variable the compose file needs is written by run.sh or by a stage's mint (H_E2E_UNSUBSCRIBE_SECRET, H_E2E_ANON_KEY and H_E2E_SERVICE_KEY by e2e_mint)" 0 "written" "$([ -z "$missing" ] && echo written || echo "nobody writes:$missing")" 0
+verdict "dials: e2e_mint writes exactly the three e2e variables (the unsubscribe secret, the anon key, the service-role key)" 0 "three" "$([ "$(sed -n '/^e2e_mint() {/,/^}/p' "$STG" | grep -o 'echo "H_E2E_[A-Z_]*=' | wc -l | tr -d ' ')" = 3 ] && echo three || echo wrong)" 0
 
 # ── the TLS edge's configuration ──
 verdict "nginx.conf: no access log (a request line holds an invite or an unsubscribe token), logs to stderr, every write path under /tmp" 0 "quiet" "$(grep -q '^  access_log off;$' "$NGINX" && grep -q '^error_log /dev/stderr' "$NGINX" && [ "$(grep -cE '^  (client_body|proxy|fastcgi|uwsgi|scgi)_temp_path /tmp/' "$NGINX")" = 5 ] && grep -q '^pid /tmp/nginx.pid;$' "$NGINX" && echo quiet || echo wrong)" 0
@@ -834,7 +1267,7 @@ verdict "config: Chromium only, one worker, no retry, a test.only refused, trace
 verdict "config: the base URL comes from E2E_BASE_URL, the artifacts from E2E_ARTIFACTS_DIR, and the JSON report the stage reads is written to results.json" 0 "env" "$(grep -q "process.env\['E2E_BASE_URL'\]" "$cfg" && grep -q "process.env\['E2E_ARTIFACTS_DIR'\]" "$cfg" && grep -q "outputFile: join(artifacts, 'results.json')" "$cfg" && echo env || echo wrong)" 0
 verdict "config: the report folder is not inside the run's own output directory (Playwright empties that one)" 0 "separate" "$(grep -q "outputDir: join(artifacts, 'test-results')" "$cfg" && grep -q "outputFolder: join(artifacts, 'report')" "$cfg" && echo separate || echo wrong)" 0
 verdict "config: the stage reads the artifacts where the config and the compose file write them" 0 "paths" "$(blk e2e-runner | grep -q '^      E2E_ARTIFACTS_DIR: /artifacts$' && blk e2e-runner | grep -q '^      E2E_SHOTS_DIR: /artifacts/shots$' && grep -q 'e2e-artifacts/shots' "$STG" && grep -q 'e2e-artifacts/results.json' "$STG" && grep -q ':/artifacts$' "$COMPOSE" && echo paths || echo wrong)" 0
-verdict "web: the unit tests (vitest) include only src/**/*.test, never the browser specs" 0 "separate" "$(grep -q "include: \['src/\*\*/\*.test.{ts,tsx}'\]" "$ROOT/web/vite.config.ts" && echo separate || echo wrong)" 0
+verdict "web: the unit tests (vitest) include src/**/*.test and the helpers' own e2e/support/**/*.test.ts (the TOTP vectors), never the browser specs" 0 "separate" "$(grep -q "include: \['src/\*\*/\*.test.{ts,tsx}', 'e2e/support/\*\*/\*.test.ts'\]" "$ROOT/web/vite.config.ts" && ! grep -qE "include:.*spec" "$ROOT/web/vite.config.ts" && echo separate || echo wrong)" 0
 verdict "web: npm run typecheck includes the e2e project, and the e2e tsconfig covers the config and the specs" 0 "typechecked" "$(node -e 'const p=require(process.argv[1]);process.stdout.write(p.scripts.typecheck.includes("tsconfig.e2e.json")&&p.scripts["e2e:list"]==="playwright test --list"&&p.scripts.e2e==="playwright test"?"typechecked":"wrong")' "$ROOT/web/package.json")" 0
 verdict "web: the e2e tsconfig includes playwright.config.ts and the e2e directory" 0 "include" "$(grep -q '"include": \["playwright.config.ts", "e2e"\]' "$ROOT/web/tsconfig.e2e.json" && echo include || echo wrong)" 0
 verdict "web: the artifact directories are git-ignored" 0 "ignored" "$(grep -qx 'e2e-artifacts' "$ROOT/web/.gitignore" && grep -qx 'playwright-report' "$ROOT/web/.gitignore" && echo ignored || echo wrong)" 0
@@ -899,6 +1332,21 @@ verdict "run.sh: dump_logs does NOT dump them when a stage found a secret in a l
 # ── the host directories the compose file bind-mounts ──
 verdict "consistency: every host directory the compose file bind-mounts under H_WORK is made by the stage as the run's user before a container needs it (Docker would make it as root)" 0 "made" "$(miss=""; mounted="$(grep -oE '\$\{H_WORK:\?\}/[A-Za-z0-9/_-]+' "$COMPOSE" | sed 's#^\${H_WORK:?}/##' | sort -u | tr '\n' ' ')"; for d in e2e-fixtures e2e-artifacts; do grep -q "mkdir -p .*\"\$WORK/$d\"" "$STG" || miss="$miss $d"; done; grep -q 'local d="$WORK/e2e/tls"' "$STG" && grep -q 'mkdir -p "$d"' "$STG" || miss="$miss e2e/tls"; [ "$mounted" = "e2e-artifacts e2e-fixtures e2e/tls " ] && [ -z "$miss" ] && echo made || echo "mounted [$mounted] not made [$miss]")" 0
 verdict "consistency: the scope's first lines make those directories before the web app, GoTrue and every container" 0 "first" "$(body="$(sed -n '/^e2e_scope_run() {/,/^}/p' "$STG")"; m="$(printf '%s\n' "$body" | grep -n 'mkdir -p "$WORK/e2e-artifacts" "$WORK/e2e-fixtures"' | head -1 | cut -d: -f1)"; w="$(printf '%s\n' "$body" | grep -n '^  e2e_web$' | head -1 | cut -d: -f1)"; [ -n "$m" ] && [ -n "$w" ] && [ "$m" -lt "$w" ] && echo first || echo "mkdir $m web $w")" 0
+
+# ── Phase 7, chunk C13 (specs part 4): the canary's wiring in the stage, and in the specs that carry it ──
+verdict "canary wiring: e2e_users mints it after the service-role key check and before the first user is made, and the fixtures writer is given it through the environment of its own subshell (never an argument)" 0 "wired" "$(b="$(sed -n '/^e2e_users() {/,/^}/p' "$STG")"; m="$(printf '%s\n' "$b" | grep -n '^  e2e_mint_canary ' | cut -d: -f1)"; u="$(printf '%s\n' "$b" | grep -n 'e2e_user "[$]tag" 1' | head -1 | cut -d: -f1)"; k="$(printf '%s\n' "$b" | grep -n 'did not run (stage 2)' | head -1 | cut -d: -f1)"; if ! printf '%s\n' "$b" | grep -qF 'export E2E_BREAKGLASS_CANARY="$E2E_BG_CANARY"'; then echo "no export"; elif printf '%s\n' "$b" | grep -vE '^[[:space:]]*#' | grep -E 'fixtures[.]mjs' | grep -q 'CANARY'; then echo "given as an argument"; elif [ -n "$m" ] && [ -n "$k" ] && [ -n "$u" ] && [ "$k" -lt "$m" ] && [ "$m" -lt "$u" ]; then echo wired; else echo "key $k canary $m users $u"; fi)" 0
+verdict "canary wiring: e2e_secret_leak asks the canary scan BEFORE its loop over the services (its refusal names the container and the lines; the general scan after it only says that a secret is there)" 0 "first" "$(b="$(sed -n '/^e2e_secret_leak() {/,/^}/p' "$STG")"; c="$(printf '%s\n' "$b" | grep -n '^  e2e_canary_scan ' | cut -d: -f1)"; l="$(printf '%s\n' "$b" | grep -nF 'for svc in "${E2E_SERVICES[@]}"; do' | cut -d: -f1)"; [ -n "$c" ] && [ -n "$l" ] && [ "$c" -lt "$l" ] && echo first || echo "canary $c loop $l")" 0
+verdict "canary wiring: e2e_run_tests asks for the canary in the run's own output BEFORE the general scan of that output" 0 "first" "$(b="$(sed -n '/^e2e_run_tests() {/,/^}/p' "$STG")"; c="$(printf '%s\n' "$b" | grep -nF 'e2e_canary_scan_file "$WORK/e2e-run.log"' | cut -d: -f1)"; g="$(printf '%s\n' "$b" | grep -nF 'e2e_scan_log "$WORK/e2e-run.log"' | cut -d: -f1)"; [ -n "$c" ] && [ -n "$g" ] && [ "$c" -lt "$g" ] && echo first || echo "canary $c general $g")" 0
+verdict "canary wiring: the artifact scan reads the infrastructure list, and that list names the canary (so a trace, a report or a text file that holds it empties the directory)" 0 "list" "$(sed -n '/^e2e_scan_artifacts() {/,/^}/p' "$STG" | grep -qF 'e2e_infra_secrets > "$list"' && sed -n '/^e2e_infra_secrets() {/,/^}/p' "$STG" | grep -qF '"${E2E_BG_CANARY:-}"' && echo list || echo wrong)" 0
+verdict "canary wiring: e2e_not_checked says what the canary scan does not read (pixels, the database, memory, the clipboard)" 0 "said" "$( . "$STG"; e2e_not_checked | grep -q 'break-glass canary' && e2e_not_checked | grep -q 'pixels of a picture' && echo said || echo missing)" 0
+canary_specs="$(grep -l 'canaryPassword()' "$P7SPECS"/*.spec.ts 2>/dev/null | tr '\n' ' ')"
+verdict "canary specs: the three specs that carry the canary exist and use it through the one helper (admin-breakglass, admin-modules, admin-modules-a11y)" 0 "three" "$(n=0; for s in admin-breakglass admin-modules admin-modules-a11y; do case " $canary_specs " in *"/$s.spec.ts "*) n=$((n+1));; esac; done; [ "$n" = 3 ] && echo three || echo "$n of 3: $canary_specs")" 0
+traces_off() { local f; for f in "$@"; do { grep -q "trace: 'off'" "$f" && grep -q "screenshot: 'off'" "$f"; } || { printf '%s' "${f##*/}"; return 1; }; done; echo all-off; }
+verdict "canary specs: each of them switches its traces and its failure pictures off (the request that made the account is in a failed test's trace, and the stage would then empty the whole artifacts directory over it)" 0 "all-off" "$([ -n "$canary_specs" ] && traces_off $canary_specs || echo none)" 0
+printf "test.use({ trace: 'on-first-retry' })\n" > "$T/ctl-traces.spec.ts"
+verdict "canary specs: CONTROL: a spec that keeps its traces is refused by the same check, and named" 0 "caught ctl-traces.spec.ts" "$(r="$(traces_off "$T/ctl-traces.spec.ts")" && echo "passed $r" || echo "caught $r")" 0
+verdict "canary specs: the member of the fixtures file is read in ONE support file; the specs get the value from that helper and no other file names the member" 0 "one-reader" "$([ "$(grep -rl 'breakglassCanary' "$P7SPECS" --include=*.ts | wc -l | tr -d ' ')" = 1 ] && grep -rl 'breakglassCanary' "$P7SPECS" --include=*.ts | grep -q '/support/modules.ts$' && echo one-reader || echo "$(grep -rl 'breakglassCanary' "$P7SPECS" --include=*.ts | tr '\n' ' ')")" 0
+verdict "canary specs: nothing prints the canary (no console call in a file that names the helper, and no assertion message is built from it)" 0 "quiet" "$(for f in $canary_specs "$P7SUP/modules.ts"; do grep -nE 'console\.(log|info|warn|error|debug)' "$f" | grep -iE 'canary|secret' && { echo "$f"; exit 0; }; done; echo quiet)" 0
 
 # ── the control: the verdict function itself fails when the substring is wrong (a selftest that cannot fail proves nothing) ──
 before_bad=$bad; before_ok=$ok; before_cases=$cases

@@ -6,6 +6,7 @@
     "account_outcome_unknown",
     "already_a_draft",
     "attempts_exhausted",
+    "audit_unavailable",
     "auth_unavailable",
     "auth_users",
     "bad_request",

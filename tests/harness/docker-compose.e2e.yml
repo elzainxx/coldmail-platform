@@ -4,22 +4,30 @@
 #
 # WHAT RUNS (all on the private network, `internal: true`, NO published port; the exposure check lists every service below and docker inspect is the second instrument):
 #   postgres + the four migration chains   the harness's own (docker-compose.yml)
-#   gotrue                                 a REAL, digest-pinned GoTrue (docker-compose.gotrue.yml), here only RE-ADDRESSED: its public name, its site url and its issuer are the https names of this scope
+#   gotrue                                 a REAL, digest-pinned GoTrue (docker-compose.gotrue.yml), here only RE-ADDRESSED: its public name, its site url and its issuer are the https names of this scope; since
+#                                          Phase 7 also with TOTP MFA named explicitly and its SMTP pointed at e2e-mail
+#   e2e-mail                               a Mailpit of this scope's own (plain SMTP, no TLS, no credential): the only mail server GoTrue knows, so the invite the admin console sends and the recovery mail can be READ by a spec
 #   m1j, jobsdns, zbstub                   module 1 asked by the fixture DNS (docker-compose.jobs.yml), with its vendor fallback ON and wired to module 1's own ZeroBounce stand-in (overridden below)
-#   m2, m2-worker, m3, m3-worker x3,       modules 2 and 3 with their workers, the controllable sink smtp-ctl, Mailpit and the From-gate's fixture DNS m3dns (docker-compose.yml, .m2worker.yml)
-#   smtp-ctl, smtp-sink, m3dns
+#   m2, m2-worker, m3, m3-worker x3,       modules 2 and 3 with their workers, the controllable sink smtp-ctl, Mailpit and the From-gate's fixture DNS m3dns (docker-compose.yml, .m2worker.yml); module 3 here
+#   smtp-ctl, smtp-sink, m3dns             also with its credential break-glass route switched on (overridden below)
 #   e2e-platform                           ONE platform instance, the job engine ON, serving the built web app and the API from ONE origin (PLATFORM_WEB_DIR, decision 1)
 #   e2e-edge                               nginx, the TLS terminator (the choice and the reasons are in tests/harness/e2e/nginx.conf)
 #   e2e-runner                             Playwright's Chromium, in this network, from a digest-pinned image
 #
 # NAMES. The browser reaches the platform at https://app.harness.test and GoTrue at https://auth.harness.test/auth/v1 (the path a hosted Supabase project serves it at). Both are aliases of e2e-edge. The
-# two strings are written ONCE below (the two anchors) and held equal to nginx.conf, the certificate's names and the stage by tests/harness/e2e/stage-selftest.sh. The web app calls GoTrue at the `supabase_url` of
-# /config.json exactly as it is given (web/src/auth/gotrue.ts gotrueBase: only a bare *.supabase.co origin gets /auth/v1 added), so PLATFORM_PUBLIC_SUPABASE_URL is the whole https://auth.harness.test/auth/v1.
+# two strings are written ONCE below (the two anchors) and held equal to nginx.conf, the certificate's names and the stage by tests/harness/e2e/stage-selftest.sh. Since Phase 7 (Docs/phase-7-spec.md decision 1)
+# THE BROWSER NO LONGER TALKS TO GOTRUE: every sign-in step is a route of the platform under /session/, which calls GoTrue SERVER TO SERVER at the private address PLATFORM_GOTRUE_URL (http://gotrue:9999, GoTrue's
+# ROOT: no /auth/v1) with the anon key, and the page holds no key (no /config.json, a CSP of connect-src 'self'). The https name auth.harness.test is still served by the edge, for two reasons only: the links GoTrue
+# puts into its mail (invite, recovery) open there in the browser (a top-level navigation: GoTrue verifies the token and sends the browser on to the app with the session in the URL fragment), and the runner's own
+# helpers (web/e2e/support/users.ts) may still sign the stage's plain users in at GoTrue directly. It is also the ISSUER of every token (GOTRUE_JWT_ISSUER, PLATFORM_JWT_ISSUER).
 #
 # THE SECRETS are minted per run (tests/harness/e2e/stage.sh e2e_mint, jobs_mint, gotrue_mint, m2w_mint, run.sh stage 2), written mode 600 to the env file and masked in the log: the platform's JWT secret IS
 # GoTrue's (H_JWT_SECRET: one secret signs the tokens and verifies them), the issuer is the one GoTrue stamps into every token, the unsubscribe secret is a value of its own (H_E2E_UNSUBSCRIBE_SECRET), the
-# anon key is a token of role anon signed with GoTrue's secret (H_E2E_ANON_KEY: the one key the browser is ever given, PUBLIC by design). The service-role key the stage calls GoTrue's admin routes with, the
-# passwords of the test users and the invite links never reach a compose file: they live in shell variables of the stage and in a mode-600 file under $H_WORK/e2e-fixtures.
+# anon key is a token of role anon signed with GoTrue's secret (H_E2E_ANON_KEY: PUBLIC by design, the one key the runner holds), and since Phase 7 the SERVICE-ROLE key (H_E2E_SERVICE_KEY) is a variable of the env file
+# too, because the platform now needs it (PLATFORM_GOTRUE_SERVICE_KEY: the admin console's invite goes through GoTrue's admin route). The same key is what the stage calls GoTrue's admin routes with. Module 2's operator
+# key (H_M2_ADMIN_KEY, minted by m2w_mint, plaintext) is given to the PLATFORM ONLY (PLATFORM_M2_ADMIN_TOKEN: the console's module operations); neither it nor the service key is in the runner's environment,
+# and both are among the secrets the stage reads every log and artifact for. The passwords of the test users and the administrators and the invite links never reach a compose file: they live in shell variables
+# of the stage and in a mode-600 file under $H_WORK/e2e-fixtures.
 #
 # THE PLAYWRIGHT IMAGE is `mcr.microsoft.com/playwright:v<the version of @playwright/test in web/package.json>-noble@sha256:<the index digest>`. The digest was read from the registry on 2026-11-28 with no
 # tool but curl: `curl -sI -H 'Accept: application/vnd.oci.image.index.v1+json' https://mcr.microsoft.com/v2/playwright/manifests/v1.65.1-noble` and its `Docker-Content-Digest` header (MCR needs no token;
@@ -57,6 +65,44 @@ services:
       GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: *e2e-verify
       GOTRUE_JWT_ISSUER: *e2e-issuer
       GOTRUE_CORS_ALLOWED_HEADERS: apikey
+      # PHASE 7: TOTP MFA (the second step of the admin area). Read from GoTrue v2.198.0's source (internal/conf/configuration.go: MFAConfiguration.TOTP, TOTPFactorTypeConfiguration with EnrollEnabled and VerifyEnabled,
+      # both `default:"true"`): TOTP is ALREADY on in that version, so these two lines change nothing today; they are written so that the scope does not depend on a default (a later version may flip it) and the
+      # stage reads them back from the running container. The factor routes the platform calls (internal/gotrue: POST /factors, /factors/{id}/challenge, /factors/{id}/verify) need nothing else. The challenge-and-verify
+      # rate limit is lifted for the many verifications of a run (GoTrue applies it only when GOTRUE_RATE_LIMIT_HEADER names a header, which nothing here sets, so this is belt and braces).
+      GOTRUE_MFA_TOTP_ENROLL_ENABLED: "true"
+      GOTRUE_MFA_TOTP_VERIFY_ENABLED: "true"
+      GOTRUE_MFA_RATE_LIMIT_CHALLENGE_AND_VERIFY: "1000"
+      # PHASE 7: GoTrue now REALLY sends its mail, to e2e-mail (below), because the admin console's invite is a mail (POST /invite: GoTrue mails the link, and a failure to send is a failed invite, never a silent one)
+      # and the recovery mail of "forgot password" is a flow the specs follow. GoTrue picks its mail client in internal/mailer/templatemailer (FromConfig): an empty SMTP host is a no-op client that throws every
+      # mail away (the base file's setting), a non-empty one is an SMTP client (gopkg.in/gomail.v2) that dials host:port, uses STARTTLS only when the server offers it and authenticates only when a user name is
+      # set: the Mailpit below offers neither, so the mail goes over plain SMTP with no credential. No mail address is validated against the DNS (GOTRUE_MAILER_EMAIL_VALIDATION_EXTENDED is off by default, so
+      # a `.test` address is accepted). GOTRUE_SMTP_MAX_FREQUENCY is the minimum time between two recovery mails to one user (default one minute: a spec that asks twice would get no second mail): one second.
+      GOTRUE_SMTP_HOST: e2e-mail
+      GOTRUE_SMTP_PORT: "1025"
+      GOTRUE_SMTP_MAX_FREQUENCY: 1s
+
+  # ── e2e-mail: the mail server GoTrue sends to, and the API a spec reads it through ───────────────────────────────────────────────────────────────────────────────────────
+  # The same Mailpit image as module 3's smtp-sink (docker-compose.yml: the digest is copied, the selftest holds the two equal), but a SEPARATE instance: smtp-sink requires STARTTLS with a certificate of module 3's
+  # development CA, which GoTrue's SMTP client verifies against the system roots and would refuse, and it belongs to module 3's own proofs (stage 5b). This one has no certificate, no credential and no
+  # STARTTLS: plain SMTP on 1025 (what GoTrue dials), the HTTP API and the page on 8025 (what web/e2e/support/mail.ts reads: E2E_MAIL_URL), both on the private network only, nothing published. It receives GoTrue's
+  # mail and nothing else. No health check: the image is a bare binary with no shell or wget, and the stage proves the whole path instead (tests/harness/e2e/stage.sh e2e_mail sends a real invite through GoTrue
+  # and reads it back from this API). MP_DISABLE_VERSION_CHECK as for smtp-sink: no request to api.github.com from an internal network.
+  e2e-mail:
+    profiles: [e2e]
+    image: axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
+    environment:
+      MP_DISABLE_VERSION_CHECK: "true"
+    security_opt: ["no-new-privileges:true"]
+    networks: [private]
+    restart: "no"
+
+  # ── module 3: its credential break-glass route, ON for this scope only ──────────────────────────────────────────────────────────────────────────────────────────────────
+  # Phase 7 chunk C9: the platform's break-glass (decision 16) asks module 3's own operator surface for one account's credential, through a route module 3 adds to its Control and keeps OFF unless the operator
+  # sets ADMIN_BREAK_GLASS=enabled (the name and the value are module 3's, Phase 7 agent M3B). Every other scope, and the full run, leave it unset: this file is read only under H_SCOPE=e2e. The module is
+  # still built unmodified from the pinned commit; this is its own configuration, as ADMIN_API_KEY_HASHES is.
+  m3:
+    environment:
+      ADMIN_BREAK_GLASS: enabled
 
   # ── Mailpit (the harness's SMTP sink of module 3's stage 5b), told not to look for a newer version ─────────────────────────────────────────────────────────────────────
   # It asks api.github.com for its latest release at start; the network is internal, so the request only fails and logs a harmless error. MP_DISABLE_VERSION_CHECK is read by v1.33.1 (cmd/root.go): no
@@ -79,8 +125,16 @@ services:
   # ── the platform: ONE instance, the engine ON, the app and the API from one origin ──────────────────────────────────────────────────────────────────────────────────────
   # The dials, and where each comes from:
   #   PLATFORM_WEB_DIR                     the built app, web/dist, built on the runner by the stage (npm ci && npm run build) and mounted read-only at /web (internal/webapp, Phase 6 A2)
-  #   PLATFORM_PUBLIC_SUPABASE_URL         GoTrue AS THE BROWSER SEES IT: the https name with the path a hosted project serves it at (the client uses the value as given); its origin is the one the Content-Security-Policy lets the page connect to
-  #   PLATFORM_PUBLIC_SUPABASE_ANON_KEY    the minted anon key (public by design: /config.json hands it to every visitor)
+  #   PLATFORM_GOTRUE_URL                  GoTrue AS THE PLATFORM SEES IT (Phase 7, decision 1): its ROOT on the private network, http://gotrue:9999, no /auth/v1 (the path is a hosted project's gateway's, and there is none here). It
+  #                                        replaces the public Supabase address the browser needed (a dial of Phase 6): nothing needs it now, and the dial is gone from the Go code and from this file
+  #   PLATFORM_GOTRUE_SERVICE_KEY          the service-role key (H_E2E_SERVICE_KEY, the stage's own, the key it calls GoTrue's admin routes with): the admin console's invite is GoTrue's admin POST /invite
+  #   PLATFORM_PUBLIC_SUPABASE_ANON_KEY    the minted anon key: public by design, but since Phase 7 used by the SERVICE alone (the apikey of its calls to GoTrue); the browser is given no key
+  #   PLATFORM_IMPERSONATION_MINUTES       2 (default 30; the dial is whole minutes, 1 to 240): the window of an admin's read-only view as a user, short so that a spec can WAIT for it to end (the end is the database's clock)
+  #   PLATFORM_ADMIN_MFA_FRESH_SECONDS     30 (default 120, the dial's own minimum is 30): how old the latest TOTP verification of an admin's token may be for the module 3 break-glass, so that a spec waits 35 seconds to prove
+  #                                        "stale" and is refused, and a spec that types a fresh code and acts at once is inside the window with seconds to spare
+  #   PLATFORM_M2_ADMIN_TOKEN              module 2's operator key IN PLAIN (H_M2_ADMIN_KEY: the m2worker overlay, which this scope merges, mounts module 2's admin API with the key's bcrypt hash): the console's module operations call
+  #                                        /v1/admin/* with it. Only this container is given it, never the browser's (the selftest holds both)
+  #   PLATFORM_SESSION_MAX_DAYS, PLATFORM_STUCK_JOB_MINUTES   left at their defaults (30 days; the stuck-job age of the monitoring screen)
   #   PLATFORM_JWT_SECRET / _ISSUER / _AUDIENCE   GoTrue's own: the secret that signs its tokens, the issuer it stamps, the audience it stamps (docker-compose.gotrue.yml: authenticated)
   #   PLATFORM_UNSUBSCRIBE_SECRET          a secret of its own, minted for this scope (never GoTrue's, never module 1's key-derivation secret)
   #   PLATFORM_PUBLIC_BASE_URL             the https name of the platform as a recipient's browser reaches it: the unsubscribe link of every message is this and /u/<token>, and the browser of the scope can open it
@@ -107,6 +161,7 @@ services:
       PLATFORM_M3_URL: http://m3:8080
       PLATFORM_M3_SERVICE_TOKEN: ${H_M3_TOKEN:?}
       PLATFORM_M3_ADMIN_TOKEN: ${H_M3_ADMIN_KEY:?}
+      PLATFORM_M2_ADMIN_TOKEN: ${H_M2_ADMIN_KEY:?}
       PLATFORM_ENTITLEMENT_EXPIRE_INTERVAL_SEC: "2"
       PLATFORM_M3_RECONCILE_INTERVAL_SEC: "2"
       PLATFORM_JOB_ENGINE_ENABLED: "true"
@@ -119,8 +174,11 @@ services:
       PLATFORM_UNSUBSCRIBE_SECRET: ${H_E2E_UNSUBSCRIBE_SECRET:?}
       PLATFORM_PUBLIC_BASE_URL: *e2e-app
       PLATFORM_WEB_DIR: /web
-      PLATFORM_PUBLIC_SUPABASE_URL: *e2e-issuer
+      PLATFORM_GOTRUE_URL: http://gotrue:9999
+      PLATFORM_GOTRUE_SERVICE_KEY: ${H_E2E_SERVICE_KEY:?}
       PLATFORM_PUBLIC_SUPABASE_ANON_KEY: ${H_E2E_ANON_KEY:?}
+      PLATFORM_IMPERSONATION_MINUTES: "2"
+      PLATFORM_ADMIN_MFA_FRESH_SECONDS: "30"
     volumes:
       - ${H_PLATFORM_DIR:?}/web/dist:/web:ro
     healthcheck:
@@ -170,8 +228,9 @@ services:
   # `docker compose run --rm -T --no-deps e2e-runner` (the stage). The repository's web/ is mounted read-only (the specs, the config, the node_modules `npm ci` made on the runner, the copy deny-list); the
   # fixtures the stage made (the users, their invite links and passwords: mode 600, owned by the run's user) are mounted read-only at /fixtures; the artifacts (screenshots, traces, the HTML and JSON
   # reports) are written to /artifacts, which is $H_WORK/e2e-artifacts on the runner and what the workflow uploads. It runs as the run's own user so that those files are readable and uploadable;
-  # HOME and every path Chromium or Playwright's loader writes are under the tmpfs /tmp. No service-role key, no JWT secret and no database credential is in its environment: it holds the anon key and
-  # the names, as a browser would.
+  # HOME and every path Chromium or Playwright's loader writes are under the tmpfs /tmp (the helpers of web/e2e/support/admin.ts keep the second-step secrets of the run's administrators in a mode-600 file there:
+  # it goes with the container and is never an artifact). No service-role key, no JWT secret, no module's operator key (module 2's, which only the platform is given) and no database credential is in its
+  # environment: it holds the anon key (the specs' own sign-in calls to GoTrue still need it), the names and the addresses of the two read-only APIs of the sinks.
   e2e-runner:
     profiles: [e2e]
     image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
@@ -187,6 +246,7 @@ services:
       E2E_GOTRUE_URL: *e2e-issuer
       E2E_ANON_KEY: ${H_E2E_ANON_KEY:?}
       E2E_SINK_URL: http://smtp-ctl:8025
+      E2E_MAIL_URL: http://e2e-mail:8025       # GoTrue's mail (the console's invite, the recovery mail): Mailpit's API, read by web/e2e/support/mail.ts; no credential, private network only
       E2E_M3_SINK_HOST: 10.smtp-ctl.example.test
       E2E_FIXTURES: /fixtures/fixtures.json
       E2E_ARTIFACTS_DIR: /artifacts
