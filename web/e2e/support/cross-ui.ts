@@ -43,7 +43,24 @@ export async function fillSignIn(page: Page, who: Who): Promise<void> {
 export async function signIn(page: Page, request: APIRequestContext, who: Who, path = '/'): Promise<void> {
   await ready(request, who) // the password exists (the first call opens the invite without a browser)
   await page.goto(path)
-  await fillSignIn(page, who)
+  // The page that comes is the sign-in page (no cookie) or the app (the context already holds a session: the platform's cookie keeps a reload signed in, which is the point of Phase 7). Whichever it is,
+  // the person at the end is `who`: a session of somebody else is ended first, the right one is kept.
+  const signInPage = h1(page, t('auth.signIn.title'))
+  const signOutButton = page.getByRole('button', { name: t('common.signOut'), exact: true })
+  await expect(signInPage.or(signOutButton)).toBeVisible()
+  if (await signOutButton.isVisible()) {
+    const mine = page.getByRole('banner').getByText(user(who).email, { exact: false })
+    if ((await mine.count()) === 0) {
+      const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/session/logout')
+      await signOutButton.click()
+      await expect(signInPage).toBeVisible()
+      await answered // the cookie is gone before the next sign in
+      await page.goto(path)
+      await fillSignIn(page, who)
+    }
+  } else {
+    await fillSignIn(page, who)
+  }
   if (path !== '/') await expect(page).toHaveURL((url) => url.pathname + url.search === path)
 }
 

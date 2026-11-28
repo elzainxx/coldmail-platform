@@ -158,7 +158,8 @@ type Audit struct {
 	Reason       string // already cleaned (CleanReason) or a fixed text
 	Details      map[string]any
 	// OnceWithin, when positive, makes the write a no-op if an IDENTICAL row (same administrator, type, action, target and details) is already on record within this long by the database's clock, in the one
-	// statement that writes it (see sqlWriteAudit). It needs TargetUserID. It is how a look at content under an impersonation is written once per five minutes and not once per poll.
+	// statement that writes it (see sqlWriteAudit). It needs TargetUserID, and a transaction: concurrent writers of the same row are SERIALISED by an advisory lock taken first in that transaction (see
+	// sqlAuditOnceLock), so that exactly one row is written whatever the interleave. It is how a look at content under an impersonation is written once per five minutes and not once per poll.
 	OnceWithin time.Duration
 }
 
@@ -168,8 +169,8 @@ type auditExecer interface {
 }
 
 // sqlWriteAudit is THE statement that inserts into platform.admin_audit (a test holds the package to one). It is an INSERT ... SELECT so that the one statement can also say "unless the same row was written
-// within $9 seconds" (the database's clock, in the same statement as the insert: no check-then-insert gap beyond two requests in the same few milliseconds, which at worst write the row twice); with $9 = 0
-// the NOT EXISTS is not asked and the row is written unconditionally, as it always was.
+// within $9 seconds" (the database's clock); with $9 = 0 the NOT EXISTS is not asked and the row is written unconditionally, as it always was. ON ITS OWN the statement has a check-then-insert gap under
+// READ COMMITTED (two transactions that both start before either commits both see no row and both insert), which is why a row with OnceWithin is written only after sqlAuditOnceLock, in the same transaction.
 const sqlWriteAudit = `INSERT INTO platform.admin_audit (admin_id, entry_type, action, target_type, target_id, target_user_id, reason, details)
 	SELECT $1::uuid, $2::text, $3::text, $4::text, $5::text, $6::uuid, $7::text, $8::jsonb
 	WHERE $9::double precision <= 0 OR NOT EXISTS (
@@ -177,16 +178,65 @@ const sqlWriteAudit = `INSERT INTO platform.admin_audit (admin_id, entry_type, a
 		WHERE a.target_user_id = $6::uuid AND a.admin_id = $1::uuid AND a.entry_type = $2::text AND a.action = $3::text AND a.target_type = $4::text AND a.target_id = $5::text
 		  AND a.details = $8::jsonb AND a.created_at > now() - make_interval(secs => $9::double precision))`
 
+// THE LOCK OF A ROW THAT IS WRITTEN ONCE. The key is IN THE PLATFORM'S ADVISORY BAND (CLAUDE.md rule 9, 7_000_000_000..7_999_999_999; module 3 holds 8_, module 2 holds 9_): 7_400_000_000 plus 26 bits of the
+// database's own 64-bit hash of the row's identity (administrator, type, action, target, details: exactly what the NOT EXISTS compares), so it lies in 7_400_000_000..7_467_108_863, which holds neither of the
+// platform's constant keys (7_100_000_001 the migrator, 7_200_000_002 the loop leader). The money store and the entitlement writers hash into the whole band, so a key of this family can share a number with one of
+// theirs once in some fifteen: two unrelated writers then wait for each other for the length of one short transaction, which is all sharing costs, because every one of these transactions takes ONE advisory
+// lock and never two (no cycle can form). The lock is transaction-scoped: it is released by the COMMIT (or ROLLBACK) of the transaction that wrote the row, so the writer that waited then reads the committed row.
+// It is taken with a bounded wait (auditOnceLockWait): a holder that never lets go costs a waiter that long and an ErrAuditUnavailable, never a request that hangs.
+const (
+	onceKeyExpr       = "7400000000::bigint + (hashtextextended($1::text, 0) & 67108863)"
+	auditOnceLockWait = "5s"
+	sqlAuditOnceWait  = "SET LOCAL lock_timeout = '" + auditOnceLockWait + "'"
+	sqlAuditOnceLock  = "SELECT pg_advisory_xact_lock(" + onceKeyExpr + ")"
+	// OnceLockKeySQL computes the same key as a number, from the identity text ImpersonatedViewIdentity builds: for a test that must hold exactly the lock the store takes (as money.LockKey is exported for the money tests).
+	OnceLockKeySQL = "SELECT " + onceKeyExpr
+)
+
+// onceIdentity is the text the lock key is hashed from: the fields the NOT EXISTS compares, in a fixed order (details are JSON with sorted keys).
+func onceIdentity(adminID string, e Audit, details string) string {
+	return strings.Join([]string{adminID, e.Type, e.Action, e.TargetType, e.TargetID, e.TargetUserID, details}, "\n")
+}
+
 // WriteAuditIn writes the audit row in the caller's transaction. A database refusal because the admin has been disabled is ErrNotAdmin; any other failure is ErrAuditUnavailable (the caller aborts
 // the transaction: the action is not done, and for a content view no content is read).
 func (s *Store) WriteAuditIn(ctx context.Context, tx pgx.Tx, adminID string, e Audit) error {
 	return s.writeAudit(ctx, tx, adminID, e)
 }
 
-// writeAudit is WriteAuditIn over any connection that can run the one statement (the pool, for a row that is written alone: AuditImpersonatedView).
+// writeAudit is WriteAuditIn over anything that can run the one statement. A row with OnceWithin must be given a TRANSACTION (the lock below is the transaction's: on the pool it would be released the moment
+// its statement ended and would protect nothing), and then it takes the advisory lock of the row's identity FIRST, so that concurrent first looks queue behind the one that writes: the writer that waited runs
+// the statement after the holder's COMMIT and its NOT EXISTS sees the committed row. (The lock is held until the caller's transaction ends.)
 func (s *Store) writeAudit(ctx context.Context, q auditExecer, adminID string, e Audit) error {
+	args, identity, err := auditArgs(adminID, e)
+	if err != nil {
+		return err
+	}
+	if e.OnceWithin > 0 {
+		if _, isTx := q.(pgx.Tx); !isTx {
+			return ErrAuditUnavailable // a lock that outlives no transaction serialises nothing
+		}
+		if _, err := q.Exec(ctx, sqlAuditOnceWait); err != nil {
+			return ErrAuditUnavailable
+		}
+		if _, err := q.Exec(ctx, sqlAuditOnceLock, identity); err != nil {
+			return ErrAuditUnavailable // the lock could not be had in time (or the database is down): the row is not on record, so the look is not allowed
+		}
+	}
+	if _, err := q.Exec(ctx, sqlWriteAudit, args...); err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "23514" && pg.ConstraintName == "admin_is_active" { // platform.require_active_admin: the admin was disabled after this call began
+			return ErrNotAdmin
+		}
+		return ErrAuditUnavailable
+	}
+	return nil
+}
+
+// auditArgs are the nine parameters of sqlWriteAudit and the identity text of the row (what the lock key is hashed from).
+func auditArgs(adminID string, e Audit) (args []any, identity string, err error) {
 	if e.OnceWithin > 0 && e.TargetUserID == "" {
-		return ErrAuditUnavailable // a row that is written once needs the user it is about to be told from the rest
+		return nil, "", ErrAuditUnavailable // a row that is written once needs the user it is about to be told from the rest
 	}
 	if e.Type == "" {
 		e.Type = EntryAction
@@ -196,21 +246,13 @@ func (s *Store) writeAudit(ctx context.Context, q auditExecer, adminID string, e
 	}
 	details, err := json.Marshal(e.Details)
 	if err != nil {
-		return ErrAuditUnavailable
+		return nil, "", ErrAuditUnavailable
 	}
 	var target any
 	if e.TargetUserID != "" {
 		target = e.TargetUserID
 	}
-	_, err = q.Exec(ctx, sqlWriteAudit, adminID, e.Type, e.Action, e.TargetType, e.TargetID, target, e.Reason, string(details), e.OnceWithin.Seconds())
-	if err != nil {
-		var pg *pgconn.PgError
-		if errors.As(err, &pg) && pg.Code == "23514" && pg.ConstraintName == "admin_is_active" { // platform.require_active_admin: the admin was disabled after this call began
-			return ErrNotAdmin
-		}
-		return ErrAuditUnavailable
-	}
-	return nil
+	return []any{adminID, e.Type, e.Action, e.TargetType, e.TargetID, target, e.Reason, string(details), e.OnceWithin.Seconds()}, onceIdentity(adminID, e, string(details)), nil
 }
 
 // Reason limits, in characters.

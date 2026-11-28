@@ -461,7 +461,7 @@ test('4  details are a list of names and values, never a raw JSON dump', async (
   })
 
   await test.step('nothing in the table is a brace, a quoted key or an object printed as text; the rows of other actions are read the same way', async () => {
-    const text = (await auditTable(page).textContent()) ?? ''
+    const text = (await auditTable(page).innerText()) ?? '' // innerText: the cells are separated; textContent glues a row into one long run of letters that looks like a key
     expect(/[{}]/.test(text), 'no brace in the table').toBe(false)
     expect(rawTextProblems(text), 'no raw JSON, stack, or secret-looking text in the table').toEqual([])
     const lists = await auditTable(page).locator('dl').count()

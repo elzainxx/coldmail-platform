@@ -570,6 +570,10 @@ func randomName() string {
 	return "totp-" + hex.EncodeToString(b[:])
 }
 
+// maxQRSVGBytes is the largest SVG picture of a QR code that is passed on. GoTrue draws one <rect> per dark module (SVGo, goqrsvg), so a code of the size an otpauth address needs at error
+// correction H is well over a hundred kilobytes: a cap of 256 KiB (the first guess) left the picture out in the first runner run. The reply of GoTrue is itself read to at most 1 MiB.
+const maxQRSVGBytes = 900 << 10
+
 // svgOf turns GoTrue's `qr_code` (a `data:image/svg+xml;utf-8,<svg ...>` URL) into the SVG markup, or "" when it is not an SVG document: a screen that cannot show the code still has the secret
 // and the URI to type or paste.
 func svgOf(qr string) string {
@@ -594,7 +598,7 @@ func svgOf(qr string) string {
 			s = s[i:]
 		}
 	}
-	if !strings.HasPrefix(s, "<svg") || !strings.Contains(s, "</svg>") || len(s) > 256<<10 {
+	if !strings.HasPrefix(s, "<svg") || !strings.Contains(s, "</svg>") || len(s) > maxQRSVGBytes {
 		return ""
 	}
 	return s

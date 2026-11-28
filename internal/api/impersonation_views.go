@@ -13,7 +13,7 @@ import (
 // Under a read-only impersonation, a GET that RETURNS A USER'S CONTENT (the template of a job, the addresses of its results, the suppression list, module 3's accounts) writes one `content_view` audit row,
 // action `content.impersonated_view`, BEFORE the handler runs, and fails closed: when the row cannot be written the answer is `503 audit_unavailable` and no handler code, so no store, has run. A route that returns
 // metadata (a job's status, counts and events, the settings, the balances, the user's own login address) writes nothing, as the admin API's own job metadata does not. The row is deduplicated by the database (the same
-// window, route and target at most once in five minutes: internal/admin AuditImpersonatedView) so that a page that polls does not flood the log.
+// window, route and target exactly once in five minutes, whatever the concurrency: internal/admin AuditImpersonatedView takes an advisory lock first) so that a page that polls does not flood the log.
 //
 // WHICH ROUTE IS WHICH is ONE table, routeViews, decided by what each route's JSON holds (read from views.go and the handlers) and held by a test: every GET route of Routes() must be in it, as content or as
 // metadata, and every entry must be a GET route, so a route added to the API cannot be forgotten here. The request's route is r.Pattern, the pattern the mux matched; one that is not in the table is

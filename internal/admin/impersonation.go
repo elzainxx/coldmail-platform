@@ -292,18 +292,37 @@ type ImpersonatedView struct {
 	TargetUserID    string // the user whose content it is (the viewed user)
 }
 
-// AuditImpersonatedView writes the audit row of a look at a user's content under a window, ONCE per window, route and target in five minutes (Audit.OnceWithin: the one statement of WriteAuditIn, with the
-// database's clock; the rule of the single statement is in admin.go sqlWriteAudit). WHAT WAS CHOSEN against a race of two first looks in the same few milliseconds: no lock. Both can pass the NOT EXISTS under read
-// committed and write two rows; that is harmless (the log says a thing that happened twice, never less than happened), and a lock would cost a transaction and a key in the platform's advisory band for nothing.
-// The lookup goes by target_user_id (the index admin_audit_target_user_idx), so it reads the rows about this one user and not the administrator's whole history.
+// AuditImpersonatedView writes the audit row of a look at a user's content under a window, EXACTLY ONCE per window, route and target in five minutes, whatever the interleave of the requests (Audit.OnceWithin: the one
+// statement of WriteAuditIn, judged by the database's clock). WHAT IS DONE: one short transaction takes the advisory lock of the look's identity FIRST (admin.go, sqlAuditOnceLock: the platform's band, a bounded wait),
+// then the INSERT ... WHERE NOT EXISTS, then commits and releases the lock. A page that issues the same GET twice at once (two components, React's StrictMode) has its second request wait for the first's COMMIT
+// and then find the row, so there is one row and not two. The cost is a transaction on every content GET (begin, administrator check, timeout, lock, insert, commit); the lookup goes by target_user_id (the index
+// admin_audit_target_user_idx), so it reads the rows about this one user and not the administrator's whole history.
 //
 // It is called by the user API's middleware before the handler: a nil error means the look is on record (now or in the last five minutes) and the handler may run. ErrNotAdmin: the administrator was disabled a moment ago
-// (the database refuses to name them); any other failure is ErrAuditUnavailable and the handler must not run. The row holds the ids and the route, never an address or anything of the content.
+// (the database refuses to name them); any other failure, a lock that could not be had in time included, is ErrAuditUnavailable and the handler must not run. The row holds the ids and the route, never an address or
+// anything of the content.
 func (s *Store) AuditImpersonatedView(ctx context.Context, adminID string, v ImpersonatedView) error {
 	if !impUUID.MatchString(adminID) || !impUUID.MatchString(v.ImpersonationID) || !impUUID.MatchString(v.TargetUserID) || v.Route == "" || v.TargetType == "" || v.TargetID == "" {
 		return ErrAuditUnavailable // never a row with a hole in it
 	}
-	return s.writeAudit(ctx, s.pool, adminID, impViewAudit(v))
+	err := s.Tx(ctx, adminID, func(tx pgx.Tx, _ Admin) error { return s.writeAudit(ctx, tx, adminID, impViewAudit(v)) })
+	if err == nil || errors.Is(err, ErrNotAdmin) {
+		return err
+	}
+	return ErrAuditUnavailable // anything else (a pool that cannot give a connection, a commit that failed): the row is not known to be on record
+}
+
+// ImpersonatedViewIdentity is the text the advisory lock of a look is hashed from, and ImpersonatedViewStatement the one statement that writes it with its parameters: both are exported so that a test can hold
+// exactly the lock the store takes (OnceLockKeySQL turns the identity into the key) and can run the statement WITHOUT the lock, to show what the lock is for. Nothing in production calls them.
+func ImpersonatedViewIdentity(adminID string, v ImpersonatedView) string {
+	_, identity, _ := auditArgs(adminID, impViewAudit(v))
+	return identity
+}
+
+// ImpersonatedViewStatement: see ImpersonatedViewIdentity.
+func ImpersonatedViewStatement(adminID string, v ImpersonatedView) (sql string, args []any) {
+	args, _, _ = auditArgs(adminID, impViewAudit(v))
+	return sqlWriteAudit, args
 }
 
 // impViewAudit is the row of a look: a content view of the one action, a fixed reason, the window and the route in its details and nothing else, written once per window of five minutes.

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -202,22 +203,67 @@ func TestAuditImpersonatedView_AHoleInTheRowIsRefusedBeforeTheDatabaseAndTheStat
 	if row.TargetType != "job" || row.TargetID != good.TargetID || row.TargetUserID != impUser {
 		t.Errorf("the target is %s %s of %s", row.TargetType, row.TargetID, row.TargetUserID)
 	}
-	// it goes through THE statement of the package, with the window in seconds as its last parameter (and a row that is not deduplicated sends 0)
-	cap := &capturedExec{}
-	if err := s.writeAudit(ctx, cap, impAdmin, row); err != nil {
+	// it goes through THE statement of the package, in a TRANSACTION, after the timeout and the advisory lock of its identity, with the window in seconds as the statement's last parameter
+	tx := &capturedTx{}
+	if err := s.writeAudit(ctx, tx, impAdmin, row); err != nil {
 		t.Fatal(err)
 	}
-	if cap.sql != sqlWriteAudit || len(cap.args) != 9 || cap.args[8] != 300.0 {
-		t.Errorf("the statement ran with %d argument(s), the last %v; want the one statement and 300 seconds", len(cap.args), cap.args[len(cap.args)-1])
+	if len(tx.sqls) != 3 || tx.sqls[0] != sqlAuditOnceWait || tx.sqls[1] != sqlAuditOnceLock || tx.sqls[2] != sqlWriteAudit {
+		t.Fatalf("a row written once ran %d statement(s), want the lock timeout, the lock and the insert in that order", len(tx.sqls))
 	}
+	if args := tx.args[2]; len(args) != 9 || args[8] != 300.0 {
+		t.Errorf("the insert ran with %d argument(s), the last %v; want nine and 300 seconds", len(args), args[len(args)-1])
+	}
+	if want := ImpersonatedViewIdentity(impAdmin, good); len(tx.args[1]) != 1 || tx.args[1][0] != want {
+		t.Errorf("the lock was asked for %v, want the look's identity %q", tx.args[1], want)
+	}
+	// the identity is that of the look: the same look gives the same text, any change of window, route, target or administrator another
+	same := ImpersonatedViewIdentity(impAdmin, good)
+	if again := ImpersonatedViewIdentity(impAdmin, good); again != same {
+		t.Error("the identity of one look is not stable")
+	}
+	for name, v := range map[string]ImpersonatedView{
+		"another window": func() ImpersonatedView {
+			v := good
+			v.ImpersonationID = "1c1c1c1c-0000-4000-8000-000000000002"
+			return v
+		}(),
+		"another route":  func() ImpersonatedView { v := good; v.Route = "/v1/jobs/{id}/results.csv"; return v }(),
+		"another target": func() ImpersonatedView { v := good; v.TargetID = "0b000000-0000-4000-8000-000000000002"; return v }(),
+	} {
+		if ImpersonatedViewIdentity(impAdmin, v) == same {
+			t.Errorf("%s has the identity of the first look: the two would share a lock and a row", name)
+		}
+	}
+	if ImpersonatedViewIdentity("ad000000-0000-4000-8000-00000000000b", good) == same {
+		t.Error("another administrator has the identity of the first: the two would share a lock and a row")
+	}
+	// the pool cannot take the lock for a statement that ends at once: a row written once is refused on anything but a transaction, before any statement
+	pool := &capturedExec{}
+	if err := s.writeAudit(ctx, pool, impAdmin, row); !errors.Is(err, ErrAuditUnavailable) || pool.sql != "" {
+		t.Errorf("a row written once on a bare connection: %v, statement run: %v", err, pool.sql != "")
+	}
+	// an ordinary row is one statement with 0 seconds, and no lock: it is never deduplicated and never waits
 	plain := &capturedExec{}
-	if err := s.writeAudit(ctx, plain, impAdmin, Audit{Action: "m3.enable", TargetType: "user", TargetID: impUser, TargetUserID: impUser, Reason: "a reason"}); err != nil || plain.args[8] != 0.0 {
-		t.Errorf("an ordinary row sent %v (%v), want 0 seconds: it is never deduplicated", plain.args[8], err)
+	if err := s.writeAudit(ctx, plain, impAdmin, Audit{Action: "m3.enable", TargetType: "user", TargetID: impUser, TargetUserID: impUser, Reason: "a reason"}); err != nil || plain.args[8] != 0.0 || plain.sql != sqlWriteAudit {
+		t.Errorf("an ordinary row sent %v (%v), want one statement of 0 seconds: it is never deduplicated", plain.args[8], err)
 	}
-	// a row that is written once but names no user cannot be told from the rest: refused before the statement
-	none := &capturedExec{}
-	if err := s.writeAudit(ctx, none, impAdmin, Audit{Action: "x", TargetType: "x", TargetID: "x", Reason: "x", OnceWithin: time.Minute}); !errors.Is(err, ErrAuditUnavailable) || none.sql != "" {
-		t.Errorf("a deduplicated row with no user: %v, statement run: %v", err, none.sql != "")
+	// a row that is written once but names no user cannot be told from the rest: refused before any statement
+	none := &capturedTx{}
+	if err := s.writeAudit(ctx, none, impAdmin, Audit{Action: "x", TargetType: "x", TargetID: "x", Reason: "x", OnceWithin: time.Minute}); !errors.Is(err, ErrAuditUnavailable) || len(none.sqls) != 0 {
+		t.Errorf("a deduplicated row with no user: %v, statements run: %d", err, len(none.sqls))
+	}
+	// a lock that cannot be had (the wait ran out, the database is down) is a row that is not on record: ErrAuditUnavailable, and the insert is NOT run
+	stuck := &capturedTx{failOn: sqlAuditOnceLock}
+	if err := s.writeAudit(ctx, stuck, impAdmin, row); !errors.Is(err, ErrAuditUnavailable) || len(stuck.sqls) != 2 {
+		t.Errorf("a lock that could not be had: %v after %d statement(s), want ErrAuditUnavailable after the timeout and the lock", err, len(stuck.sqls))
+	}
+	// the key is in the platform's band, away from its constant keys, whatever the hash is (the SQL is the database's: tests/harness checks the number it gives)
+	if !strings.Contains(OnceLockKeySQL, "7400000000::bigint + (hashtextextended($1::text, 0) & 67108863)") || 7_400_000_000+67_108_863 > 7_999_999_999 {
+		t.Errorf("the key expression %q is not in the platform's band", OnceLockKeySQL)
+	}
+	if lo, hi := int64(7_400_000_000), int64(7_400_000_000+67_108_863); lo <= 7_100_000_001 && 7_100_000_001 <= hi || lo <= 7_200_000_002 && 7_200_000_002 <= hi {
+		t.Error("the key range holds a constant key of the platform (the migrator's or the loop leader's)")
 	}
 	for _, want := range []string{"WHERE $9::double precision <= 0 OR NOT EXISTS", "a.target_user_id = $6::uuid", "a.details = $8::jsonb", "a.created_at > now() - make_interval(secs => $9::double precision)"} {
 		if !strings.Contains(sqlWriteAudit, want) {
@@ -235,4 +281,22 @@ type capturedExec struct {
 func (c *capturedExec) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	c.sql, c.args = sql, args
 	return pgconn.NewCommandTag("INSERT 0 1"), nil
+}
+
+// capturedTx is a transaction that records the statements it is given, in order, with their arguments; failOn makes the statement of that text fail. Only Exec is implemented: the rest of pgx.Tx is the embedded
+// nil interface, which a call of it would turn into a panic (the code under test calls nothing else).
+type capturedTx struct {
+	pgx.Tx
+	sqls   []string
+	args   [][]any
+	failOn string
+}
+
+func (c *capturedTx) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	c.sqls = append(c.sqls, sql)
+	c.args = append(c.args, args)
+	if c.failOn != "" && sql == c.failOn {
+		return pgconn.CommandTag{}, errors.New("lock wait timeout")
+	}
+	return pgconn.NewCommandTag("OK"), nil
 }

@@ -242,9 +242,8 @@ func TestAdmin_AnImpersonatedContentViewFailsClosedWhenItsAuditRowCannotBeWritte
 }
 
 // TestAdmin_TheAuditStatementWritesOnePerLookAndOrdinaryRowsAreNeverDeduplicated is the writer itself (internal/admin AuditImpersonatedView over the one statement of WriteAuditIn): one row per window, route and
-// target within five minutes of the database's clock, a new row for any change of those three, an ordinary audit row written twice is two rows, a disabled administrator is refused, and many identical first
-// looks at once leave at least one row and never fewer than the looks that were alone (the outcome under every schedule; two in the same millisecond may both write, which is harmless, and the test does not
-// claim exactly one).
+// target within five minutes of the database's clock, a new row for any change of those three, an ordinary audit row written twice is two rows, and a disabled administrator is refused. That concurrent first
+// looks also write exactly one row is the next test.
 func TestAdmin_TheAuditStatementWritesOnePerLookAndOrdinaryRowsAreNeverDeduplicated(t *testing.T) {
 	e, adm := impStore(t)
 	ctx := testCtx(t)
@@ -309,23 +308,6 @@ func TestAdmin_TheAuditStatementWritesOnePerLookAndOrdinaryRowsAreNeverDeduplica
 		t.Fatalf("an ordinary row written twice left %d row(s), want 2", n)
 	}
 
-	// many identical first looks at once: the rows that exist are all identical, at least one, at most one per caller
-	racy := look
-	racy.TargetID = "0b000000-0000-4000-8000-0000000000ff"
-	errs := impBarrier(8, func(i int) error { return adm.AuditImpersonatedView(ctx, A, racy) })
-	for i, err := range errs {
-		if err != nil {
-			t.Errorf("look #%d failed: %v", i, err)
-		}
-	}
-	n := e.int("SELECT count(*) FROM platform.admin_audit WHERE action = 'content.impersonated_view' AND target_id = $1", racy.TargetID)
-	if n < 1 || n > 8 {
-		t.Fatalf("%d row(s) after eight identical first looks at once, want between 1 and 8", n)
-	}
-	if again := adm.AuditImpersonatedView(ctx, A, racy); again != nil || e.int("SELECT count(*) FROM platform.admin_audit WHERE action = 'content.impersonated_view' AND target_id = $1", racy.TargetID) != n {
-		t.Fatalf("a look after the race wrote a row (%v): once the row is there the look is deduplicated", again)
-	}
-
 	// a disabled administrator cannot be named in the log: a NEW look is refused and writes nothing
 	e.exec("UPDATE platform.admins SET disabled_at = now() WHERE id = $1", A)
 	fresh := look
@@ -346,5 +328,132 @@ func TestAdmin_TheAuditStatementWritesOnePerLookAndOrdinaryRowsAreNeverDeduplica
 	if n := e.int(`SELECT count(*) FROM platform.admin_audit WHERE action = 'content.impersonated_view'
 		AND (entry_type <> 'content_view' OR reason <> 'impersonated view' OR (SELECT count(*) FROM jsonb_object_keys(details)) <> 2 OR NOT (details ? 'impersonation_id') OR NOT (details ? 'route'))`); n != 0 {
 		t.Fatalf("%d row(s) of the action are not a content view with the window and the route", n)
+	}
+}
+
+// TestAdmin_ConcurrentFirstLooksAreSerialisedByAnAdvisoryLockAndWriteExactlyOneRow: the ruling is EXACTLY ONE row per window, route and target in five minutes, even when the same GET is made twice at once (two components, React's
+// StrictMode). The interleave is FORCED, as the money tests force theirs: a transaction of the test holds the very advisory lock the store takes (the key is the database's own hash of the look's identity, in the
+// platform's band), N looks start, and the test waits until the SERVER says N platform_app backends are blocked on that lock (pg_stat_activity, and pg_locks naming the key) while the holder has not committed:
+// nothing is written meanwhile. When the holder lets go the N looks run one after the other, and the rows are exactly one. The paired CONTROL: the very statement the store runs, WITHOUT the lock, run by two transactions
+// that are open at once, writes two rows (neither sees the other's uncommitted row), which is what the lock is for.
+func TestAdmin_ConcurrentFirstLooksAreSerialisedByAnAdvisoryLockAndWriteExactlyOneRow(t *testing.T) {
+	e, adm := impStore(t)
+	ctx := testCtx(t)
+	A := mnyAdminA
+	im := impStart(t, adm, A, mnyUserA, time.Hour)
+	look := func(target string) admin.ImpersonatedView {
+		return admin.ImpersonatedView{ImpersonationID: im.ID, Route: "/v1/jobs/{id}/results", TargetType: "job", TargetID: target, TargetUserID: mnyUserA}
+	}
+	rowsOf := func(target string) int64 {
+		return e.int("SELECT count(*) FROM platform.admin_audit WHERE action = 'content.impersonated_view' AND target_id = $1", target)
+	}
+
+	// THE CONTROL: the statement without the lock, two transactions open at once
+	const unlocked = "0b000000-0000-4000-8000-0000000000c1"
+	sql, args := admin.ImpersonatedViewStatement(A, look(unlocked))
+	tx1, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx1.Rollback(context.Background()) }()
+	tx2, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx2.Rollback(context.Background()) }()
+	if _, err := tx1.Exec(ctx, sql, args...); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx2.Exec(ctx, sql, args...); err != nil { // its snapshot cannot see the first transaction's uncommitted row
+		t.Fatal(err)
+	}
+	if err := tx1.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx2.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := rowsOf(unlocked); n != 2 {
+		t.Fatalf("control: the statement without the lock, in two transactions open at once, wrote %d row(s), want 2: the lock would prove nothing", n)
+	}
+
+	// THE LOCK: the key is in the platform's band and away from its constant keys
+	const target = "0b000000-0000-4000-8000-0000000000c2"
+	key := e.int(admin.OnceLockKeySQL, admin.ImpersonatedViewIdentity(A, look(target)))
+	if key < 7_400_000_000 || key > 7_400_000_000+67_108_863 || key == 7_100_000_001 || key == 7_200_000_002 {
+		t.Fatalf("the look's lock key is %d, want one of 7_400_000_000..7_467_108_863 (inside the platform's band 7_xxx_xxx_xxx)", key)
+	}
+	// the holder: a transaction that has the lock and does not let go
+	holder, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(context.Background()) }()
+	var holderPID int32
+	if err := holder.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&holderPID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", key); err != nil {
+		t.Fatal(err)
+	}
+	const n = 6 // the holder and these fit the pool of eight connections: every one of them can reach the lock
+	done := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func() { done <- adm.AuditImpersonatedView(ctx, A, look(target)) }()
+	}
+	ws, ok := e.waitUntil(30*time.Second, func(ws []mnyWait) bool {
+		blocked := 0
+		for _, w := range ws {
+			if w.Event == "advisory" && strings.Contains(w.Query, "pg_advisory_xact_lock") && mnyHasPID(w.Blockers, holderPID) {
+				blocked++
+			}
+		}
+		return blocked == n
+	})
+	if !ok {
+		t.Fatalf("%d looks were not all blocked on the holder's advisory lock: %s", n, mnyDescribe(ws))
+	}
+	if got := e.int(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1 AND ((classid::bigint << 32) | objid::bigint) = $1`, key); got != n {
+		t.Fatalf("pg_locks shows %d backend(s) waiting on key %d, want %d", got, key, n)
+	}
+	if got := rowsOf(target); got != 0 {
+		t.Fatalf("%d row(s) were written while every look was blocked behind the holder, want none", got)
+	}
+	if err := holder.Commit(ctx); err != nil { // the holder lets go
+		t.Fatal(err)
+	}
+	for i := 0; i < n; i++ {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("a look failed after the holder let go: %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("a look did not finish after the holder let go")
+		}
+	}
+	if got := rowsOf(target); got != 1 {
+		t.Fatalf("%d row(s) after %d looks that were all queued on the lock, want EXACTLY 1", got, n)
+	}
+
+	// and with nobody holding the lock, whatever the schedule: round after round of identical first looks at once, one row each
+	for round := 0; round < 5; round++ {
+		tg := fmt.Sprintf("0b000000-0000-4000-8000-0000000000d%d", round)
+		errs := impBarrier(n, func(int) error { return adm.AuditImpersonatedView(ctx, A, look(tg)) })
+		for i, err := range errs {
+			if err != nil {
+				t.Errorf("round %d, look #%d failed: %v", round, i, err)
+			}
+		}
+		if got := rowsOf(tg); got != 1 {
+			t.Fatalf("round %d: %d row(s) after %d identical first looks at once, want EXACTLY 1", round, got, n)
+		}
+	}
+	// a look after all of it is the deduplicated one, and the lock is gone with the transactions (no advisory lock outlives them)
+	if err := adm.AuditImpersonatedView(ctx, A, look(target)); err != nil || rowsOf(target) != 1 {
+		t.Fatalf("a look after the queue wrote a row or failed (%v)", err)
+	}
+	if got := e.int("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1 AND ((classid::bigint << 32) | objid::bigint) BETWEEN 7400000000 AND 7467108863"); got != 0 {
+		t.Fatalf("%d advisory lock(s) of the look's family are still held: the lock must end with the transaction", got)
 	}
 }

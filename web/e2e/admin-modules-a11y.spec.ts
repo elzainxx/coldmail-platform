@@ -339,7 +339,11 @@ test.describe("the module operations and the break-glass screen: accessibility, 
     const asked = await adm.get(`/v1/admin/modules/m3/accounts/${unknown}`)
     const envelope = (await asked.json()) as { error?: { code?: string; message?: string } }
     expect(asked.status() === 404 && envelope.error?.code === 'not_found', 'the platform answers an account the module does not have with 404 not_found').toBe(true)
-    expect(MODULE_SENTENCES.some((s) => envelope.error?.message === s), "the platform's envelope does not carry the module's own sentence").toBe(false)
+    // The platform and the modules speak ONE envelope with one sentence per code, so the module's `not_found` sentence IS the platform's own for that code: what must hold is that the message is the platform's fixed one
+    // and that no OTHER module sentence (anything specific to what the module was asked) is in it.
+    const PLATFORM_NOT_FOUND = 'The requested resource was not found.'
+    expect(envelope.error?.message, "the platform's own fixed sentence for not_found").toBe(PLATFORM_NOT_FOUND)
+    expect(MODULE_SENTENCES.some((s) => s !== PLATFORM_NOT_FOUND && envelope.error?.message === s), "the platform's envelope does not carry the module's own sentence").toBe(false)
 
     // 1 the break-glass for that account: the module is asked, says no, and the screen says the platform's sentence
     const mark = await auditMark(apiCtx)
