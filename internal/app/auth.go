@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/coldmail-platform/platform/internal/admin"
 	"github.com/coldmail-platform/platform/internal/api"
 	"github.com/coldmail-platform/platform/internal/auth"
 	"github.com/coldmail-platform/platform/internal/config"
@@ -45,6 +46,8 @@ type apiDeps struct {
 	Settings *usersettings.Store
 	// Suppress is the user's suppression list (Phase 6 A4: GET and POST /v1/suppressions, /remove and /import); the job store reads the same table through suppress.Filter.
 	Suppress *suppress.Store
+	// Admin is the admin store (Phase 7: internal/admin): the one writer of the admin audit and the source of the administrator check the user API uses for the read-only impersonation header and the admin API uses on every route. Built with the pool whether or not the API is served (nothing is opened for it).
+	Admin *admin.Store
 	// Adapters are the three module adapters, built once from the configuration; a nil one is a module whose dials are unset (its jobs wait).
 	Adapters moduleAdapters
 	// Registry is what the job engine reaches the modules through (jobengine.Registry over Adapters).
@@ -136,12 +139,14 @@ func (d *apiDeps) build(pool *pgxpool.Pool, cfg config.Config, log *slog.Logger)
 		return err
 	}
 	d.Registry = newModuleRegistry(pool, cfg, d.Adapters, d.Tenants, log, d.OptOut)
+	d.Admin = admin.New(pool)
 	if d.Auth == nil {
 		return nil
 	}
 	if d.API, err = api.New(api.Deps{Service: d.Jobs, Verifier: d.Auth, Resolver: apiResolver(d.Tenants), Logger: log, ResultsPageMax: cfg.ResultsPageMax, Settings: d.Settings,
 		Account:      accountSource{tenants: d.Tenants, money: d.Money, ents: entitlements.NewStore(pool)},
-		Suppressions: d.Suppress, M3Accounts: api.NewM3Accounts(d.Adapters.M3), M3Gate: api.NewM3Gate(pool)}); err != nil {
+		Suppressions: d.Suppress, M3Accounts: api.NewM3Accounts(d.Adapters.M3), M3Gate: api.NewM3Gate(pool),
+		Impersonation: d.Admin}); err != nil {
 		return fmt.Errorf("build the job API: %w", err)
 	}
 	log.Info("job API mounted", "routes", len(api.Routes()), "max_rows", d.Jobs.MaxRows(), "max_start_delay", d.Jobs.MaxStartDelay().String(), "results_page_max", cfg.ResultsPageMax)

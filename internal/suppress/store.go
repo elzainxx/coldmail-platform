@@ -32,6 +32,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/coldmail-platform/platform/internal/actor"
 	"github.com/coldmail-platform/platform/internal/norm"
 )
 
@@ -75,6 +76,9 @@ func validSource(s string) bool {
 // The statement is one insert with ON CONFLICT DO NOTHING and every value a parameter, so a second Add of the same (user, address) is not an error: it returns Created=false. A refusal by
 // the database is mapped by constraint name: ErrCannotStore, ErrSystemUser, ErrUnknownUser (see errors.go).
 func Add(ctx context.Context, q Execer, userID, email, source string) (Result, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Result{}, err
+	}
 	normalised, err := norm.Validate(email)
 	if err != nil {
 		return Result{}, opErr("add", invalidAddress(err))
@@ -110,6 +114,9 @@ func Add(ctx context.Context, q Execer, userID, email, source string) (Result, e
 // An address the table can never hold (a NUL, bytes that are not UTF-8) is on nobody's list: the answer is false and no statement is issued. The removal is recorded by the database (platform_0022: a
 // trigger writes the entry, with its source and its creation time, to platform.suppression_removals in the same statement), so a caller that removes an entry cannot leave no trace of it.
 func Remove(ctx context.Context, q Execer, userID, email string) (bool, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return false, err
+	}
 	normalised, err := norm.Validate(email)
 	if err != nil {
 		return false, opErr("remove", invalidAddress(err))
@@ -159,6 +166,9 @@ type ManyResult struct {
 // connection), not a transaction: a failed statement poisons a pgx.Tx. Any other database refusal (an unknown user, the system user, a source outside the vocabulary) ends the call with that error and
 // the batches written so far stay written. A user id that is not a uuid and a source outside the vocabulary are decided before anything is validated or written.
 func AddMany(ctx context.Context, q Execer, userID string, emails []string, source string) (ManyResult, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return ManyResult{}, err
+	}
 	if !uuidShape.MatchString(userID) {
 		return ManyResult{}, opErr("add_many", ErrBadUser)
 	}

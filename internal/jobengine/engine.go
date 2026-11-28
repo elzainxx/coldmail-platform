@@ -199,6 +199,10 @@ type Engine struct {
 	sweeps sweepState
 
 	ticks, standby, steps, waits, conflicts, unexpected, panics, refused atomic.Int64
+
+	// what the admin console's health screen reads (Activity): written by Run and Tick, read by anyone, and nothing the engine decides by.
+	looping  atomic.Bool
+	lastTick atomic.Int64 // the engine's clock at the start of the last Tick, in Unix nanoseconds; 0 before the first
 }
 
 // observed is what the engine remembers of the last observation of a job.
@@ -254,8 +258,28 @@ func (e *Engine) Stats() Stats {
 		Unexpected: e.unexpected.Load(), Panics: e.panics.Load(), Refused: e.refused.Load()}
 }
 
+// Activity is what the engine lets the outside see of its rhythm, for the admin console's health screen: whether Run is going and when the last pass began. A standby instance's engine runs and ticks
+// (its gate refuses the pass), so a fresh LastTickAt says the loop is alive, and the election (not this) says whether it leads.
+type Activity struct {
+	// Running is true from the start of Run to its return.
+	Running bool
+	// LastTickAt is when the last Tick began, by the engine's clock; the zero time before the first.
+	LastTickAt time.Time
+}
+
+// Activity returns a snapshot of the engine's rhythm. It never waits for a pass.
+func (e *Engine) Activity() Activity {
+	a := Activity{Running: e.looping.Load()}
+	if n := e.lastTick.Load(); n != 0 {
+		a.LastTickAt = time.Unix(0, n)
+	}
+	return a
+}
+
 // Run ticks until ctx ends, waiting Config.Tick between ticks, and returns nil. Nothing a tick does ends it.
 func (e *Engine) Run(ctx context.Context) error {
+	e.looping.Store(true)
+	defer e.looping.Store(false)
 	e.log.InfoContext(ctx, "job engine started", "tick", e.cfg.Tick.String())
 	for ctx.Err() == nil {
 		e.Tick(ctx)
@@ -273,6 +297,7 @@ func (e *Engine) Run(ctx context.Context) error {
 // Tick is one pass: ask the gate (a standby does nothing else), read the work, and run each job's step in turn. A step that fails, times out or panics is logged and counted and the next job's
 // step runs; a context that ends stops the pass at once. After the jobs, the two housekeeping steps run when their cadence says so (sweep.go: the pause limit and the content retention).
 func (e *Engine) Tick(ctx context.Context) {
+	e.lastTick.Store(e.now().UnixNano())
 	if !e.leads(ctx) {
 		e.standby.Add(1)
 		return

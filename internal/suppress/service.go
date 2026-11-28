@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"io"
+
+	"github.com/coldmail-platform/platform/internal/actor"
 )
 
 // DB is the connection a Store works over: *pgxpool.Pool (a login as platform_app) satisfies it.
@@ -39,6 +41,9 @@ func (s *Store) List(ctx context.Context, userID, query, cursor string, limit in
 // Add suppresses email for the user as a manual entry and returns the entry as it stands: created is true when this call inserted it, false when the user already had the address (the first row stands, its
 // source and its time included, whatever they were). An address the platform's rule refuses is an *InvalidAddressError, decided before any statement.
 func (s *Store) Add(ctx context.Context, userID, email string) (entry Entry, created bool, err error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Entry{}, false, err
+	}
 	// the row that answers is read back after the write; a removal that lands between the two (the same user, in another request) leaves nothing to read, and the write is then made once more
 	for attempt := 0; attempt < 2; attempt++ {
 		res, err := Add(ctx, s.db, userID, email, SourceManual)
@@ -58,10 +63,16 @@ func (s *Store) Add(ctx context.Context, userID, email string) (entry Entry, cre
 
 // Remove is Remove over the store's connection: whether the user's own entry for email was removed.
 func (s *Store) Remove(ctx context.Context, userID, email string) (bool, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return false, err
+	}
 	return Remove(ctx, s.db, userID, email)
 }
 
 // Import is ImportCSV over the store's connection.
 func (s *Store) Import(ctx context.Context, userID string, body io.Reader, maxRows int) (ImportResult, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return ImportResult{}, err
+	}
 	return ImportCSV(ctx, s.db, userID, body, maxRows)
 }

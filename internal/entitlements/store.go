@@ -212,6 +212,33 @@ func (s *Store) Disable(ctx context.Context, req DisableReq) (Entry, error) {
 	return e, nil
 }
 
+// EnableIn is Enable inside a transaction the CALLER owns (Phase 7: the admin store writes the entitlement and its audit row in one transaction, so a failed audit row undoes the entitlement). It takes the
+// user's module-3 advisory lock first, like Enable, and on any error the caller must roll its transaction back. The transaction must be READ COMMITTED (the admin store's is). The store needs no pool for it.
+func (s *Store) EnableIn(ctx context.Context, tx pgx.Tx, req EnableReq) (Entry, error) {
+	r, err := normalise("m3_enable", req.UserID, req.AdminID, req.Reason, req.Key, req.Until)
+	if err != nil {
+		return Entry{}, fmt.Errorf("entitlements: enable: %w", err)
+	}
+	e, err := s.recordIn(ctx, tx, r)
+	if err != nil {
+		return Entry{}, fmt.Errorf("entitlements: enable: %w", err)
+	}
+	return e, nil
+}
+
+// DisableIn is Disable inside a transaction the caller owns (see EnableIn).
+func (s *Store) DisableIn(ctx context.Context, tx pgx.Tx, req DisableReq) (Entry, error) {
+	r, err := normalise("m3_disable", req.UserID, req.AdminID, req.Reason, req.Key, nil)
+	if err != nil {
+		return Entry{}, fmt.Errorf("entitlements: disable: %w", err)
+	}
+	e, err := s.recordIn(ctx, tx, r)
+	if err != nil {
+		return Entry{}, fmt.Errorf("entitlements: disable: %w", err)
+	}
+	return e, nil
+}
+
 // request is a validated, canonical Enable or Disable.
 type request struct {
 	kind   string
@@ -283,6 +310,23 @@ func (s *Store) record(ctx context.Context, r request) (Entry, error) {
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
+	e, err := s.recordIn(ctx, tx, r)
+	if err != nil {
+		return Entry{}, err
+	}
+	if e.Replayed {
+		return e, nil // a replay wrote nothing: the deferred rollback ends the transaction, as it always did
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Entry{}, fmt.Errorf("commit: %w", err)
+	}
+	return e, nil
+}
+
+// recordIn is the whole of record inside a transaction somebody else owns and ends: record's own, or the caller's of EnableIn and DisableIn. It never commits or rolls back that transaction. The one
+// statement that can be refused for a reason that is not an error (the insert of a key a concurrent writer just used) runs inside a SAVEPOINT, so that refusal can be undone and the other writer's row
+// read in the same transaction; any other failure leaves the transaction aborted and the caller rolls it back.
+func (s *Store) recordIn(ctx context.Context, tx pgx.Tx, r request) (Entry, error) {
 	// The user's module-3 writers serialise (enable, disable, expiry), like every money writer of a (user,
 	// module). The database's row locks would keep the result correct without it; the lock keeps the order
 	// clean and makes a replay see the row its twin just wrote.
@@ -317,12 +361,16 @@ func (s *Store) record(ctx context.Context, r request) (Entry, error) {
 	if r.reason != "" {
 		reason = &r.reason
 	}
-	if err := tx.QueryRow(ctx, sqlInsertEntry, r.user, r.kind, admin, r.until, reason, r.key).Scan(&id, &at); err != nil {
+	sp, err := tx.Begin(ctx) // a savepoint
+	if err != nil {
+		return Entry{}, fmt.Errorf("savepoint: %w", err)
+	}
+	if err := sp.QueryRow(ctx, sqlInsertEntry, r.user, r.kind, admin, r.until, reason, r.key).Scan(&id, &at); err != nil {
+		_ = sp.Rollback(context.WithoutCancel(ctx))
 		if isConstraint(err, sqlstateUniqueViol, conIdempotencyKey) {
 			// Another writer recorded this key between our lookup and our insert (it did not take the lock).
-			// Our transaction is aborted; read what it wrote and compare.
-			_ = tx.Rollback(context.WithoutCancel(ctx))
-			prior, found, lerr := entryByKey(ctx, s.pool, r.user, r.key)
+			// The savepoint is undone; read what it wrote and compare.
+			prior, found, lerr := entryByKey(ctx, tx, r.user, r.key)
 			if lerr != nil {
 				return Entry{}, lerr
 			}
@@ -332,8 +380,8 @@ func (s *Store) record(ctx context.Context, r request) (Entry, error) {
 		}
 		return Entry{}, mapWriteError(err)
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return Entry{}, fmt.Errorf("commit: %w", err)
+	if err := sp.Commit(ctx); err != nil {
+		return Entry{}, fmt.Errorf("release the savepoint: %w", err)
 	}
 	return Entry{LedgerID: id, UserID: r.user, Kind: r.kind, AdminID: &r.admin, Until: r.until, Reason: r.reason, Key: r.key, CreatedAt: at}, nil
 }

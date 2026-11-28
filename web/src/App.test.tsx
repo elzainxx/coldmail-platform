@@ -1,17 +1,17 @@
-// The app as a user meets it: boot, the guard, sign in, sign out, a session that ends, an invitation link, a reset link. The real router, guard, session,
-// API client and pages; only the sign-in service and fetch are stubs.
+// The app as a user meets it: boot (a reload keeps the session), the guard, sign in, sign out, a session that ends, an invitation link, a reset link. The real router, guard,
+// session, API client and pages; only the network (the /session routes and the API) or the client of the session routes is a stub.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App.tsx'
 import { api } from './api/client.ts'
-import { AuthError } from './auth/gotrue.ts'
+import { AuthError } from './auth/sessionClient.ts'
 import { session } from './auth/session.ts'
 import { t } from './copy/index.ts'
 import { PageHeader } from './ui/index.ts'
 import { routes } from './routes.ts'
 import type { RouteDef } from './router.tsx'
-import { fakeGoTrue, fakeTokens, mockApi, renderApp, resetForTest, signInForTest } from './test/helpers.tsx'
+import { fakeClient, fakeGrant, fakeLinkTokens, jsonResponse, mockApi, renderApp, resetForTest, signInForTest } from './test/helpers.tsx'
 
 // Two pages that exist only here: a protected one that counts its mounts, and a protected one that calls the API when it opens.
 let secretMounts = 0
@@ -53,6 +53,20 @@ function fill(el: HTMLElement, value: string) {
   fireEvent.change(el, { target: { value } })
 }
 
+const noSession = () => jsonResponse({ error: { code: 'no_session', message: 'x', request_id: 'req_1' } }, 401)
+const sessionBody = (access = fakeGrant().accessToken) => ({ access_token: access, expires_in: 3600, aal: 'aal1', factors: [] })
+
+/** Records every time an h1 with this text appears in the page, so "never shown" can be asserted for a moment too short to look at. */
+function watchHeading(name: string) {
+  const seen: boolean[] = []
+  const look = () => {
+    if ([...document.querySelectorAll('h1')].some((h) => h.textContent === name)) seen.push(true)
+  }
+  const observer = new MutationObserver(look)
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+  return { shown: () => (look(), seen.length > 0), stop: () => observer.disconnect() }
+}
+
 describe('App', () => {
   it('the root element carries min-h-screen (scripts/check-css.mjs looks for this utility in the built CSS)', () => {
     const { container } = renderApp('/sign-in')
@@ -64,34 +78,151 @@ describe('App', () => {
     expect(container.querySelectorAll('.min-h-screen')).toHaveLength(1)
   })
 
-  it('shows a spinner while /config.json loads, and nothing of the app', () => {
+  it('shows a neutral loading state while the first question is asked, and nothing of the app: no sign-in page, no shell', () => {
     window.history.replaceState(null, '', '/sign-in')
-    expect(session.isConfigured()).toBe(false)
-    render(<App load={() => new Promise<never>(() => {})} />)
+    expect(session.isBooted()).toBe(false)
+    render(<App boot={() => new Promise<never>(() => {})} />)
     expect(screen.getByRole('status')).toHaveTextContent('Loading')
     expect(screen.queryByRole('heading')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
+    expect(screen.queryByRole('banner')).not.toBeInTheDocument() // the top bar of the shell
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
   })
 
-  it('once the config has loaded the app is ready, and the sign-in client is made from it', async () => {
+  it('once the platform says nobody is signed in the app is ready, on the sign-in page', async () => {
     window.history.replaceState(null, '', '/sign-in')
-    render(<App load={async () => ({ supabase_url: 'https://auth.example.test/auth/v1', anon_key: 'anon' })} />)
+    render(<App boot={async () => 'signed-out'} />)
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
-    expect(session.isConfigured()).toBe(true)
   })
 
-  it('a config that cannot be loaded gives a calm message and a Try again button that loads it again', async () => {
-    const config = { supabase_url: 'https://auth.example.test/auth/v1', anon_key: 'anon' }
-    const load = vi.fn<() => Promise<typeof config>>()
-    load.mockRejectedValueOnce(new Error('network down'))
-    load.mockResolvedValueOnce(config)
+  it('an answer that did not come gives a calm message and a Try again button that asks again, and is NOT the sign-in page', async () => {
+    const ask = vi.fn<() => Promise<'signed-in' | 'signed-out' | 'unavailable'>>()
+    ask.mockResolvedValueOnce('unavailable')
+    ask.mockResolvedValueOnce('signed-out')
     window.history.replaceState(null, '', '/sign-in')
-    render(<App load={load} />)
+    render(<App boot={ask} />)
     expect(await screen.findByRole('heading', { level: 1, name: 'The app could not start' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1, name: 'Sign in' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
-    expect(load).toHaveBeenCalledTimes(2)
+    expect(ask).toHaveBeenCalledTimes(2)
+  })
+
+  it('a first question that throws is the same screen', async () => {
+    window.history.replaceState(null, '', '/sign-in')
+    render(<App boot={() => Promise.reject(new Error('boom'))} />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'The app could not start' })).toBeInTheDocument()
+  })
+})
+
+describe('boot: a reload does not sign the user out', () => {
+  it('asks POST /session/refresh ONCE before any screen; a cookie session shows the app at the address of the reload and the sign-in page is never in the page', async () => {
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const fn = mockApi({
+      'POST /session/refresh': async () => {
+        await held
+        return sessionBody()
+      },
+    })
+    window.history.replaceState(null, '', '/__test/secret?tab=a')
+    const signInShown = watchHeading('Sign in')
+    render(<App />)
+    // while the call runs: the neutral loading state, nothing else
+    expect(screen.getByRole('status')).toHaveTextContent('Loading')
+    expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+    expect(secretMounts).toBe(0)
+    release()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Secret page' })).toBeInTheDocument()
+    expect(window.location.pathname + window.location.search).toBe('/__test/secret?tab=a')
+    expect(signInShown.shown()).toBe(false)
+    signInShown.stop()
+    expect(secretMounts).toBe(1)
+    expect(session.getSnapshot()).toMatchObject({ status: 'signed-in', aal: 'aal1' })
+    // exactly one call, the right one, with the CSRF header and no body
+    const calls = fn.mock.calls.filter(([input]) => String(input).startsWith('/session/'))
+    expect(calls).toHaveLength(1)
+    expect(calls[0]![0]).toBe('/session/refresh')
+    expect((calls[0]![1]!.headers as Record<string, string>)['X-Platform-Csrf']).toBe('1')
+    expect(calls[0]![1]!.body).toBeUndefined()
+  })
+
+  it('paired control: with no cookie session (401 no_session) the sign-in page shows, remembering where the user was going', async () => {
+    const fn = mockApi({ 'POST /session/refresh': noSession() })
+    window.history.replaceState(null, '', '/__test/secret')
+    const signInShown = watchHeading('Sign in')
+    render(<App />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
+    expect(signInShown.shown()).toBe(true) // control of the watcher above: it does see the sign-in page when it is shown
+    signInShown.stop()
+    expect(new URLSearchParams(window.location.search).get('next')).toBe('/__test/secret')
+    expect(secretMounts).toBe(0)
+    expect(fn.mock.calls.filter(([input]) => String(input) === '/session/refresh')).toHaveLength(1)
+  })
+
+  it.each([
+    [
+      'the network is down',
+      async (): Promise<Response> => {
+        throw new TypeError('Failed to fetch')
+      },
+    ],
+    ['the sign-in service is down (503 auth_unavailable)', async () => jsonResponse({ error: { code: 'auth_unavailable', message: 'x', request_id: 'r' } }, 503)],
+    ['the platform is failing (500)', async () => new Response('<html>oops</html>', { status: 500 })],
+  ])('paired control: when %s the user sees the "cannot reach" screen and NOT the sign-in page; Try again asks again', async (_name, failure) => {
+    let healthy = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => (healthy || !String(input).startsWith('/session/refresh') ? jsonResponse(sessionBody()) : failure())),
+    )
+    window.history.replaceState(null, '', '/__test/secret')
+    const signInShown = watchHeading('Sign in')
+    render(<App />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'The app could not start' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
+    expect(signInShown.shown()).toBe(false)
+    expect(window.location.pathname).toBe('/__test/secret') // the address is not sent to sign in
+    healthy = true
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Secret page' })).toBeInTheDocument()
+    expect(signInShown.shown()).toBe(false)
+    signInShown.stop()
+  })
+
+  it('the app holds no key and never asks for /config.json: the only network calls of a start are to /session/', async () => {
+    const fn = mockApi({ 'POST /session/refresh': sessionBody(), 'GET /v1/me': { email: 'person@example.test' } })
+    window.history.replaceState(null, '', '/no/such/page')
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Page not found' })
+    await screen.findByText('Signed in as person@example.test')
+    const urls = fn.mock.calls.map(([input]) => String(input))
+    expect(urls).toContain('/session/refresh')
+    expect(urls.some((u) => u.includes('config.json'))).toBe(false)
+    for (const [input, init] of fn.mock.calls) {
+      expect(String(input).startsWith('/session/') || String(input).startsWith('/v1/')).toBe(true) // this origin only
+      expect(Object.keys((init?.headers ?? {}) as Record<string, string>).map((h) => h.toLowerCase())).not.toContain('apikey')
+    }
+  })
+
+  it('an invite link opened on a page that also holds a session cookie goes to the password page (the link wins), after the first question', async () => {
+    mockApi({ 'POST /session/refresh': sessionBody() })
+    window.history.replaceState(null, '', '/')
+    render(<App landing={{ kind: 'session', setup: 'invite', tokens: fakeLinkTokens() }} />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Welcome. Choose your password' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/accept-invite')
+    expect(session.getSnapshot().status).toBe('password-required')
+    expect(session.getAccessToken()).toBeNull()
+  })
+
+  it('a dead link opened with no session goes to sign in with the notice, after the first question', async () => {
+    mockApi({ 'POST /session/refresh': noSession() })
+    window.history.replaceState(null, '', '/')
+    render(<App landing={{ kind: 'error' }} />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
+    expect(screen.getByText(/That link has expired or was already used./)).toBeInTheDocument()
   })
 })
 
@@ -120,21 +251,35 @@ describe('the guard, in the whole app', () => {
 
 describe('signing in', () => {
   it('signs in, then goes where the user was going', async () => {
-    const gotrue = fakeGoTrue()
-    session.configure(gotrue)
+    const client = fakeClient()
+    session.configure(client)
     renderApp('/__test/secret')
     const f = signInForm()
     fill(f.email, ' person@example.test ')
     fill(f.password, 'correct horse battery staple')
     fireEvent.click(f.submit)
     expect(await screen.findByRole('heading', { level: 1, name: 'Secret page' })).toBeInTheDocument()
-    expect(gotrue.signInWithPassword).toHaveBeenCalledWith('person@example.test', 'correct horse battery staple')
+    expect(client.login).toHaveBeenCalledWith('person@example.test', 'correct horse battery staple')
     expect(window.location.pathname).toBe('/__test/secret')
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
   })
 
+  it('goes through the real client: POST /session/login with the address and the password, then the app', async () => {
+    const fn = mockApi({ 'POST /session/login': sessionBody(), 'GET /v1/me': { email: 'person@example.test' } })
+    window.history.replaceState(null, '', '/sign-in')
+    render(<App boot={async () => 'signed-out'} />)
+    const f = await waitFor(() => signInForm())
+    fill(f.email, 'person@example.test')
+    fill(f.password, 'correct horse battery staple')
+    fireEvent.click(f.submit)
+    expect(await screen.findByText('Signed in as person@example.test')).toBeInTheDocument()
+    const login = fn.mock.calls.find(([input]) => input === '/session/login')!
+    expect(JSON.parse(String(login[1]!.body))).toEqual({ email: 'person@example.test', password: 'correct horse battery staple' })
+    expect((login[1]!.headers as Record<string, string>)['X-Platform-Csrf']).toBeUndefined()
+  })
+
   it('a next that points to another site is not followed', async () => {
-    session.configure(fakeGoTrue())
+    session.configure(fakeClient())
     renderApp(`/sign-in?next=${encodeURIComponent('https://evil.example.test/x')}`)
     const f = signInForm()
     fill(f.email, 'person@example.test')
@@ -146,7 +291,7 @@ describe('signing in', () => {
   })
 
   it('a wrong password shows OUR line, never the service\'s, keeps the address and clears the password', async () => {
-    session.configure(fakeGoTrue({ signInWithPassword: vi.fn(async () => Promise.reject(new AuthError('invalid_credentials', 400))) }))
+    session.configure(fakeClient({ login: vi.fn(async () => Promise.reject(new AuthError('invalid_credentials', 401))) }))
     renderApp('/sign-in')
     const f = signInForm()
     fill(f.email, 'person@example.test')
@@ -160,11 +305,12 @@ describe('signing in', () => {
     expect(session.getSnapshot().status).toBe('signed-out')
   })
 
-  it('every other failure also gets one of our lines (no service, rate limit)', async () => {
-    const signIn = vi.fn<(e: string, p: string) => Promise<never>>()
-    signIn.mockRejectedValueOnce(new AuthError('network', 0))
-    signIn.mockRejectedValueOnce(new AuthError('rate_limited', 429))
-    session.configure(fakeGoTrue({ signInWithPassword: signIn }))
+  it('every other failure also gets one of our lines (no service, rate limit, the sign-in service down)', async () => {
+    const login = vi.fn<(e: string, p: string) => Promise<never>>()
+    login.mockRejectedValueOnce(new AuthError('network', 0))
+    login.mockRejectedValueOnce(new AuthError('rate_limited', 429))
+    login.mockRejectedValueOnce(new AuthError('auth_unavailable', 503))
+    session.configure(fakeClient({ login }))
     renderApp('/sign-in')
     const f = signInForm()
     fill(f.email, 'a@b.test')
@@ -174,15 +320,18 @@ describe('signing in', () => {
     fill(screen.getByLabelText('Password'), 'y')
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(t('auth.error.rate_limited')))
+    fill(screen.getByLabelText('Password'), 'z')
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(t('auth.error.auth_unavailable')))
   })
 
-  it('asks for both fields before it asks the service', () => {
-    const gotrue = fakeGoTrue()
-    session.configure(gotrue)
+  it('asks for both fields before it asks the platform', () => {
+    const client = fakeClient()
+    session.configure(client)
     renderApp('/sign-in')
     fireEvent.click(signInForm().submit)
     expect(screen.getByRole('alert')).toHaveTextContent('Enter your email address and your password.')
-    expect(gotrue.signInWithPassword).not.toHaveBeenCalled()
+    expect(client.login).not.toHaveBeenCalled()
   })
 
   it('has no sign-up page and no link to one', () => {
@@ -197,7 +346,7 @@ describe('signing in', () => {
 
 describe('signing out', () => {
   it('goes to the sign-in page with nothing of the user left, and the back button cannot bring the page back', async () => {
-    const gotrue = await signInForTest()
+    const client = await signInForTest()
     renderApp('/__test/secret')
     expect(secretMounts).toBe(1)
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
@@ -206,7 +355,7 @@ describe('signing out', () => {
     expect(session.getAccessToken()).toBeNull()
     expect(screen.queryByText('Secret page')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
-    expect(gotrue.signOut).toHaveBeenCalledTimes(1)
+    expect(client.logout).toHaveBeenCalledTimes(1)
 
     // the back button: the address of the protected page comes back, the guard answers again
     act(() => {
@@ -215,6 +364,21 @@ describe('signing out', () => {
     })
     expect(window.location.pathname).toBe('/sign-in')
     expect(secretMounts).toBe(1) // not mounted a second time
+    expect(screen.queryByText('Secret page')).not.toBeInTheDocument()
+  })
+
+  it('the sign out goes through the real client as POST /session/logout with the CSRF header, after the memory is clear', async () => {
+    const fn = mockApi({ 'POST /session/refresh': sessionBody(), 'POST /session/logout': 204, 'GET /v1/me': { email: 'person@example.test' } })
+    window.history.replaceState(null, '', '/__test/secret')
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Secret page' })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
+    expect(session.getAccessToken()).toBeNull()
+    await waitFor(() => expect(fn.mock.calls.some(([input]) => input === '/session/logout')).toBe(true))
+    const logout = fn.mock.calls.find(([input]) => input === '/session/logout')!
+    expect(logout[1]!.method).toBe('POST')
+    expect((logout[1]!.headers as Record<string, string>)['X-Platform-Csrf']).toBe('1')
     expect(screen.queryByText('Secret page')).not.toBeInTheDocument()
   })
 
@@ -235,18 +399,18 @@ describe('signing out', () => {
 
 describe('a session that ends while the user works', () => {
   it('a 401 whose refresh is refused sends the user to the sign-in page, which says why', async () => {
-    const gotrue = await signInForTest(fakeGoTrue({ refresh: vi.fn(async () => Promise.reject(new AuthError('session_ended', 400))) }))
+    const client = await signInForTest(fakeClient({ refresh: vi.fn(async () => Promise.reject(new AuthError('no_session', 401))) }))
     mockApi({ 'GET /v1/probe': [401, { error: { code: 'unauthenticated', message: 'x', request_id: 'req_1' } }] })
     renderApp('/__test/probe')
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
     expect(screen.getByText('Your session ended. Sign in again to continue.')).toBeInTheDocument()
-    expect(gotrue.refresh).toHaveBeenCalledTimes(1)
+    expect(client.refresh).toHaveBeenCalledTimes(1)
     expect(session.getAccessToken()).toBeNull()
     expect(screen.queryByText('Probe page')).not.toBeInTheDocument()
   })
 
   it('paired control: when the refresh works, the request is made again with the new token and the user stays', async () => {
-    const gotrue = await signInForTest()
+    const client = await signInForTest()
     const auths: Array<string | undefined> = []
     mockApi({
       'GET /v1/probe': (_url: URL, init: RequestInit) => {
@@ -257,7 +421,7 @@ describe('a session that ends while the user works', () => {
     const before = session.getAccessToken()
     renderApp('/__test/probe')
     await waitFor(() => expect(auths).toHaveLength(2))
-    expect(gotrue.refresh).toHaveBeenCalledTimes(1)
+    expect(client.refresh).toHaveBeenCalledTimes(1)
     expect(auths[0]).toBe(`Bearer ${before}`)
     expect(auths[1]).toBe(`Bearer ${session.getAccessToken()}`)
     expect(screen.getByRole('heading', { level: 1, name: 'Probe page' })).toBeInTheDocument()
@@ -266,15 +430,15 @@ describe('a session that ends while the user works', () => {
 })
 
 describe('an invitation link', () => {
-  const landing = () => ({ kind: 'session' as const, setup: 'invite' as const, tokens: fakeTokens({ refreshToken: 'invite-refresh' }) })
+  const landing = () => ({ kind: 'session' as const, setup: 'invite' as const, tokens: fakeLinkTokens({ refreshToken: 'invite-refresh' }) })
 
   function open(kind: 'invite' | 'recovery' = 'invite') {
-    const gotrue = fakeGoTrue()
-    session.configure(gotrue)
+    const client = fakeClient()
+    session.configure(client)
     window.history.replaceState(null, '', '/')
     const l = landing()
     render(<App landing={{ ...l, setup: kind }} />)
-    return { gotrue, tokens: l.tokens }
+    return { client, tokens: l.tokens }
   }
 
   it('lands on the page that chooses the password, with the rule stated, and the rest of the app closed', async () => {
@@ -295,8 +459,8 @@ describe('an invitation link', () => {
     expect(window.location.pathname).toBe('/reset-password')
   })
 
-  it('refuses a short password and a mismatch without asking the service, with the rule in the message', async () => {
-    const { gotrue } = open()
+  it('refuses a short password and a mismatch without asking the platform, with the rule in the message', async () => {
+    const { client } = open()
     await screen.findByRole('heading', { level: 1, name: 'Welcome. Choose your password' })
     fill(screen.getByLabelText('New password'), 'short')
     fill(screen.getByLabelText('Confirm the new password'), 'short')
@@ -306,23 +470,39 @@ describe('an invitation link', () => {
     fill(screen.getByLabelText('Confirm the new password'), 'a different passphrase')
     fireEvent.click(screen.getByRole('button', { name: 'Save the password and continue' }))
     expect(screen.getByRole('alert')).toHaveTextContent('The two passwords do not match.')
-    expect(gotrue.updatePassword).not.toHaveBeenCalled()
+    expect(client.setPassword).not.toHaveBeenCalled()
   })
 
-  it('sets the password with the session of the link, then opens the app', async () => {
-    const { gotrue, tokens } = open()
+  it('sets the password with the tokens of the link, once, then opens the app (no call to the sign-in service from the page)', async () => {
+    const { client, tokens } = open()
     await screen.findByRole('heading', { level: 1, name: 'Welcome. Choose your password' })
     fill(screen.getByLabelText('New password'), 'a long enough passphrase')
     fill(screen.getByLabelText('Confirm the new password'), 'a long enough passphrase')
     fireEvent.click(screen.getByRole('button', { name: 'Save the password and continue' }))
     await waitFor(() => expect(session.getSnapshot().status).toBe('signed-in'))
-    expect(gotrue.updatePassword).toHaveBeenCalledWith(tokens.accessToken, 'a long enough passphrase')
+    expect(client.setPassword).toHaveBeenCalledTimes(1)
+    expect(client.setPassword).toHaveBeenCalledWith(tokens, 'a long enough passphrase')
     await waitFor(() => expect(window.location.pathname).toBe('/'))
   })
 
-  it('a refusal by the service (too weak) is shown as our line, and the user can try again', async () => {
-    const { gotrue } = open()
-    vi.mocked(gotrue.updatePassword).mockRejectedValueOnce(new AuthError('weak_password', 422))
+  it('goes through the real client: POST /session/set-password with the two tokens of the link and the password, and ends signed in', async () => {
+    const fn = mockApi({ 'POST /session/refresh': noSession(), 'POST /session/set-password': sessionBody(), 'GET /v1/me': { email: 'person@example.test' } })
+    window.history.replaceState(null, '', '/')
+    const l = landing()
+    render(<App landing={l} />)
+    await screen.findByRole('heading', { level: 1, name: 'Welcome. Choose your password' })
+    fill(screen.getByLabelText('New password'), 'a long enough passphrase')
+    fill(screen.getByLabelText('Confirm the new password'), 'a long enough passphrase')
+    fireEvent.click(screen.getByRole('button', { name: 'Save the password and continue' }))
+    expect(await screen.findByText('Signed in as person@example.test')).toBeInTheDocument()
+    const post = fn.mock.calls.find(([input]) => input === '/session/set-password')!
+    expect(JSON.parse(String(post[1]!.body))).toEqual({ access_token: l.tokens.accessToken, refresh_token: 'invite-refresh', password: 'a long enough passphrase' })
+    expect(fn.mock.calls.filter(([input]) => input === '/session/set-password')).toHaveLength(1)
+  })
+
+  it('a refusal by the platform (too weak) is shown as our line, and the user can try again', async () => {
+    const { client } = open()
+    vi.mocked(client.setPassword).mockRejectedValueOnce(new AuthError('weak_password', 400))
     await screen.findByRole('heading', { level: 1, name: 'Welcome. Choose your password' })
     fill(screen.getByLabelText('New password'), 'aaaaaaaaaaaaaaaa')
     fill(screen.getByLabelText('Confirm the new password'), 'aaaaaaaaaaaaaaaa')
@@ -332,8 +512,20 @@ describe('an invitation link', () => {
     expect(screen.getByRole('button', { name: 'Save the password and continue' })).not.toHaveAttribute('aria-busy')
   })
 
+  it('a link that has died by the time the password is sent goes to sign in with the notice about a link', async () => {
+    const { client } = open()
+    vi.mocked(client.setPassword).mockRejectedValueOnce(new AuthError('link_invalid', 400))
+    await screen.findByRole('heading', { level: 1, name: 'Welcome. Choose your password' })
+    fill(screen.getByLabelText('New password'), 'a long enough passphrase')
+    fill(screen.getByLabelText('Confirm the new password'), 'a long enough passphrase')
+    fireEvent.click(screen.getByRole('button', { name: 'Save the password and continue' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
+    expect(screen.getByText(/That link has expired or was already used./)).toBeInTheDocument()
+    expect(screen.queryByText('Your session ended. Sign in again to continue.')).not.toBeInTheDocument()
+  })
+
   it('a link that did not give a session (expired, used) goes to sign in with the notice', async () => {
-    session.configure(fakeGoTrue())
+    session.configure(fakeClient())
     window.history.replaceState(null, '', '/')
     render(<App landing={{ kind: 'error' }} />)
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
@@ -353,9 +545,9 @@ function navigateTo(path: string) {
 }
 
 describe('forgot password', () => {
-  it('says the same thing for any address, and asks the service', async () => {
-    const gotrue = fakeGoTrue()
-    session.configure(gotrue)
+  it('says the same thing for any address, and asks the platform', async () => {
+    const client = fakeClient()
+    session.configure(client)
     const said: string[] = []
     for (const address of ['real@example.test', 'nobody@example.test']) {
       const { unmount } = renderApp('/forgot-password')
@@ -368,12 +560,24 @@ describe('forgot password', () => {
     }
     expect(said[0]).toBe(said[1])
     expect(said[0]).not.toContain('@')
-    expect(gotrue.recover).toHaveBeenCalledWith('real@example.test')
-    expect(gotrue.recover).toHaveBeenCalledWith('nobody@example.test')
+    expect(client.forgot).toHaveBeenCalledWith('real@example.test')
+    expect(client.forgot).toHaveBeenCalledWith('nobody@example.test')
+  })
+
+  it('goes through the real client: POST /session/forgot with the address and nothing else', async () => {
+    const fn = mockApi({ 'POST /session/forgot': 202 })
+    session.configure(null)
+    window.history.replaceState(null, '', '/forgot-password')
+    render(<App boot={async () => 'signed-out'} />)
+    fill(await screen.findByLabelText('Email address'), 'real@example.test')
+    fireEvent.click(screen.getByRole('button', { name: 'Send the reset link' }))
+    expect(await screen.findByText(t('auth.forgot.sent'))).toBeInTheDocument()
+    const post = fn.mock.calls.find(([input]) => input === '/session/forgot')!
+    expect(JSON.parse(String(post[1]!.body))).toEqual({ email: 'real@example.test' })
   })
 
   it('paired control: a request that could not be made is reported, and is NOT the confirmation', async () => {
-    session.configure(fakeGoTrue({ recover: vi.fn(async () => Promise.reject(new AuthError('network', 0))) }))
+    session.configure(fakeClient({ forgot: vi.fn(async () => Promise.reject(new AuthError('network', 0))) }))
     renderApp('/forgot-password')
     fill(screen.getByLabelText('Email address'), 'a@b.test')
     fireEvent.click(screen.getByRole('button', { name: 'Send the reset link' }))
@@ -382,12 +586,12 @@ describe('forgot password', () => {
   })
 
   it('asks for an address first', () => {
-    const gotrue = fakeGoTrue()
-    session.configure(gotrue)
+    const client = fakeClient()
+    session.configure(client)
     renderApp('/forgot-password')
     fireEvent.click(screen.getByRole('button', { name: 'Send the reset link' }))
     expect(screen.getByRole('alert')).toHaveTextContent('Enter the email address of your account.')
-    expect(gotrue.recover).not.toHaveBeenCalled()
+    expect(client.forgot).not.toHaveBeenCalled()
   })
 })
 

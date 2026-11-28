@@ -202,7 +202,7 @@ var roleExpectations = map[string]map[string]string{
 	"platform_app": {
 		"platform.schema_migrations": "S", "platform.admins": "S", "platform.modules": "S", "platform.unit_costs": "S", "platform.unit_cost_history": "S",
 		"platform.jobs": "SIU", "platform.job_unit_prices": "SI", "platform.balances": "S", "platform.ledger": "SI", "platform.m3_entitlements": "S",
-		"platform.suppressions": "SID", "platform.suppression_removals": "S", "platform.admin_audit": "SI", "platform.balance_drift": "S", "platform.reserve_overdrawn": "S", "platform.listable_users": "S", // suppressions: DELETE since platform_0022
+		"platform.suppressions": "SID", "platform.suppression_removals": "S", "platform.impersonations": "SI", "platform.admin_audit": "SI", "platform.balance_drift": "S", "platform.reserve_overdrawn": "S", "platform.listable_users": "S", // suppressions: DELETE since platform_0022
 		"platform.reserves": "S", "platform.m3_sync": "S", // m3_sync: plus UPDATE of nine columns (the column-level statement), which a table-level letter cannot say
 		"platform.job_transitions": "S", "platform.job_events": "SI",
 		"platform.job_rows": "SID", "platform.job_results": "SI", "platform.job_settlement_drift": "S", "platform.unit_reachability_history": "S", "platform.user_settings": "SI", "platform.user_settings_history": "S", // user_settings: plus UPDATE of two columns (the column-level statement); job_rows: plus UPDATE of eight columns (the column-level statement)
@@ -211,7 +211,7 @@ var roleExpectations = map[string]map[string]string{
 	"platform_admin": {
 		"platform.schema_migrations": "S", "platform.admins": "S", "platform.modules": "S", "platform.unit_costs": "S", "platform.unit_cost_history": "S",
 		"platform.jobs": "S", "platform.job_unit_prices": "S", "platform.balances": "S", "platform.ledger": "SI", "platform.m3_entitlements": "S",
-		"platform.suppressions": "S", "platform.suppression_removals": "S", "platform.admin_audit": "SI", "platform.balance_drift": "S", "platform.reserve_overdrawn": "S", "platform.listable_users": "S",
+		"platform.suppressions": "S", "platform.suppression_removals": "S", "platform.impersonations": "S", "platform.admin_audit": "SI", "platform.balance_drift": "S", "platform.reserve_overdrawn": "S", "platform.listable_users": "S",
 		"platform.reserves": "S", "platform.m3_sync": "S",
 		"platform.job_transitions": "S", "platform.job_events": "S",
 		"platform.job_rows": "S", "platform.job_results": "S", "platform.job_settlement_drift": "S", "platform.unit_reachability_history": "S", "platform.user_settings": "S", "platform.user_settings_history": "S",

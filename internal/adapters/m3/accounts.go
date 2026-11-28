@@ -609,10 +609,20 @@ func (c *Client) AccountEvents(ctx context.Context, accountID, cursor string) (E
 		}
 		p.Items = append(p.Items, AccountEvent{
 			ID: it.ID, AccountID: word(it.AccountID), Actor: fixedWord(it.Actor), Action: fixedWord(it.Action), From: flagsOf(it.FromFlags), To: flagsOf(it.ToFlags),
-			Reason: providerText(it.Reason), RequestID: word(it.RequestID), CreatedAt: created,
+			Reason: eventReason(it.Action, it.Reason), RequestID: word(it.RequestID), CreatedAt: created,
 		})
 	}
 	return p, nil
+}
+
+// eventReason is the note of an event as the platform carries it. The note of a `credential_revealed` event (module 3's credential break-glass, Phase 7) is the OPERATOR's own record: the
+// administrator's id and name and the reason they typed. It belongs to the audit trail of the operator console, never to the account's owner, so it is dropped here, whoever asks and whatever
+// route the events are read for (the user app has no events screen today; this keeps it that way if one is ever added).
+func eventReason(action string, reason *string) *string {
+	if action == "credential_revealed" {
+		return nil
+	}
+	return providerText(reason)
 }
 
 // ---- create, test ---------------------------------------------------------------------------------------------------------

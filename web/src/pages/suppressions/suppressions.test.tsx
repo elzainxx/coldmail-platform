@@ -1,9 +1,11 @@
 // The suppression list screen: the table and its numbered rows, the debounced search, the cursor paging, add (and every way an address is refused, in words), remove
-// with a confirmation that names the consequence (more strongly for an address that unsubscribed itself), and the CSV import. Every property has a paired control.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+// as one plain action for every entry whatever its source (owner ruling, Phase 7: no warning about how the address got on the list, the same confirmation as any removal
+// in the app), and the CSV import. Every property has a paired control.
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Suppression } from '../../api/types.ts'
-import { t } from '../../copy/index.ts'
+import { maybeT, t } from '../../copy/index.ts'
+import { suppressions as suppressionsCopy } from '../../copy/suppressions.ts'
 import { jsonResponse, mockApi, renderApp, resetForTest, signInForTest } from '../../test/helpers.tsx'
 import { SEARCH_DEBOUNCE_MS } from './SuppressionsPage.tsx'
 
@@ -287,29 +289,67 @@ describe('Remove', () => {
     return button
   }
 
-  it.each([
-    ['manual', 'suppressions.remove.body', 'suppressions.remove.confirm'],
-    ['import', 'suppressions.remove.body', 'suppressions.remove.confirm'],
-    ['unsubscribe', 'suppressions.remove.bodyUnsubscribed', 'suppressions.remove.confirmUnsubscribed'],
-  ] as const)('an address that came by "%s" is confirmed with its own words', async (source, bodyKey, confirmKey) => {
-    const fn = await openList({ ...rowWith(source), 'POST /v1/suppressions/remove': { removed: true } })
-    await clickRemove()
-    const dialog = await screen.findByRole('alertdialog', { name: t('suppressions.remove.title', { email: 'ann@example.test' }) })
-    expect(within(dialog).getByText(t(bodyKey))).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: t(confirmKey) })).toBeInTheDocument()
-    expect(requests(fn, 'POST', '/v1/suppressions/remove')).toHaveLength(0) // asking is not removing
-    // control: the stronger words are for the address that unsubscribed itself, and only for it
-    const strong = within(dialog).queryByText(t('suppressions.remove.bodyUnsubscribed')) !== null
-    expect(strong).toBe(source === 'unsubscribe')
-    expect(dialog.textContent?.includes('responsible')).toBe(source === 'unsubscribe')
-    expect(dialog.textContent).toContain('mail') // every one says what removing means: the address can be mailed again
+  // What the ruling retired: the stronger confirmation for an address that unsubscribed itself. None of these phrases may be on the page for ANY entry.
+  const RETIRED_WARNING = /responsible|unsubscribed from your messages themselves|asked you to stop|Only remove them|Remove anyway|allow mailing/i
+
+  it('an address that came by any source (manual, import, unsubscribe) is confirmed with the SAME plain words, and none of them warns about the source', async () => {
+    const dialogs: string[] = []
+    for (const source of ['manual', 'import', 'unsubscribe'] as const) {
+      const fn = await openList({ ...rowWith(source), 'POST /v1/suppressions/remove': { removed: true } })
+      await clickRemove()
+      const dialog = await screen.findByRole('alertdialog', { name: t('suppressions.remove.title', { email: 'ann@example.test' }) })
+      expect(within(dialog).getByText(t('suppressions.remove.body'))).toBeInTheDocument()
+      expect(within(dialog).getByRole('button', { name: t('suppressions.remove.confirm') })).toBeInTheDocument()
+      expect(dialog.textContent, source).not.toMatch(RETIRED_WARNING)
+      expect(document.body.textContent, source).not.toMatch(RETIRED_WARNING)
+      expect(requests(fn, 'POST', '/v1/suppressions/remove')).toHaveLength(0) // asking is not removing
+      expect(dialog.textContent).toContain('mail') // every one says what removing means: the address can be mailed again
+      dialogs.push(dialog.textContent ?? '')
+      cleanup()
+      resetForTest()
+    }
+    // the same confirmation whatever the source: the dialogs are one text
+    expect(new Set(dialogs).size).toBe(1)
   })
 
-  it('says plainly that the address can be mailed again, and for an unsubscribed one that the user is responsible', () => {
+  it('the catalogue holds no stronger wording for an unsubscribed address, and nothing in the area tells the user they are responsible', () => {
     expect(t('suppressions.remove.body')).toMatch(/able to mail this address again/)
-    expect(t('suppressions.remove.bodyUnsubscribed')).toMatch(/unsubscribed from your messages themselves/)
-    expect(t('suppressions.remove.bodyUnsubscribed')).toMatch(/you are responsible/)
-    expect(t('suppressions.remove.body')).not.toMatch(/responsible/)
+    expect(maybeT('suppressions.remove.bodyUnsubscribed')).toBeNull()
+    expect(maybeT('suppressions.remove.confirmUnsubscribed')).toBeNull()
+    const lines = Object.entries(suppressionsCopy).map(([key, value]) => ({ key, value: value as string }))
+    expect(lines.length).toBeGreaterThan(40) // the area was read
+    expect(lines.filter((l) => RETIRED_WARNING.test(l.value)).map((l) => l.key)).toEqual([])
+    // paired control: the pattern does see the old sentence
+    expect(RETIRED_WARNING.test('and you are responsible for mailing someone who asked you to stop')).toBe(true)
+    expect(RETIRED_WARNING.test(t('suppressions.remove.body'))).toBe(false)
+  })
+
+  it('removing an address that UNSUBSCRIBED is a plain action: no warning before, during or after; one request; the entry is gone from the list', async () => {
+    const present = new Set(['ann@example.test'])
+    const fn = await openList({
+      'GET /v1/suppressions': () => ({ entries: [...present].map((e) => entry(e, 'unsubscribe')), next_cursor: null }),
+      'POST /v1/suppressions/remove': (_u: URL, init: RequestInit) => {
+        const { email } = JSON.parse(String(init.body)) as { email: string }
+        return { removed: present.delete(email) }
+      },
+    })
+    // control: the entry is there, as one that unsubscribed
+    const row = await screen.findByTestId('suppression-row-1')
+    expect(within(row).getByText('ann@example.test')).toBeInTheDocument()
+    expect(within(row).getByText(t('suppressions.source.unsubscribe'))).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(RETIRED_WARNING)
+    await clickRemove()
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog.textContent).not.toMatch(RETIRED_WARNING)
+    fireEvent.click(within(dialog).getByRole('button', { name: t('suppressions.remove.confirm') }))
+    expect(await screen.findByText(t('suppressions.remove.done', { email: 'ann@example.test' }))).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('suppression-row-1')).not.toBeInTheDocument())
+    expect(screen.queryByText('ann@example.test')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(RETIRED_WARNING)
+    const sent = requests(fn, 'POST', '/v1/suppressions/remove')
+    expect(sent).toHaveLength(1)
+    expect(bodyOf(sent[0]!)).toEqual({ email: 'ann@example.test' })
+    expect(present.size).toBe(0)
   })
 
   it('removes the address after the confirmation: one request with the address, a line that says so, and the list read again', async () => {

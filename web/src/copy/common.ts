@@ -31,7 +31,7 @@ export const common = {
   'common.notFound.body': 'The page you asked for does not exist, or the link is out of date.',
   'common.notFound.home': 'Go to the dashboard',
   'common.boot.title': 'The app could not start',
-  'common.boot.body': 'We could not load the settings the app needs. Check your connection and try again.',
+  'common.boot.body': 'We could not check your sign-in. Check your connection and try again.',
 
   // ---- words every screen uses ----
   'common.loading': 'Loading',

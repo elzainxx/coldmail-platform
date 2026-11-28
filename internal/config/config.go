@@ -47,6 +47,10 @@ const (
 	VarM3ReverifyIntervalSec        = "PLATFORM_M3_REVERIFY_INTERVAL_SEC"
 	VarM3RequestTimeoutSec          = "PLATFORM_M3_REQUEST_TIMEOUT_SEC"
 
+	// The admin console's module operations (internal/modops and internal/adminapi, Phase 7 chunk C8): module 2's operator key (module 3's is VarM3AdminToken above) and how long an executing job may make no progress before the console lists it as stuck.
+	VarM2AdminToken    = "PLATFORM_M2_ADMIN_TOKEN"
+	VarStuckJobMinutes = "PLATFORM_STUCK_JOB_MINUTES"
+
 	// The money store (internal/money): how long one operation waits for another on the same credits (Phase 2 close-out D8).
 	VarMoneyLockTimeoutMS = "PLATFORM_MONEY_LOCK_TIMEOUT_MS"
 
@@ -99,6 +103,9 @@ const (
 	VarJobPauseMaxDays      = "PLATFORM_JOB_PAUSE_MAX_DAYS"
 	VarContentRetentionDays = "PLATFORM_CONTENT_RETENTION_DAYS"
 
+	// How long an administrator's read-only view as a user lasts (internal/admin Store.StartImpersonation, the admin API's POST /v1/admin/impersonations, Phase 7 C7): the window, in minutes, judged by the database's clock.
+	VarImpersonationMinutes = "PLATFORM_IMPERSONATION_MINUTES"
+
 	// Which instance this is, when more than one platform instance runs (Phase 2 close-out D9): the name of the session that holds the leader lock of the loops.
 	VarInstanceID = "PLATFORM_INSTANCE_ID"
 
@@ -107,6 +114,16 @@ const (
 	VarUnsubscribeSecret     = "PLATFORM_UNSUBSCRIBE_SECRET"
 	VarPublicBaseURL         = "PLATFORM_PUBLIC_BASE_URL"
 	VarUnsubscribeRatePerMin = "PLATFORM_UNSUBSCRIBE_RATE_PER_MIN"
+
+	// The module 3 credential break-glass (internal/breakglass, Phase 7 chunk C9): how recent the administrator's last TOTP code must be.
+	VarAdminMFAFreshSeconds = "PLATFORM_ADMIN_MFA_FRESH_SECONDS"
+)
+
+// The bounds of PLATFORM_ADMIN_MFA_FRESH_SECONDS, in seconds (internal/breakglass takes the same bounds, pinned equal by a test): under 30 seconds a person could not type a code and press the button, over 10
+// minutes "a code entered a moment ago" would be a lie.
+const (
+	MinAdminMFAFreshSeconds = 30
+	MaxAdminMFAFreshSeconds = 600
 )
 
 // MinUnsubscribeSecretBytes is the shortest PLATFORM_UNSUBSCRIBE_SECRET accepted (internal/unsubscribe refuses the same: unsubscribe.MinSecretBytes, pinned equal by a test there). 32 bytes is the size of
@@ -172,6 +189,7 @@ const (
 const (
 	maxJobPauseDays         = 90
 	maxContentRetentionDays = 365
+	maxImpersonationMinutes = 240
 )
 
 // Upper bounds on the integer dials. They are sanity guards, not tuning: they keep a typo (an extra digit,
@@ -185,6 +203,10 @@ const (
 	minReverifySec     = 10    // a re-check more often than this would be the reconcile loop's own job
 	maxReverifySec     = 86400 // one day
 	maxM3RequestSec    = 120
+
+	// The window of the console's stuck-job list, in minutes: below five minutes a job that is merely between two polls of its module would be listed, above a day the list would show nothing a person could still act on.
+	minStuckJobMin = 5
+	maxStuckJobMin = 1440
 
 	// The wait of a money operation for the lock of a balance. Below the floor a healthy operation that merely queued behind another would fail; above the ceiling a stuck holder
 	// is no better than no timeout (ten minutes). 0 is not an option at all: to PostgreSQL it means "wait for ever".
@@ -250,6 +272,10 @@ func Vars() []Var {
 			Doc: fmt.Sprintf("Seconds after which a user already in the wanted state is checked against module 3 again (the same suspend or resume is sent once more; a changed answer means module 3 had drifted). Integer, %d to %d.", minReverifySec, maxReverifySec)},
 		{Name: VarM3RequestTimeoutSec, Default: "10",
 			Doc: fmt.Sprintf("Seconds one request to module 3's admin route may take before it counts as failed and is retried later. Integer, 1 to %d.", maxM3RequestSec)},
+		{Name: VarM2AdminToken, Default: unsetMarker, Secret: true,
+			Doc: "Module 2's operator (admin) key, sent as a bearer token on its `/v1/admin/` routes, which the admin console uses to read and change module 2's accounts, pools and config dials. A different credential from `PLATFORM_M2_SERVICE_TOKEN`, and module 2 serves those routes only when its own `ADMIN_API_KEY_HASHES` is set. Printable ASCII with no spaces. The default (unset) means the console's module 2 operations answer 503 `module_unconfigured` (the module's anonymous health probes still run when `PLATFORM_M2_URL` is set); the service still starts. Consumed by `internal/modops.FromConfig`. Never printed or logged."},
+		{Name: VarStuckJobMinutes, Default: "30",
+			Doc: fmt.Sprintf("Minutes a running, cancelling or completing job may make no progress (no row handed over, no result recorded, counted from its last progress, else its start, else its confirm, by the database's clock) before the admin console's `GET /v1/admin/ops/stuck-jobs` lists it as stuck. A paused job is the user's and is never listed. The job is not touched, and this is separate from the engine's own `stale` event (`PLATFORM_JOB_STALE_AFTER_MIN_M1`, `_M2`, `_M3`). Integer, %d to %d. Consumed by `internal/app` (`adminapi.Deps.StuckAfter`).", minStuckJobMin, maxStuckJobMin)},
 		{Name: VarMoneyLockTimeoutMS, Default: "10000",
 			Doc: fmt.Sprintf("Milliseconds a money operation (grant, adjustment, reserve, settle, release) waits for another operation on the same user's credits of the same module before it gives up with a lock-timeout error and writes nothing. Integer, %d to %d.", minMoneyLockMS, maxMoneyLockMS)},
 		{Name: VarModuleTimeoutMS, Default: "15000",
@@ -308,6 +334,8 @@ func Vars() []Var {
 			Doc: fmt.Sprintf("The longest the engine leaves a job alone after a pass that made no progress on it (its module is down or full: nothing handed over, nothing recorded). The wait starts at one pass (`PLATFORM_JOB_TICK_MS`) and doubles with every such pass in a row up to this, so a hundred jobs whose module is down cannot keep the engine from newer jobs, and a module that recovers is polled again within this many seconds; a job that is moved by someone (a cancel) or makes progress is looked at at the next pass. The engine never waits longer than a quarter of the module's staleness limit (`PLATFORM_JOB_STALE_AFTER_MIN_M1`, `_M2`, `_M3`), so a stale job is still noticed on time, and the database refuses a wait of more than %d seconds whatever this says. Integer, 1 to %d. Consumed by `internal/app` (`jobengine.Config.BackoffCap`).", maxJobBackoffCapSec, maxJobBackoffCapSec)},
 		{Name: VarJobPauseMaxDays, Default: "7",
 			Doc: fmt.Sprintf("Days a job may stay paused before the engine cancels it, counted by the database's clock from the moment it was paused (a job that is resumed and paused again starts a new count). A job paused while it was running is cancelled through `cancelling`: its module cancels the items it has not claimed, every item already sent stays sent and charged, and the job ends `cancelled`; a job paused before its start is cancelled at once. Either way the items not sent are cancelled and free, the credits not consumed are released, the user's one-active-job slot is freed, and an event whose reason begins `pause_limit` says why, with the limit in its detail. A user who resumes at the very moment the engine cancels meets exactly one of the two outcomes: the resume wins, or it is refused as a resume of a job that is not paused. Integer, 1 to %d. Consumed by `internal/app` (`jobengine.Config.PauseMax`, in the engine of the instance that leads).", maxJobPauseDays)},
+		{Name: VarImpersonationMinutes, Default: "30",
+			Doc: fmt.Sprintf("Minutes an administrator's read-only view as a user lasts: `POST /v1/admin/impersonations` opens a window that ends this long after it was opened, and the end is judged by the database's clock alone (the user API refuses the header of a window past its end, and the platform closes it with its end row in the audit log). One window per administrator at a time. Integer, 1 to %d. Consumed by `internal/app` (`adminapi.Deps.ImpersonationTTL`).", maxImpersonationMinutes)},
 		{Name: VarContentRetentionDays, Default: "7",
 			Doc: fmt.Sprintf("Days after a job ended (succeeded, failed, cancelled or expired), counted from its `finished_at` by the database's clock, before the engine clears what the platform kept of what the user uploaded and wrote: the campaign template (its subject and HTML become `[removed]`, its text becomes empty, `reply_to` stays) and the merge data of every uploaded row (emptied), for every job, and, for a send job, the message rendered for each recipient in `public.job_items` (`rendered_subject` and `rendered_body` become `[removed]`, `rendered_text` and `unsubscribe_url` become empty; `reply_to` and the recipient stay). The recipient addresses, the result of every item (so the results and the CSV download are unchanged), the charges, the job's dates and counts and its events are kept for ever, and so are the items of a job that has not ended and the rows that belong to no job. A job of 100000 rows is cleared a few thousand rows at a time over several passes, and the job is marked (`content_cleared_at`, shown by the job API) in the transaction of the last page. Integer, 1 to %d. Consumed by `internal/app` (`jobengine.Config.RetentionAfter`, in the engine of the instance that leads).", maxContentRetentionDays)},
 		{Name: VarUnsubscribeSecret, Default: unsetMarker, Secret: true,
@@ -316,9 +344,13 @@ func Vars() []Var {
 			Doc: fmt.Sprintf("The public address of this platform as the recipients of its messages reach it, for example `https://app.example.com`: the unsubscribe link of every message is this, `/u/` and the item's token. `https://` in lower case, then a host name of letters, digits, dots and hyphens, an optional port and an optional path of letters, digits and `._~-/`; no credentials, query or fragment, at most %d characters; trailing slashes are dropped. The default (unset) means no link can be made (see PLATFORM_UNSUBSCRIBE_SECRET). Whatever stands at this address must pass `/u/` on to this service unchanged. Consumed by `internal/app` (`unsubscribe.Link`, through `jobs.WithUnsubscribe`).", maxPublicBaseURL)},
 		{Name: VarUnsubscribeRatePerMin, Default: "30",
 			Doc: fmt.Sprintf("How many requests one client address may make to the public `/u/{token}` routes in a minute before they answer 429 with a `Retry-After`: a token bucket per address (an IPv6 address counts as its /64) that holds this many requests at most and refills evenly; at most 10000 addresses are remembered. Behind a reverse proxy the address is the proxy's until a trusted forwarded-for header is configured (a later phase), so every recipient shares one bucket there. Integer, 1 to %d. Consumed by `internal/app` (`endpoint.Config.RatePerMin`).", maxUnsubscribeRate)},
+		{Name: VarAdminMFAFreshSeconds, Default: "120",
+			Doc: fmt.Sprintf("How many seconds old the administrator's latest TOTP verification may be when they reveal a module 3 account's credentials (the break-glass route, `POST /v1/admin/m3/break-glass`): the platform reads the time of the newest `totp` entry of the access token's `amr` claim and compares it with its own clock; an older one, or a session with no such entry, is refused with `403 mfa_stale` and the screen asks for a new code (`/session/mfa/verify` mints a token with a fresh entry). Nothing is cached between reveals: every reveal needs its own fresh code. Integer, %d to %d. Consumed by `internal/app` (`breakglass.Config.MFAFresh`, which `internal/adminapi`'s break-glass route reads through `breakglass.Service`).", MinAdminMFAFreshSeconds, MaxAdminMFAFreshSeconds)},
 		{Name: VarWebDir, Default: unsetMarker, Doc: webDirDoc},
-		{Name: VarPublicSupabaseURL, Default: unsetMarker, Doc: webURLDoc},
 		{Name: VarPublicSupabaseAnonKey, Default: unsetMarker, Doc: webKeyDoc},
+		{Name: VarGoTrueURL, Default: unsetMarker, Doc: goTrueURLDoc},
+		{Name: VarGoTrueServiceKey, Default: unsetMarker, Secret: true, Doc: goTrueKeyDoc},
+		{Name: VarSessionMaxDays, Default: "30", Doc: sessionDoc},
 		{Name: VarInstanceID, Default: instanceIDDefault,
 			Doc: fmt.Sprintf("Name of this platform instance, 1 to %d printable ASCII characters. With more than one instance running, only the one holding the leader lock runs the expiry and reconcile loops; the name is the application_name of the database session that holds it (pg_stat_activity) and appears in the loop log lines. Each instance needs its own. The default (hostname) means this machine's host name.", maxInstanceIDBytes)},
 	}
@@ -341,6 +373,9 @@ type Config struct {
 	M3ReconcileInterval       time.Duration
 	M3ReverifyInterval        time.Duration
 	M3RequestTimeout          time.Duration
+
+	M2AdminToken  Secret        // module 2's operator key; "" means not configured (internal/modops FromConfig)
+	StuckJobAfter time.Duration // how long an executing job may make no progress before the console lists it as stuck (internal/app: adminapi.Deps.StuckAfter)
 
 	MoneyLockTimeout time.Duration // how long a money operation waits for the lock of a balance (internal/money WithLockTimeout)
 
@@ -378,14 +413,20 @@ type Config struct {
 	JobBackoffCap        time.Duration // the longest the engine leaves a job alone after a pass that made no progress on it (internal/app: jobengine.Config.BackoffCap)
 	JobPauseMax          time.Duration // how long a job may stay paused before the engine cancels it (internal/app: jobengine.Config.PauseMax)
 	ContentRetention     time.Duration // how long after a send job ended the engine clears its rendered content (internal/app: jobengine.Config.RetentionAfter)
+	ImpersonationTTL     time.Duration // how long an administrator's read-only view as a user lasts (internal/app: adminapi.Deps.ImpersonationTTL)
 
 	UnsubscribeSecret     Secret // the secret the unsubscribe tokens are signed with; "" means not configured (internal/app: unsubscribe.NewSigner)
 	PublicBaseURL         string // the public https address the unsubscribe link starts with, no trailing slash; "" means not configured (internal/app: unsubscribe.Link)
 	UnsubscribeRatePerMin int    // requests per minute one client address may make to the public endpoint (internal/app: endpoint.Config.RatePerMin)
 
+	AdminMFAFresh time.Duration // how old the administrator's latest TOTP verification may be for the module 3 credential break-glass (internal/app: breakglass.Config.MFAFresh)
+
 	WebDir                string // the directory of the built web app; "" means the app is not served (internal/app: webapp.New)
-	PublicSupabaseURL     string // the browser-facing Supabase address, trailing slashes dropped; "" means not configured, and is required when WebDir is set (internal/webapp: /config.json and the CSP)
-	PublicSupabaseAnonKey string // the PUBLIC anon key given to the browser by /config.json; "" means not configured, and is required when WebDir is set (internal/webapp: /config.json)
+	PublicSupabaseAnonKey string // the PUBLIC anon key the platform sends GoTrue as `apikey`; "" means not configured, and is required when WebDir is set (internal/app: gotrue.New)
+
+	GoTrueURL        string        // where GoTrue is, trailing slashes dropped; "" means not configured, and is required when WebDir is set (internal/app: gotrue.New)
+	GoTrueServiceKey Secret        // the service key of the admin invitation; "" means no invitation can be sent, and it needs GoTrueURL (internal/app: gotrue.New)
+	SessionMax       time.Duration // how long the browser's cookie lasts (internal/app: session.Config.MaxAge)
 
 	InstanceID string // this instance's name; "" means the default, the host name, which the service resolves (internal/entitlements ResolveInstanceID)
 }
@@ -499,6 +540,18 @@ func Load(getenv func(string) string) (Config, error) {
 		case VarM3RequestTimeoutSec:
 			if n, ok := intIn(v.Name, raw, 1, maxM3RequestSec); ok {
 				c.M3RequestTimeout = time.Duration(n) * time.Second
+			}
+		case VarM2AdminToken:
+			if raw != v.Default { // the default stands for "not configured", which leaves the field empty (see unsetMarker)
+				if !validBearerToken(raw) {
+					fail(v.Name, "must be printable ASCII with no spaces (it is sent as a bearer token)")
+					continue
+				}
+				c.M2AdminToken = Secret(raw)
+			}
+		case VarStuckJobMinutes:
+			if n, ok := intIn(v.Name, raw, minStuckJobMin, maxStuckJobMin); ok {
+				c.StuckJobAfter = time.Duration(n) * time.Minute
 			}
 		case VarMoneyLockTimeoutMS:
 			if n, ok := intIn(v.Name, raw, minMoneyLockMS, maxMoneyLockMS); ok {
@@ -659,6 +712,10 @@ func Load(getenv func(string) string) (Config, error) {
 			if n, ok := intIn(v.Name, raw, 1, maxJobPauseDays); ok {
 				c.JobPauseMax = time.Duration(n) * 24 * time.Hour
 			}
+		case VarImpersonationMinutes:
+			if n, ok := intIn(v.Name, raw, 1, maxImpersonationMinutes); ok {
+				c.ImpersonationTTL = time.Duration(n) * time.Minute
+			}
 		case VarContentRetentionDays:
 			if n, ok := intIn(v.Name, raw, 1, maxContentRetentionDays); ok {
 				c.ContentRetention = time.Duration(n) * 24 * time.Hour
@@ -688,6 +745,10 @@ func Load(getenv func(string) string) (Config, error) {
 			if n, ok := intIn(v.Name, raw, 1, maxUnsubscribeRate); ok {
 				c.UnsubscribeRatePerMin = n
 			}
+		case VarAdminMFAFreshSeconds:
+			if n, ok := intIn(v.Name, raw, MinAdminMFAFreshSeconds, MaxAdminMFAFreshSeconds); ok {
+				c.AdminMFAFresh = time.Duration(n) * time.Second
+			}
 		case VarWebDir:
 			if raw != v.Default { // the default stands for "the app is not served" (see unsetMarker)
 				if !validWebDir(raw) {
@@ -696,15 +757,6 @@ func Load(getenv func(string) string) (Config, error) {
 				}
 				c.WebDir = raw
 			}
-		case VarPublicSupabaseURL:
-			if raw != v.Default {
-				full, _, ok := ParsePublicURL(raw)
-				if !ok {
-					fail(v.Name, fmt.Sprintf("must be an http or https URL with a host name, an optional port and an optional path of letters, digits and ._~-/, no credentials, query or fragment, at most %d characters, for example https://abcdefgh.supabase.co", maxPublicSupabaseURL))
-					continue
-				}
-				c.PublicSupabaseURL = full
-			}
 		case VarPublicSupabaseAnonKey:
 			if raw != v.Default {
 				if !validClaimText(raw, maxAnonKeyBytes) {
@@ -712,6 +764,27 @@ func Load(getenv func(string) string) (Config, error) {
 					continue
 				}
 				c.PublicSupabaseAnonKey = raw
+			}
+		case VarGoTrueURL:
+			if raw != v.Default {
+				full, ok := ParseGoTrueURL(raw)
+				if !ok {
+					fail(v.Name, fmt.Sprintf("must be an http or https URL with a host name, an optional port and an optional path of letters, digits and ._~-/, no credentials, query or fragment, at most %d characters, for example http://gotrue:9999 or https://abcdefgh.supabase.co/auth/v1", maxGoTrueURL))
+					continue
+				}
+				c.GoTrueURL = full
+			}
+		case VarGoTrueServiceKey:
+			if raw != v.Default {
+				if !validClaimText(raw, maxAnonKeyBytes) {
+					fail(v.Name, fmt.Sprintf("must be printable ASCII with no spaces, at most %d bytes", maxAnonKeyBytes))
+					continue
+				}
+				c.GoTrueServiceKey = Secret(raw)
+			}
+		case VarSessionMaxDays:
+			if n, ok := intIn(v.Name, raw, minSessionMaxDay, maxSessionMaxDay); ok {
+				c.SessionMax = time.Duration(n) * 24 * time.Hour
 			}
 		case VarInstanceID:
 			if raw != v.Default { // the default stands for the host name, which Load does not read (see instanceIDDefault)
@@ -885,6 +958,8 @@ func (c Config) attrs() []slog.Attr {
 		slog.Duration("m3_reconcile_interval", c.M3ReconcileInterval),
 		slog.Duration("m3_reverify_interval", c.M3ReverifyInterval),
 		slog.Duration("m3_request_timeout", c.M3RequestTimeout),
+		slog.String("m2_admin_token", secretState(c.M2AdminToken)),
+		slog.Duration("stuck_job_after", c.StuckJobAfter),
 		slog.Duration("money_lock_timeout", c.MoneyLockTimeout),
 		slog.Duration("module_timeout", c.ModuleTimeout),
 		slog.Int("module_retries", c.ModuleRetries),
@@ -915,12 +990,16 @@ func (c Config) attrs() []slog.Attr {
 		slog.Duration("job_backoff_cap", c.JobBackoffCap),
 		slog.Duration("job_pause_max", c.JobPauseMax),
 		slog.Duration("content_retention", c.ContentRetention),
+		slog.Duration("impersonation_ttl", c.ImpersonationTTL),
 		slog.String("unsubscribe_secret", secretState(c.UnsubscribeSecret)),
 		slog.String("public_base_url", urlState(c.PublicBaseURL)),
 		slog.Int("unsubscribe_rate_per_min", c.UnsubscribeRatePerMin),
+		slog.Duration("admin_mfa_fresh", c.AdminMFAFresh),
 		slog.String("web_dir", urlState(c.WebDir)),
-		slog.String("public_supabase_url", urlState(c.PublicSupabaseURL)),
 		slog.String("public_supabase_anon_key", publicKeyState(c.PublicSupabaseAnonKey)), // public by design, but never needed in a log line: only whether it is set
+		slog.String("gotrue_url", urlState(c.GoTrueURL)),
+		slog.String("gotrue_service_key", secretState(c.GoTrueServiceKey)),
+		slog.Duration("session_max", c.SessionMax),
 		slog.String("instance_id", c.InstanceID),
 	}
 }

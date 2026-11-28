@@ -21,6 +21,18 @@ Every route needs `Authorization: Bearer <token>`, where the token is the **acce
 - **The user is the principal and nothing else.** The user a request acts for is the platform user of the verified login. No path, query, header or body names a user: a body or a query that tries (`user_id`, `owner`, ...)
   is refused as an unknown member (`400 bad_request`) and reaches nothing. A job of another user is `404 not_found`, **the same answer, byte for byte but for the request id, as a job that does not exist**.
 
+## Viewing as a user
+
+An **administrator** may look at the platform as one user, read-only, for a bounded time ([`admin-api.md`](admin-api.md), "Read-only impersonation": `POST /v1/admin/impersonations` opens the window, `PLATFORM_IMPERSONATION_MINUTES` long, judged by the database's clock). While it is open the administrator's own `Authorization: Bearer` token plus the header
+**`X-Impersonation: <id>`** makes a request on these routes act as the user being viewed.
+
+- The header is accepted **only when every one of these holds**, judged on every request: the bearer token verifies and its login is an active user (otherwise the ordinary `401`); that user is an **active administrator**; the token's `aal` claim is **`aal2`**; and the row the header names is **that administrator's own**, **open**, **inside its window by the database's clock**, and its target is still an **active user who is not an administrator**. A request with the header that fails any of these is the same **`403 impersonation_invalid`**: it does not say which, the reason is in the log as a word, and the header's value is never logged. The header given twice, given empty, or given to a service that was not wired for it is refused the same way.
+- The request is then the target's: every route below answers for **that user** (their jobs, results, settings, suppressions, balances, module 3 accounts), exactly as it would for them.
+- **It is read-only, twice.** Any method other than `GET` and `HEAD` is refused **`403 impersonation_read_only`** before the handler runs (including `POST /v1/templates/check`, which writes nothing: the rule is the verb's), and every store that writes (the job store, the suppression list, the settings, the module 3 account calls) refuses a read-only request itself, so a write that got past the verb check would still be refused where all writers pass. Two sweeps drive every route of the table both ways: `TestImpersonation_*` in `internal/api` (fakes) and `TestAdmin_ImpersonationSweep...` in `tests/harness` (real stores and a real Postgres: not one row of anything a write could change moves).
+- **What a view reads is audited first.** A `GET` that returns the user's **content** writes one `content_view` audit row (action `content.impersonated_view`) **before the handler runs**, and when the row cannot be written the answer is **`503 audit_unavailable`** and no handler code has run (nothing was shown). The content routes are `GET /v1/jobs/{id}` (a send job's template; target type `job`, target the job), `GET /v1/jobs/{id}/results` and `GET /v1/jobs/{id}/results.csv` (the addresses of the list; `job`), `GET /v1/suppressions` (`suppressions`, target the viewed user) and `GET /v1/m3/accounts` (module 3's sender accounts; `m3_accounts`, target the viewed user). The metadata routes write nothing: `GET /v1/jobs` (the list holds no template and no address), `GET /v1/jobs/{id}/events`, `GET /v1/settings`, `GET /v1/me` and `GET /v1/balances`. The row names the administrator, the viewed user, the window and the route's pattern and nothing else (never an address, a query or any content), its reason is the fixed text `impersonated view`, and the same look (window, route, target) is written **at most once in five minutes** by the database's clock, so a page that polls does not flood the log. Which route is which is one table (`routeViews` in `internal/api`), and a test fails for a GET route that is not in it.
+- A request **without** the header is exactly what it was: an administrator's own token without it acts as the administrator, as a user, on their own data.
+- Every answer is `Cache-Control: no-store`, as everywhere.
+
 ## Conventions
 
 - JSON in, JSON out, `Content-Type: application/json; charset=utf-8` (a create may also send `text/csv`; a download answers `text/csv`). Members the API does not know are refused (`400 bad_request`), at any depth.
@@ -52,7 +64,7 @@ Every route needs `Authorization: Bearer <token>`, where the token is the **acce
 | `GET /v1/jobs/{id}/results.csv` | every result as a CSV, streamed | `200`, `text/csv` |
 | `GET /v1/settings` | the user's own settings (today one: `vendor_fallback_opt_out`) | `200`, `{"vendor_fallback_opt_out":false}` |
 | `PUT /v1/settings` | state a setting: body `{"vendor_fallback_opt_out": true or false}` | `200`, the settings now in force |
-| `GET /v1/me` | the signed-in user's own address, from the platform's user table (never from the token) | `200`, `{"email"}` |
+| `GET /v1/me` | the signed-in user's own address, from the platform's user table (never from the token), and whether they are an active administrator | `200`, `{"email","is_admin"}` |
 | `GET /v1/balances` | the user's credits on the two metered modules and module 3's entitlement | `200`, `{"modules":{"m1":{...},"m2":{...}},"m3":{...}}` |
 | `POST /v1/templates/check` | judge a subject, an HTML and a text as the job save would, and list the merge fields they use; touches no stored data | `200`, `{"ok":true,"fields":[...]}` or `{"ok":false,"errors":[...]}` |
 | `GET /v1/suppressions` | the user's own suppression list, newest first (`q` search, `cursor`, `limit` 1 to 100, default 50) | `200`, `{"entries":[{"email","source","created_at"}],"next_cursor":...}` |
@@ -348,7 +360,7 @@ PUT /v1/settings            Content-Type: application/json
 books, and module 3's state is what the platform last observed, never a request made now.
 
 ```
-GET /v1/me        ->  200  {"email": "ann@example.test"}
+GET /v1/me        ->  200  {"email": "ann@example.test", "is_admin": false}
 
 GET /v1/balances  ->  200  {"modules": {"m1": {"available": 1000, "reserved": 25}, "m2": {"available": 70, "reserved": 5}},
                             "m3": {"enabled": true, "until": "2026-12-01T09:30:00Z", "state": "active"}}
@@ -356,6 +368,9 @@ GET /v1/balances  ->  200  {"modules": {"m1": {"available": 1000, "reserved": 25
 
 - **`email`** is the address in the platform's user table, read through the tenant resolver's sanctioned view of the users, **never a claim of the access token** (a token that claims another address changes nothing).
   A user switched off between the authentication of the request and this read is the same `401 unauthenticated` as at the door.
+- **`is_admin`** (Phase 7) is `true` only for a user that has an active row in `platform.admins` (an administrator that has not been disabled), `false` for everyone else, and is never absent. It is the database's answer for the
+  authenticated principal and nothing a token says (a token that claims to be an administrator changes nothing). It only tells the app whether to offer the admin area: the admin routes (`Docs/admin-api.md`) judge the caller on
+  every request, and they also need a session that passed the second factor, which this answer does not say.
 - **`modules`** holds the credits of the two metered modules (module 3 is not metered): `available` is what a new job may reserve and `reserved` what the user's active jobs hold, whole credits, read from `platform.balances`
   (a user who has never had credits reads zeros). Each number is read on its own, not in one snapshot.
 - **`m3.enabled`** is `true` only while the entitlement is on **and not past its end by the database's clock** (what a confirm of a module 3 job accepts); the row stays `enabled` between its end and the next pass
@@ -492,6 +507,8 @@ no SQL is ever in it.
 | 402 | `insufficient_credits` | the balance does not cover the whole list | `available`, `needed`, `shortfall` |
 | 403 | `no_entitlement` | module 3 is not enabled (or has expired) for the user | none |
 | 403 | `suspended` | module 3 is observed holding the user suspended | none |
+| 403 | `impersonation_invalid` | the request carries `X-Impersonation` and the header is not accepted (not an active administrator at `aal2`, not that administrator's own open window, the window ended or expired, the target is no longer an active non-administrator, the header is repeated or empty, or the service is not wired for it); never says which | none |
+| 403 | `impersonation_read_only` | the request would write and it acts under an administrator's read-only view: any method other than `GET` and `HEAD`, refused before the handler, or a write a store refused (the job store, the suppression list, the settings, the module 3 account calls) | none |
 | 409 | `account_duplicate` | the user already has a module 3 account with this SMTP host and username; nothing was added | none |
 | 409 | `account_action_unavailable` | module 3 refuses to add, test or bulk-add and does not say why (it answers so for a suspended user, and for an add also when the account limit is reached): the platform does not guess which | none |
 | 422 | `host_forbidden` | module 3 will not connect to this SMTP host (or to an address it resolves to); nothing was added | none |
@@ -500,6 +517,7 @@ no SQL is ever in it.
 | 503 | `module_unavailable` | module 3 could not be asked whether the campaign is feasible, or module 1 could not be asked whether its vendor fallback is reachable (so the job cannot be priced), and an immediate confirm will not hold credits for a job that cannot start (a scheduled confirm is not refused for it) | none |
 | 503 | `account_outcome_unknown` | a write to module 3 for an account (add, bulk add, test, remove) was sent and no usable answer came back, so whether it took effect is not known; the platform does not retry it: look at the list of accounts before trying again | none |
 | 503 | `busy` | another operation on the same user's credits did not finish within `PLATFORM_MONEY_LOCK_TIMEOUT_MS`; nothing was written, try again (`Retry-After: 1`) | none |
+| 503 | `audit_unavailable` | a read under an administrator's view as a user (`X-Impersonation`) returns the user's content and its audit row could not be written: nothing was shown and no handler ran | none |
 | 503 | `auth_unavailable` | the platform could not obtain the keys to judge the token (the JWKS endpoint is down, times out, answers garbage, or the key set was never loaded); not the user's fault, retry. A bad token stays the 401, an HS256 token is judged by its secret alone, and an unknown key id within 30 s of a good fetch is a 401 | none; `Retry-After: 30`, no `WWW-Authenticate` |
 | 500 | `internal_error` | anything else: the cause is in the service's log under the request id, never in the answer | none |
 | 405 | `method_not_allowed` | the path exists for other verbs (`Allow` names them) | none |
@@ -550,19 +568,17 @@ these bound a stalled connection per request.
 With **`PLATFORM_WEB_DIR`** set (Phase 6; `internal/webapp`, [`config-reference.md`](config-reference.md), [`install.md`](install.md)) the same service also serves the built web app, so the app and the API share one origin
 (no CORS, no second server). Unset, nothing here exists and every path that is not a route is the `404 not_found` it always was.
 
-- **What is served.** A `GET` or `HEAD` of a path that is **not the platform's own** (`/v1/...` and any other API version `/v2/...`, `/u/...`, `/healthz`, `/readyz` are never offered to the app): `GET /config.json`
-  (`{"supabase_url","anon_key"}`, the two public dials `PLATFORM_PUBLIC_SUPABASE_URL` and `PLATFORM_PUBLIC_SUPABASE_ANON_KEY`, which are required whenever the app is served; the anon key is a publishable key shown to
-  every visitor by design); a path with a file extension is that file of the directory, or the `404` envelope (a missing script is never answered with HTML); every other path (the root, a trailing slash, no extension)
+- **What is served.** A `GET` or `HEAD` of a path that is **not the platform's own** (`/v1/...` and any other API version `/v2/...`, `/u/...`, `/session/...` (the sign-in routes: [`session-api.md`](session-api.md)), `/healthz`, `/readyz` are never offered to the app): a path with a file extension is that file of the directory, or the `404` envelope (a missing script is never answered with HTML); every other path (the root, a trailing slash, no extension)
   is `index.html`, so the app's router takes the URL. A directory is never listed. **Every answer for an API path is byte for byte what it is with the app off**: a test compares them, request id aside.
 - **What is never served.** A path with a `..` or `.` segment, an empty segment, a backslash or a control character; any segment that starts with a dot (`.env`, `.git`, `.well-known`); a directory; a symbolic link that leaves
   the directory (files are opened through `os.Root`); and every verb but `GET` and `HEAD` (those are the `404` they always were). A refusal is the platform's own `404` envelope, so a probe learns nothing.
 - **The headers of every answer of the app** (including the `404` for a path the app did not serve): `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:;
-  font-src 'self'; connect-src 'self' <the Supabase origin>; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` (the origin is `scheme://host[:port]` of `PLATFORM_PUBLIC_SUPABASE_URL`, built once at
-  start-up; inline styles are allowed because the sandboxed preview of a user's HTML needs its own, and there is no inline script anywhere), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` (since Phase 7 the browser talks to this service and to nothing else: sign-in goes through the
+  platform's own `/session/` routes, so no other origin is named and there is no `/config.json`; inline styles are allowed because the sandboxed preview of a user's HTML needs its own, and there is no inline script anywhere), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
   `X-Frame-Options: DENY` and `Permissions-Policy: camera=(), microphone=(), geolocation=()`.
-- **Caching.** `Cache-Control: no-store` on `index.html`, on `/config.json` and on every fallback; `public, max-age=31536000, immutable` on a file under `/assets/` (the build puts a content hash in those names);
+- **Caching.** `Cache-Control: no-store` on `index.html` and on every fallback; `public, max-age=31536000, immutable` on a file under `/assets/` (the build puts a content hash in those names);
   `no-cache` on any other file. `Content-Type` follows the extension from the package's own table (a type that is not in it is `application/octet-stream`).
-- **Start-up.** The service refuses to start (exit status 2, the dial named, no value) when `PLATFORM_WEB_DIR` is set and the directory or its `index.html` is missing, or either public dial is not set or is not valid.
+- **Start-up.** The service refuses to start (exit status 2, the dial named, no value) when `PLATFORM_WEB_DIR` is set and the directory or its `index.html` is missing, (a set `PLATFORM_WEB_DIR` also needs `PLATFORM_GOTRUE_URL` and `PLATFORM_PUBLIC_SUPABASE_ANON_KEY`, which `config.Load` requires: [`config-reference.md`](config-reference.md)).
 
 ## Not checked, not done
 

@@ -4,12 +4,12 @@
 //   /#error=access_denied&error_code=otp_expired&error_description=...                       (a link that expired or was used)
 //
 // consumeAuthHash() reads it ONCE at start, before anything renders, and removes the hash from the address bar at once (history.replaceState) so the tokens
-// are not left in the URL, the history entry, a screenshot or a copied link. The tokens are then kept in memory by the session.
+// are not left in the URL, the history entry, a screenshot or a copied link. The tokens are then kept in memory by the session, until the new password and they are posted once to /session/set-password.
 import type { SetupKind } from './session.ts'
-import type { TokenSet } from './gotrue.ts'
+import type { LinkTokens } from './sessionClient.ts'
 
 export type AuthLanding =
-  | { kind: 'session'; setup: SetupKind; tokens: TokenSet }
+  | { kind: 'session'; setup: SetupKind; tokens: LinkTokens }
   /** A link that did not give a usable session: expired, already used, or of a kind this app does not take (a sign-up or magic link). */
   | { kind: 'error' }
 

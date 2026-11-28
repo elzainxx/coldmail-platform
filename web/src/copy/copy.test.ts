@@ -1,20 +1,37 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  ADMIN_ONLY_ERROR_CODES,
+  ADMIN_VALIDATION_WHYS,
   API_ERROR_CODES,
   ApiError,
   CLIENT_ERROR_CODES,
+  CLOSED_REASON_CODES,
+  CONFLICT_REASONS,
+  INVITE_UNAVAILABLE_REASONS,
   M3_BULK_ERROR_CODES,
+  MODULE_FAILED_REASONS,
+  MODULE_IDS,
   NOT_ALLOWED_REASONS,
   PREVIEW_STALE_REASONS,
+  USER_API_ERROR_CODES,
   apiErrorFromResponse,
 } from '../api/errors.ts'
 import { accounts } from './accounts.ts'
+import { adminAudit } from './adminAudit.ts'
+import { adminBreakglass } from './adminBreakglass.ts'
+import { adminCosts } from './adminCosts.ts'
+import { adminModules } from './adminModules.ts'
+import { adminMonitor } from './adminMonitor.ts'
+import { adminShell } from './adminShell.ts'
+import { adminUsers } from './adminUsers.ts'
 import { auth } from './auth.ts'
 import { common } from './common.ts'
 import { dashboard } from './dashboard.ts'
 import { errors } from './errors.ts'
 import { catalogue, errorReference, errorText, fill, maybeT, t, templateProblem } from './index.ts'
+import { authErrorKey } from '../auth/errors.ts'
+import { AUTH_ERROR_KINDS, classifyAuthFailure } from '../auth/sessionClient.ts'
 import { jobs } from './jobs.ts'
 import { newjob } from './newjob.ts'
 import { settings } from './settings.ts'
@@ -46,6 +63,21 @@ const INTERNAL_WORDS = [
   'infeasible',
 ]
 
+// The operator's wording (Phase 7, decision 18): the admin screens (every key `admin.*`) and the lines of the admin API's own error codes may say "module" and "engine", the words an operator uses all day,
+// and "json" (a module's dial takes a JSON value, and the dial editor says so). Nothing else is relaxed: no code, no snake_case token, no backtick, no stray brace, no other internal word, and the
+// deny-list of internal-words.json still holds for them (see below).
+const OPERATOR_WORDS = ['module', 'engine', 'json']
+const OPERATOR_ERROR_CODES = new Set<string>([...ADMIN_ONLY_ERROR_CODES, 'impersonation_invalid', 'impersonation_read_only', 'audit_unavailable'])
+
+/** True for a catalogue key that is the operator's: an `admin.*` key, or the line of a code (or of a closed word of a code) only an administrator meets. */
+function isOperatorKey(key: string): boolean {
+  if (key.startsWith('admin.')) return true
+  const [area, code, suffix] = key.split('.')
+  if (area !== 'error') return false
+  if (OPERATOR_ERROR_CODES.has(code ?? '')) return true
+  return code === 'validation_failed' && (ADMIN_VALIDATION_WHYS as readonly string[]).includes(suffix ?? '')
+}
+
 /** What is wrong with one catalogue string, as readable lines ([] when it is fine). */
 function copyViolations(key: string, value: string, codeWords: readonly string[]): string[] {
   const bad: string[] = []
@@ -58,7 +90,9 @@ function copyViolations(key: string, value: string, codeWords: readonly string[]
   for (const w of codeWords) {
     if (lower.includes(w)) bad.push(`${key}: the code word "${w}"`)
   }
+  const operator = isOperatorKey(key)
   for (const w of INTERNAL_WORDS) {
+    if (operator && OPERATOR_WORDS.includes(w)) continue
     if (new RegExp(`\\b${w}`, 'i').test(text)) bad.push(`${key}: the internal word "${w}"`)
   }
   return bad
@@ -66,7 +100,16 @@ function copyViolations(key: string, value: string, codeWords: readonly string[]
 
 // Every API code and reason that has an underscore is banned as a substring (the snake_case rule above covers it too); the single-word ones that are
 // plain English (busy, suspended) may appear in a sentence, so they are not in this list.
-const codeWords = [...API_ERROR_CODES, ...NOT_ALLOWED_REASONS, ...PREVIEW_STALE_REASONS, ...CLIENT_ERROR_CODES].filter((w) => w.includes('_'))
+const codeWords = [
+  ...API_ERROR_CODES,
+  ...NOT_ALLOWED_REASONS,
+  ...PREVIEW_STALE_REASONS,
+  ...CLIENT_ERROR_CODES,
+  ...ADMIN_VALIDATION_WHYS,
+  ...CONFLICT_REASONS,
+  ...MODULE_FAILED_REASONS,
+  ...INVITE_UNAVAILABLE_REASONS,
+].filter((w) => w.includes('_'))
 
 /** The words of internal-words.json: an array of strings, or an object with a `words` array (the same reading as web/e2e/support/copy.ts). */
 function denyList(json: string): string[] {
@@ -83,7 +126,7 @@ function denyViolations(key: string, value: string, words: string[]): string[] {
 }
 
 /** The catalogue keys a source text uses: any string literal that has the shape of a key. */
-const KEY_SHAPE = /(['"`])((?:common|auth|error|dashboard|jobs|newjob|accounts|suppressions|settings)\.[A-Za-z0-9_.]+)\1/g
+const KEY_SHAPE = /(['"`])((?:common|auth|error|dashboard|jobs|newjob|accounts|suppressions|settings|admin)\.[A-Za-z0-9_.]+)\1/g
 function usedKeys(source: string): string[] {
   // A key in a comment (an example in a doc line) is not a use.
   const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
@@ -110,7 +153,7 @@ function docErrorTable(md: string): { codes: string[]; notAllowedReasons: string
 // ---------- the catalogue ----------
 
 describe('the catalogue', () => {
-  const files = { common, auth, errors, dashboard, jobs, newjob, accounts, suppressions, settings }
+  const files = { common, auth, errors, dashboard, jobs, newjob, accounts, suppressions, settings, adminShell, adminUsers, adminCosts, adminMonitor, adminAudit, adminModules, adminBreakglass }
 
   it('merges every file without losing a key to a duplicate', () => {
     const total = Object.values(files).reduce<number>((n, f) => n + Object.keys(f).length, 0)
@@ -119,11 +162,22 @@ describe('the catalogue', () => {
   })
 
   it('keeps every key of a file under that file\'s own prefix', () => {
-    const prefix: Record<string, string> = { errors: 'error' }
+    // The admin area files all live under `admin.`; the two with a named area (users, costs) under `admin.<area>.`. The shell's one entry in the MAIN navigation is the only key outside its prefix.
+    const prefix: Record<string, string> = {
+      errors: 'error',
+      adminShell: 'admin',
+      adminUsers: 'admin.users',
+      adminCosts: 'admin.costs',
+      adminMonitor: 'admin',
+      adminAudit: 'admin',
+      adminModules: 'admin',
+      adminBreakglass: 'admin',
+    }
+    const outsideItsPrefix: Record<string, readonly string[]> = { adminShell: ['common.nav.admin'] }
     for (const [name, file] of Object.entries(files)) {
       const want = `${prefix[name] ?? name}.`
       for (const key of Object.keys(file)) {
-        expect(key.startsWith(want), `${key} in ${name}.ts`).toBe(true)
+        expect(key.startsWith(want) || (outsideItsPrefix[name] ?? []).includes(key), `${key} in ${name}.ts`).toBe(true)
       }
     }
   })
@@ -157,6 +211,29 @@ describe('the catalogue', () => {
     expect(copyViolations('k', 'Could not use {name', codeWords)).not.toEqual([])
     expect(copyViolations('k', 'Your reason was not_a_draft', [])).not.toEqual([]) // snake_case alone is enough
     expect(copyViolations('k', 'Needs {needed} credits', codeWords)).toEqual([])
+  })
+
+  it('paired control: the operator\'s wording may say module and engine, and nothing else of the internals', () => {
+    // the same sentence is refused in a customer line and accepted in an operator line
+    expect(copyViolations('jobs.x', 'The module is down', codeWords)).not.toEqual([])
+    expect(copyViolations('admin.users.x', 'The module is down', codeWords)).toEqual([])
+    expect(copyViolations('admin.modules.x', 'Enter the value as JSON', codeWords)).toEqual([])
+    expect(copyViolations('jobs.x', 'Enter the value as JSON', codeWords)).not.toEqual([])
+    expect(copyViolations('error.module_failed', 'A module could not do this', codeWords)).toEqual([])
+    expect(copyViolations('error.unknown', 'A module could not do this', codeWords)).not.toEqual([])
+    expect(copyViolations('error.validation_failed.too_long', 'The engine is slow', codeWords)).toEqual([])
+    expect(copyViolations('error.validation_failed', 'The engine is slow', codeWords)).not.toEqual([])
+    // every other rule still holds for an operator line
+    for (const bad of ['Run `npm test`', 'Could not use {name', 'It is the job_rows table', 'The cursor moved', 'Ask gotrue', 'It said audit_unavailable', 'A payload', 'A preview_stale job']) {
+      expect(copyViolations('admin.users.x', bad, codeWords), bad).not.toEqual([])
+    }
+    // what is the operator's: the admin keys and the admin codes' lines, never the shell's entry in the main navigation
+    expect(isOperatorKey('admin.costs.title')).toBe(true)
+    expect(isOperatorKey('error.conflict.busy')).toBe(true)
+    expect(isOperatorKey('error.validation_failed.vendor_must_exceed_one')).toBe(true)
+    expect(isOperatorKey('error.validation_failed')).toBe(false)
+    expect(isOperatorKey('error.busy')).toBe(false)
+    expect(isOperatorKey('common.nav.admin')).toBe(false)
   })
 })
 
@@ -286,7 +363,18 @@ describe('the error catalogue matches the API', () => {
   it('has no orphan: every error.* key belongs to a code, a reason or a documented suffix', () => {
     const codes = new Set<string>([...API_ERROR_CODES, ...CLIENT_ERROR_CODES, ...M3_BULK_ERROR_CODES, 'unknown', 'field'])
     const issues = ['required', 'out_of_range', 'malformed', 'not_found', 'conflict', 'forbidden_value']
-    const reasons = new Set<string>([...NOT_ALLOWED_REASONS, ...PREVIEW_STALE_REASONS, ...issues, 'plain', 'template', 'account'])
+    const reasons = new Set<string>([
+      ...NOT_ALLOWED_REASONS,
+      ...PREVIEW_STALE_REASONS,
+      ...CONFLICT_REASONS,
+      ...MODULE_FAILED_REASONS,
+      ...INVITE_UNAVAILABLE_REASONS,
+      ...ADMIN_VALIDATION_WHYS,
+      ...issues,
+      'plain',
+      'template',
+      'account',
+    ])
     for (const key of Object.keys(errors)) {
       const [, code, suffix] = key.split('.')
       expect(codes.has(code ?? ''), `${key}: the code`).toBe(true)
@@ -305,7 +393,7 @@ describe('the error catalogue matches the API', () => {
     expect(missingCodes, 'a code of Docs/jobs-api.md with no wording in src/copy/errors.ts').toEqual([])
     expect(missingReasons, 'a not_allowed reason of Docs/jobs-api.md with no wording in src/copy/errors.ts').toEqual([])
     // and the list in api/errors.ts is the same list
-    expect([...codes].sort()).toEqual([...API_ERROR_CODES].sort())
+    expect([...codes].sort()).toEqual([...USER_API_ERROR_CODES].sort())
   })
 
   it('paired control: a doc with a code the catalogue lacks is reported', () => {
@@ -393,5 +481,296 @@ describe('words', () => {
     expect(resultReasonText('')).toBeNull()
     expect(missingFieldNames('first_name, plan')).toEqual(['first_name', 'plan'])
     expect(missingFieldNames(null)).toEqual([])
+  })
+})
+
+// ---------- the codes of the session routes (Phase 7) ----------
+
+// The error table of Docs/session-api.md (written with the routes) has the same shape as the one of Docs/jobs-api.md, so the same reader (docErrorTable) reads it. The gate: every code of
+// that table has a line a user can read (the sign-in area's own `auth.error.<code>`, or the API's `error.<code>` for the codes both share), and the codes this app turns into a kind of its own
+// (the list below: what a sign-in page can say something specific about) are all in the document, so neither side can drift from the other.
+const SESSION_KIND_CODES = ['invalid_credentials', 'no_session', 'csrf_refused', 'weak_password', 'link_invalid', 'mfa_invalid_code', 'rate_limited', 'auth_unavailable'] as const
+
+const sessionDoc = () => readFileSync('../Docs/session-api.md', 'utf8').replace(/\r/g, '')
+const sessionLine = (code: string): string | null => maybeT(`auth.error.${code}`) ?? maybeT(`error.${code}`) ?? maybeT(`error.${code}.plain`)
+
+describe('the session codes have wording', () => {
+  it('reads the error table of Docs/session-api.md and finds a line a user can read for every code in it', () => {
+    const { codes } = docErrorTable(sessionDoc())
+    expect(codes.length).toBeGreaterThanOrEqual(10) // a gate whose subject is empty is red: the instrument must have found the table
+    const missing = codes.filter((c) => sessionLine(c) === null)
+    expect(missing, 'a code of Docs/session-api.md with no wording in src/copy/auth.ts or src/copy/errors.ts').toEqual([])
+  })
+
+  it('the codes this app turns into a kind of its own are all in the document (the document and the app say the same thing)', () => {
+    const { codes } = docErrorTable(sessionDoc())
+    for (const code of SESSION_KIND_CODES) expect(codes, code).toContain(code)
+    for (const kind of AUTH_ERROR_KINDS) {
+      if (kind === 'network' || kind === 'unknown') continue // the two the page makes itself
+      expect(SESSION_KIND_CODES as readonly string[], kind).toContain(kind)
+    }
+  })
+
+  it('paired control: a document with a code that has no wording is reported, and so is one the app has no kind for', () => {
+    const md = '| 400 | `link_invalid` | x |\n| 409 | `brand_new_session_code` | y |'
+    const { codes } = docErrorTable(md)
+    expect(codes).toEqual(['link_invalid', 'brand_new_session_code'])
+    expect(codes.filter((c) => sessionLine(c) === null)).toEqual(['brand_new_session_code'])
+    expect(codes.filter((c) => !(SESSION_KIND_CODES as readonly string[]).includes(c))).toEqual(['brand_new_session_code'])
+  })
+
+  it('has a line in the sign-in area for every code that has a kind, and the client turns the code into that kind', () => {
+    for (const code of SESSION_KIND_CODES) {
+      const line = maybeT(`auth.error.${code}`)
+      expect(line, code).not.toBeNull()
+      expect(line, code).not.toBe('')
+      const status = code === 'csrf_refused' ? 403 : code === 'rate_limited' ? 429 : code === 'auth_unavailable' ? 503 : code === 'no_session' || code === 'invalid_credentials' ? 401 : 400
+      const kind = classifyAuthFailure(status, { error: { code, message: 'x', request_id: 'r' } })
+      expect(kind, code).toBe(code)
+      expect(t(authErrorKey(kind)), code).toBe(line)
+    }
+  })
+
+  it('every kind the client can raise has its own line, and no two kinds share one (each says its own thing)', () => {
+    const lines = AUTH_ERROR_KINDS.map((kind) => t(authErrorKey(kind)))
+    expect(lines.every((l) => l.trim() !== '')).toBe(true)
+    expect(new Set(lines).size).toBe(AUTH_ERROR_KINDS.length)
+  })
+
+  it('paired control: a code that is not in the list is "unknown" to the client, and the line of an unknown kind says nothing of the code', () => {
+    expect(classifyAuthFailure(400, { error: { code: 'brand_new_session_code', message: 'x', request_id: 'r' } })).toBe('unknown')
+    expect(t(authErrorKey('unknown'))).not.toMatch(/brand|code/i)
+  })
+
+  it('no sign-in line shows a code, a word of the sign-in service or a word of the internals of the platform', () => {
+    const found = Object.entries(catalogue)
+      .filter(([key]) => key.startsWith('auth.'))
+      .flatMap(([key, value]) => copyViolations(key, value, codeWords))
+    expect(found).toEqual([])
+  })
+})
+
+// ---------- the codes of the admin API (Phase 7) ----------
+
+// The error table of Docs/admin-api.md has the same shape as the others, so the same reader (docErrorTable) reads it. The gate: every code of that table has an operator line (error.<code>), the list of
+// codes the admin API alone sends (api/errors.ts ADMIN_ONLY_ERROR_CODES) is exactly what that table has beyond the user API's, and every closed word the app has a line for is a word the documents or the
+// code know (so a misspelt word cannot sit unused while the screen shows the general line).
+const adminDoc = () => readFileSync('../Docs/admin-api.md', 'utf8').replace(/\r/g, '')
+const userDoc = () => readFileSync('../Docs/jobs-api.md', 'utf8').replace(/\r/g, '')
+
+/** Every word between backticks in a document (a closed word is always written so). */
+function backtickedWords(md: string): Set<string> {
+  return new Set([...md.matchAll(/`([a-z][a-z0-9_]*)`/g)].map((m) => m[1] as string))
+}
+
+// The closed words that no document names (the admin store's own `Invalid(field, why)` words, found in internal/admin and internal/adminapi): each is listed here, and the test below fails when a document
+// learns one of them (the entry must then go), so this list can only shrink.
+const ONLY_IN_THE_CODE = ['must_be_m1_or_m2', 'not_a_time', 'too_long', 'not_after_from']
+
+/** A line of the catalogue for a key, with every variable a line may take, as a screen would have it. */
+const fullVars = { module: 'Module 2', available: 5, needed: 9, shortfall: 4, limit: 3 }
+const lineFor = (key: string): string | null => maybeT(key, fullVars) ?? maybeT(`${key}.plain`, fullVars)
+
+describe('the admin codes have wording', () => {
+  it('reads the error table of Docs/admin-api.md and finds an operator line for every code in it', () => {
+    const { codes } = docErrorTable(adminDoc())
+    expect(codes.length).toBeGreaterThanOrEqual(15) // a gate whose subject is empty is red: the instrument must have found the table
+    const missing = codes.filter((c) => maybeT(`error.${c}`) === null && maybeT(`error.${c}.plain`) === null)
+    expect(missing, 'a code of Docs/admin-api.md with no wording in src/copy/errors.ts').toEqual([])
+    const unknown = codes.filter((c) => !(API_ERROR_CODES as readonly string[]).includes(c))
+    expect(unknown, 'a code of Docs/admin-api.md that api/errors.ts does not list').toEqual([])
+  })
+
+  it('lists as admin-only exactly the codes the admin table has beyond the user API table', () => {
+    const admin = docErrorTable(adminDoc()).codes
+    const user = docErrorTable(userDoc()).codes
+    const beyond = admin.filter((c) => !user.includes(c))
+    expect(beyond.length).toBeGreaterThanOrEqual(8)
+    expect([...beyond].sort()).toEqual([...ADMIN_ONLY_ERROR_CODES].sort())
+    // the whole list is the two tables together, and nothing else
+    expect([...new Set([...admin, ...user])].sort()).toEqual([...API_ERROR_CODES].sort())
+  })
+
+  it('paired control: a table with a code the catalogue lacks, or one the list lacks, is reported', () => {
+    const md = '| 403 | `forbidden` | x |\n| 409 | `brand_new_admin_code` | y |'
+    const { codes } = docErrorTable(md)
+    expect(codes).toEqual(['forbidden', 'brand_new_admin_code'])
+    expect(codes.filter((c) => maybeT(`error.${c}`) === null)).toEqual(['brand_new_admin_code'])
+    expect(codes.filter((c) => !(API_ERROR_CODES as readonly string[]).includes(c))).toEqual(['brand_new_admin_code'])
+    // an admin table that has a code beyond the user table's that the list does not hold is not equal to the list
+    expect([...codes].sort()).not.toEqual([...ADMIN_ONLY_ERROR_CODES].sort())
+  })
+
+  it('has one line for each admin code and no two codes say the same thing', () => {
+    const codes = [...ADMIN_ONLY_ERROR_CODES, 'impersonation_invalid', 'impersonation_read_only', 'audit_unavailable']
+    const lines = codes.map((c) => {
+      const line = maybeT(`error.${c}`)
+      expect(line, c).not.toBeNull()
+      return line
+    })
+    expect(new Set(lines).size).toBe(codes.length)
+    // every one is a sentence an operator can act on: it ends with a full stop and says more than a few words
+    for (const [i, line] of lines.entries()) {
+      expect(line, codes[i]).toMatch(/\.$/)
+      expect((line ?? '').split(' ').length, codes[i]).toBeGreaterThanOrEqual(6)
+    }
+  })
+
+  it('has a line for every closed word of the admin API, and each word says its own thing', () => {
+    const own: Record<string, readonly string[]> = {
+      conflict: CONFLICT_REASONS,
+      module_failed: MODULE_FAILED_REASONS,
+      invite_unavailable: INVITE_UNAVAILABLE_REASONS,
+    }
+    for (const [code, words] of Object.entries(own)) {
+      const lines = words.map((w) => {
+        const line = lineFor(`error.${code}.${w}`)
+        expect(line, `${code}.${w}`).not.toBeNull()
+        return line
+      })
+      expect(new Set(lines).size, code).toBe(words.length)
+    }
+    const whys = ADMIN_VALIDATION_WHYS.map((w) => {
+      const line = maybeT(`error.validation_failed.${w}`)
+      expect(line, w).not.toBeNull()
+      return line
+    })
+    expect(new Set(whys).size).toBe(ADMIN_VALIDATION_WHYS.length)
+  })
+
+  it('puts a line under a code only for one of that code\'s own closed words', () => {
+    const own: Record<string, readonly string[]> = {
+      not_allowed: NOT_ALLOWED_REASONS,
+      preview_stale: PREVIEW_STALE_REASONS,
+      conflict: CONFLICT_REASONS,
+      module_failed: MODULE_FAILED_REASONS,
+      invite_unavailable: INVITE_UNAVAILABLE_REASONS,
+      validation_failed: [...ADMIN_VALIDATION_WHYS, 'template', 'account'],
+    }
+    // the codes errorText reads a closed `reason` for are exactly the ones listed here (validation_failed reads `why`)
+    expect(Object.keys(own).filter((c) => c !== 'validation_failed').sort()).toEqual([...CLOSED_REASON_CODES].sort())
+    let checked = 0
+    for (const key of Object.keys(errors)) {
+      const [, code, suffix] = key.split('.')
+      const words = own[code ?? '']
+      if (words === undefined || suffix === undefined || suffix === 'plain') continue
+      checked++
+      expect(words, `${key}: not one of the words of ${code}`).toContain(suffix)
+    }
+    expect(checked).toBeGreaterThanOrEqual(40)
+    // paired control: the check does find a line under the wrong code
+    expect((MODULE_FAILED_REASONS as readonly string[]).includes('busy')).toBe(false)
+    expect((CONFLICT_REASONS as readonly string[]).includes('busy')).toBe(true)
+  })
+
+  it('every closed word is a word the documents or the code know, and the code-only list names the words no document has', () => {
+    const doc = new Set([...backtickedWords(adminDoc()), ...backtickedWords(userDoc())])
+    const words: string[] = [...CONFLICT_REASONS, ...MODULE_FAILED_REASONS, ...INVITE_UNAVAILABLE_REASONS, ...ADMIN_VALIDATION_WHYS]
+    expect(words.length).toBeGreaterThanOrEqual(30)
+    expect(doc.size).toBeGreaterThan(100) // the instrument must have read the documents
+    const unknown = words.filter((w) => !doc.has(w) && !ONLY_IN_THE_CODE.includes(w))
+    expect(unknown, 'a closed word that no document names and the code-only list does not excuse: a typo, or a doc row missing').toEqual([])
+    const stale = ONLY_IN_THE_CODE.filter((w) => doc.has(w) || !words.includes(w))
+    expect(stale, 'an entry of the code-only list that a document names now, or that is no closed word any more: remove it').toEqual([])
+  })
+
+  it('paired control: a misspelt closed word is not a word of the documents', () => {
+    const doc = new Set([...backtickedWords(adminDoc()), ...backtickedWords(userDoc())])
+    expect(doc.has('vendor_must_exceed_one')).toBe(true)
+    expect(doc.has('vendor_must_exceed_on')).toBe(false)
+    expect(doc.has('login_created_account_not_saved')).toBe(true)
+  })
+
+  it('the modules a line may name are the three of the platform', () => {
+    expect([...MODULE_IDS]).toEqual(['m1', 'm2', 'm3'])
+  })
+
+  it('no operator line shows a code, a snake_case token, a backtick or a stray brace, and the deny-list holds for all of them', () => {
+    const operator = Object.entries(catalogue).filter(([key]) => isOperatorKey(key))
+    expect(operator.length).toBeGreaterThanOrEqual(40)
+    expect(operator.flatMap(([k, v]) => copyViolations(k, v, codeWords))).toEqual([])
+    const words = denyList(readFileSync('src/copy/internal-words.json', 'utf8'))
+    expect(operator.flatMap(([k, v]) => denyViolations(k, v, words))).toEqual([])
+  })
+})
+
+describe('errorText for the admin API', () => {
+  it('reads details.field and details.why onto the error, and only when they are strings', () => {
+    const err = apiError('validation_failed', { field: 'cost', why: 'vendor_must_exceed_one' }, 400)
+    expect(err.field).toBe('cost')
+    expect(err.why).toBe('vendor_must_exceed_one')
+    const odd = apiError('validation_failed', { field: 3, why: { a: 1 } }, 400)
+    expect(odd.field).toBeUndefined()
+    expect(odd.why).toBeUndefined()
+  })
+
+  it('says why a field was refused when the word is one of the closed list, and says the general thing for any other word', () => {
+    const vendor = errorText(apiError('validation_failed', { field: 'cost', why: 'vendor_must_exceed_one' }, 400))
+    expect(vendor).toBe(t('error.validation_failed.vendor_must_exceed_one'))
+    expect(vendor).toContain('more than 1 credit')
+    const future = errorText(apiError('validation_failed', { field: 'until', why: 'not_in_the_future' }, 400))
+    expect(future).not.toBe(vendor)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const other = errorText(apiError('validation_failed', { field: 'cost', why: 'a_brand_new_word' }, 400))
+    expect(other).toBe(t('error.validation_failed'))
+    expect(other).not.toContain('brand')
+    expect(warn).not.toHaveBeenCalled() // a why that is not listed is the general line, not a mistake
+    // the template refusal keeps winning over a why
+    expect(errorText(apiError('validation_failed', { part: 'html', line: 1, column: 2, why: 'invalid' }, 400))).toContain('line 1')
+  })
+
+  it('names the module of a module failure, in the words of its closed reason, and never the module\'s text', () => {
+    const timeout = errorText(apiError('module_failed', { module: 'm2', reason: 'timeout' }, 502))
+    expect(timeout).toContain('Module 2')
+    expect(timeout).toBe(t('error.module_failed.timeout', { module: 'Module 2' }))
+    const refused = errorText(apiError('module_failed', { module: 'm3', reason: 'refused' }, 502))
+    expect(refused).toContain('Module 3')
+    expect(refused).not.toBe(errorText(apiError('module_failed', { module: 'm3', reason: 'timeout' }, 502)))
+    // a module this app does not know, or none, or a reason it has no line for: the code's own line, no brace, no invented name
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const details of [{ module: 'm9', reason: 'timeout' }, { reason: 'timeout' }, { module: 'm1', reason: 'a_new_reason' }, undefined]) {
+      const text = errorText(apiError('module_failed', details, 502))
+      expect(text, JSON.stringify(details)).not.toMatch(/[{}]/)
+      expect(text).not.toContain('m9')
+      expect(text, JSON.stringify(details)).toBe(t('error.module_failed'))
+    }
+    warn.mockRestore()
+    const body = JSON.stringify({ error: { code: 'module_failed', message: 'LEAK-the-modules-sentence', request_id: 'req_1', details: { module: 'm1', reason: 'LEAK-reason' } } })
+    expect(errorText(apiErrorFromResponse(502, body, null))).not.toContain('LEAK')
+  })
+
+  it('puts the credits of a refused adjustment in the line, and says the plain thing without them', () => {
+    const withNumbers = errorText(apiError('conflict', { reason: 'insufficient_credits', available: 1200, needed: 15000, shortfall: 13800 }))
+    expect(withNumbers).toContain('1,200')
+    expect(withNumbers).toContain('15,000')
+    const plain = errorText(apiError('conflict', { reason: 'insufficient_credits' }))
+    expect(plain).toBe(t('error.conflict.insufficient_credits.plain'))
+    expect(plain).not.toMatch(/\{|\d/)
+    expect(errorText(apiError('conflict', { reason: 'busy' }))).toBe(t('error.conflict.busy'))
+  })
+
+  it('says the general thing for a conflict with no reason or an unknown one, and that it covers disabling yourself', () => {
+    expect(errorText(apiError('conflict'))).toBe(t('error.conflict'))
+    expect(t('error.conflict')).toContain('your own account')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(errorText(apiError('conflict', { reason: 'a_brand_new_reason' }))).toBe(t('error.conflict'))
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('a_brand_new_reason'))
+  })
+
+  it('tells an invitation that was sent but not saved from invitations that are not set up', () => {
+    const notSaved = errorText(apiError('invite_unavailable', { reason: 'login_created_account_not_saved' }, 503))
+    const off = errorText(apiError('invite_unavailable', undefined, 503))
+    expect(notSaved).not.toBe(off)
+    expect(notSaved).toContain('Do not invite the address again')
+    expect(off).toContain('nothing was sent')
+  })
+
+  it('every admin code gets its own operator line, never the generic one, and never the server\'s text', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {}) // a reason the app has no line for is logged, and the code's own line is shown
+    for (const code of [...ADMIN_ONLY_ERROR_CODES, 'impersonation_invalid', 'impersonation_read_only', 'audit_unavailable']) {
+      const text = errorText(apiError(code, { reason: 'LEAK' }))
+      expect(text, code).not.toBe(t('error.unknown'))
+      expect(text, code).not.toContain('LEAK')
+    }
   })
 })

@@ -8,7 +8,9 @@
 //   - Bodies: JSON for objects and arrays; `text/csv` for a string with { contentType: 'text/csv' }; a File or Blob is sent as it is, so the browser streams
 //     it from disk (the CSV upload) and never holds the whole list in memory.
 //   - Every error is an ApiError; its `message` is the code, never the server's sentence. An aborted request throws the browser's AbortError.
-//   - Signing out aborts every request in flight.
+//   - Signing out aborts every request in flight, and ends an impersonation (below).
+//   - While an admin is looking at the app as a user (an impersonation, Docs/phase-7-spec.md decision 12) every call carries the header X-Impersonation (the id) next to the admin's own
+//     Bearer token. The id is module state set by setImpersonation (the admin screens call it); it is in memory only, and a wiped session forgets it.
 import { session as defaultSession, type RefreshOutcome } from '../auth/session.ts'
 import { ApiError, apiErrorFromResponse, isAbortError } from './errors.ts'
 import { reportApiAnswered, reportNetworkFailure } from './connectivity.ts'
@@ -58,6 +60,18 @@ export interface ApiDeps {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
   /** where the API lives; default is the page's own origin (the platform serves the app and the API from one origin) */
   baseUrl?: string
+}
+
+let impersonation: string | null = null
+
+/** Start (an id) or end (null) sending the header X-Impersonation on every call of the client. Memory only: a reload ends it, and so does anything that wipes the session. */
+export function setImpersonation(id: string | null): void {
+  impersonation = id === null || id === '' ? null : id
+}
+
+/** The id sent as X-Impersonation, or null when none is active. */
+export function getImpersonation(): string | null {
+  return impersonation
 }
 
 const MAX_BUSY_RETRIES = 2
@@ -111,7 +125,10 @@ export function createApi(deps: ApiDeps): ApiClient {
   const sleep = deps.sleep ?? defaultSleep
   const baseUrl = deps.baseUrl ?? ''
   const inflight = new Set<AbortController>()
-  session.onCleared(() => abortAll())
+  session.onCleared(() => {
+    abortAll()
+    setImpersonation(null)
+  })
 
   function abortAll(): void {
     for (const c of [...inflight]) c.abort()
@@ -135,6 +152,7 @@ export function createApi(deps: ApiDeps): ApiClient {
         const headers: Record<string, string> = { Accept: accept, ...options.headers }
         if (encoded.contentType !== undefined) headers['Content-Type'] = encoded.contentType
         if (options.idempotencyKey !== undefined) headers['Idempotency-Key'] = options.idempotencyKey
+        if (impersonation !== null) headers['X-Impersonation'] = impersonation
         const token = authed ? session.getAccessToken() : null
         if (token !== null) headers['Authorization'] = `Bearer ${token}`
 

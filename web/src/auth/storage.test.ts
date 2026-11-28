@@ -3,7 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installPageshowGuard } from './lifecycle.ts'
 import { createSession } from './session.ts'
-import { fakeGoTrue, fakeJwt } from '../test/helpers.tsx'
+import { AuthError, createSessionClient } from './sessionClient.ts'
+import { fakeClient, fakeJwt } from '../test/helpers.tsx'
 
 /** Spies on every way a page can keep something: Web Storage (local and session), cookies, IndexedDB. */
 function watchStorage() {
@@ -40,15 +41,21 @@ afterEach(() => {
 })
 
 describe('no storage', () => {
-  it('a session goes through its whole life (sign in, refresh, invite, set password, sign out) and nothing is written anywhere', async () => {
-    const gotrue = fakeGoTrue({
-      signInWithPassword: vi.fn(async () => ({ accessToken: SECRET_ACCESS, refreshToken: SECRET_REFRESH, expiresIn: 3600 })),
-      refresh: vi.fn(async () => ({ accessToken: SECRET_ACCESS, refreshToken: `${SECRET_REFRESH}-2`, expiresIn: 3600 })),
+  it('a session goes through its whole life (boot, sign in, refresh, second step, password, sign out, invite, set password) and nothing is written anywhere', async () => {
+    const grant = { accessToken: SECRET_ACCESS, expiresIn: 3600, aal: 'aal1' as const, factors: [] }
+    const client = fakeClient({
+      login: vi.fn(async () => grant),
+      refresh: vi.fn(async () => grant),
+      setPassword: vi.fn(async () => grant),
+      mfaVerify: vi.fn(async () => ({ ...grant, aal: 'aal2' as const })),
     })
-    const session = createSession()
-    session.configure(gotrue)
+    const session = createSession({ client })
+    await session.boot()
     await session.signIn('a@b.test', 'pw')
     await session.refresh()
+    await session.enrollMfa()
+    await session.verifyMfa('factor-1', '123456')
+    await session.changePassword('a brand new long password')
     await session.signOut()
     session.adopt({ accessToken: SECRET_ACCESS, refreshToken: SECRET_REFRESH, expiresIn: 3600 }, 'invite')
     await session.setPassword('a brand new long password')
@@ -58,6 +65,44 @@ describe('no storage', () => {
     expect(localStorage.length).toBe(0)
     expect(sessionStorage.length).toBe(0)
     expect(JSON.stringify(localStorage) + JSON.stringify(sessionStorage)).not.toContain('SECRET')
+  })
+
+  it('a sign out the platform never confirmed, and "Sign out again", write nothing either: the notice lives in memory, no marker is kept for a reload to find', async () => {
+    const grant = { accessToken: SECRET_ACCESS, expiresIn: 3600, aal: 'aal1' as const, factors: [] }
+    const logout = vi.fn<() => Promise<void>>(async () => {
+      throw new AuthError('network', 0)
+    })
+    const session = createSession({ client: fakeClient({ login: vi.fn(async () => grant), logout }), signOutRetryMs: 0 })
+    await session.signIn('a@b.test', 'pw')
+    await session.signOut()
+    expect(logout).toHaveBeenCalledTimes(2) // the ask and the one retry
+    expect(session.getSnapshot().endedBecause).toBe('signout_unconfirmed') // the control: the path under test really ran
+    expect(await session.signOutAgain()).toBe(false)
+    logout.mockImplementationOnce(async () => {})
+    expect(await session.signOutAgain()).toBe(true)
+    expect(session.getSnapshot().endedBecause).toBeNull()
+    session.clear()
+
+    expect(watch.seen).toEqual([])
+    expect(localStorage.length).toBe(0)
+    expect(sessionStorage.length).toBe(0)
+    expect(document.cookie).toBe('')
+  })
+
+  it('the same, with the real client over a stubbed network: the answers are read and kept in memory, and the page writes no cookie (the refresh cookie is the platform\'s: httpOnly)', async () => {
+    const answers = [
+      { access_token: SECRET_ACCESS, expires_in: 3600, aal: 'aal1', factors: [] },
+      { access_token: SECRET_ACCESS, expires_in: 3600, aal: 'aal2', factors: [{ id: 'f1', type: 'totp', status: 'verified' }] },
+    ]
+    const net = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify(answers.shift() ?? {}), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    const session = createSession({ client: createSessionClient(net as unknown as typeof fetch) })
+    await session.boot()
+    await session.verifyMfa('f1', '123456')
+    expect(session.getAccessToken()).toBe(SECRET_ACCESS) // control: the secret really was in memory, so the checks below can see it
+    expect(session.getSnapshot()).toMatchObject({ status: 'signed-in', aal: 'aal2' })
+    session.clear()
+    expect(watch.seen).toEqual([])
+    expect(localStorage.length + sessionStorage.length).toBe(0)
   })
 
   it('paired control: the same watch DOES see a token written by a store that leaks, in each of the places', () => {
@@ -140,8 +185,7 @@ describe('the back-forward cache', () => {
   })
 
   it('with a real session: the tokens are gone after the restore', async () => {
-    const session = createSession()
-    session.configure(fakeGoTrue())
+    const session = createSession({ client: fakeClient() })
     await session.signIn('a@b.test', 'pw')
     const stop = installPageshowGuard(session)
     window.dispatchEvent(pageshow(true))

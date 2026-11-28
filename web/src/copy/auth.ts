@@ -1,5 +1,6 @@
 // Copy of the sign-in area: sign in, forgot password, and the page that sets a password from an invitation or a reset link.
-// Every sign-in service failure becomes one of the 'auth.error.*' lines (src/auth/errors.ts); the service's own text is never shown.
+// Every sign-in failure becomes one of the 'auth.error.*' lines (src/auth/errors.ts): one per code of the platform's session routes (Docs/phase-7-spec.md, "Session"), and
+// the two the page makes itself (network, unknown). The platform's own sentence and the sign-in service's text are never shown.
 import type { AreaCopy } from './types.ts'
 
 export const auth = {
@@ -40,16 +41,40 @@ export const auth = {
   'auth.notice.sessionEnded': 'Your session ended. Sign in again to continue.',
   'auth.notice.linkExpired':
     'That link has expired or was already used. Sign in, or choose Forgot your password to get a new link.',
+  'auth.notice.signOutUnconfirmed':
+    'We could not confirm that you were signed out on this device. Someone using this browser may still be signed in. Connect to the internet and sign out again.',
+  'auth.signOutAgain.button': 'Sign out again',
+  'auth.signOutAgain.working': 'Signing out',
+  'auth.signOutAgain.failed': 'We still could not confirm it. Check your connection and try again.',
 
   'auth.error.invalid_credentials': 'That email address and password do not match. Check them and try again.',
-  'auth.error.email_not_confirmed':
-    'This account is not active yet. Open the invitation email we sent you, or ask for a new one.',
-  'auth.error.account_disabled': 'This account cannot sign in. Contact support.',
-  'auth.error.rate_limited': 'Too many attempts. Wait a few minutes and try again.',
+  'auth.error.no_session': 'Your session ended. Sign in again to continue.',
+  'auth.error.csrf_refused': 'We could not confirm that request came from this page. Reload the page and try again.',
   'auth.error.weak_password': 'That password is too easy to guess. Choose a longer one that you do not use anywhere else.',
-  'auth.error.same_password': 'Choose a password that is different from your current one.',
-  'auth.error.session_ended': 'This link has expired or was already used. Ask for a new one with Forgot your password.',
-  'auth.error.unavailable': 'The sign-in service is not answering. Try again in a minute.',
+  'auth.error.link_invalid': 'This link has expired or was already used. Ask for a new one with Forgot your password.',
+  'auth.error.mfa_invalid_code': 'That code is not right. Enter the 6 digits your authenticator app shows now.',
+  'auth.error.rate_limited': 'Too many attempts. Wait a few minutes and try again.',
+  'auth.error.auth_unavailable': 'The sign-in service is not answering. Try again in a minute.',
   'auth.error.network': 'We could not reach the sign-in service. Check your connection and try again.',
   'auth.error.unknown': 'We could not sign you in. Try again in a moment.',
+
+  // ---- the second step: a code from an authenticator app (pages/auth/MfaGate.tsx) ----
+  'auth.mfa.reason.admin': 'The admin area asks for a second step. Use the code of your authenticator app, in addition to your password.',
+  'auth.mfa.reason.fresh': 'This action asks for a fresh code, even if you entered one earlier. Use the code your authenticator app shows now.',
+  'auth.mfa.enroll.title': 'Set up the second step',
+  'auth.mfa.enroll.intro':
+    'Scan the picture with an authenticator app on your phone, then enter the 6 digits it shows. You will need the app each time you sign in to do this.',
+  'auth.mfa.enroll.preparing': 'Preparing the second step',
+  'auth.mfa.enroll.qrAlt': 'The picture to scan with your authenticator app',
+  'auth.mfa.enroll.secretLabel': 'Or type this key into your app',
+  'auth.mfa.enroll.secretHint': 'Keep this key private. Anyone who has it can make codes for your account.',
+  'auth.mfa.enroll.submit': 'Turn on the second step',
+  'auth.mfa.enroll.working': 'Checking the code',
+  'auth.mfa.enroll.failed': 'We could not prepare the second step. Try again in a moment.',
+  'auth.mfa.verify.title': 'Enter your code',
+  'auth.mfa.verify.submit': 'Confirm the code',
+  'auth.mfa.verify.working': 'Checking the code',
+  'auth.mfa.code.label': 'Code from your authenticator app',
+  'auth.mfa.code.hint': '6 digits. The app shows a new one every 30 seconds.',
+  'auth.mfa.code.missing': 'Enter the 6 digits from your authenticator app.',
 } as const satisfies AreaCopy<'auth'>

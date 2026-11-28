@@ -40,3 +40,8 @@ func (a accountSource) Entitlement(ctx context.Context, userID string) (entitlem
 func (a accountSource) M3Sync(ctx context.Context, userID string) (entitlements.SyncState, error) {
 	return a.ents.Sync(ctx, userID)
 }
+
+// IsAdmin (Phase 7) is answered by the same resolver that reads the address: an active row of platform.admins for the platform user. It only shows the web app whether to offer the admin area.
+func (a accountSource) IsAdmin(ctx context.Context, userID string) (bool, error) {
+	return a.tenants.IsAdmin(ctx, userID)
+}

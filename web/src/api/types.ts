@@ -256,6 +256,8 @@ export interface UserSettings {
 /** `GET /v1/me` */
 export interface Me {
   email: string
+  /** Phase 7: true for a user who is a platform admin. Optional on purpose: a service that does not send it (an older one) means false (auth/useAdmin.ts). */
+  is_admin?: boolean
 }
 
 export interface ModuleBalance {
@@ -484,14 +486,8 @@ export interface M3RemoveResponse {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
-// The service's own config document and the error envelope
+// The error envelope
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
-
-/** `GET /config.json`: public values only (the Supabase URL and the public anon key). */
-export interface AppConfig {
-  supabase_url: string
-  anon_key: string
-}
 
 /** The error envelope as sent: `message` is for developers and is never read by the app (api/errors.ts). */
 export interface ApiErrorEnvelope {

@@ -125,6 +125,8 @@ var chainRelations = map[string][]string{
 	"0021": {},
 	// platform_0022 adds the history of the removals of a user's suppressions (one table, written by a trigger of platform.suppressions), the trigger and its function, the index of the list's paging and one grant (DELETE on platform.suppressions to platform_app)
 	"0022": {"suppression_removals"},
+	// platform_0023 adds the impersonations of an administrator (one table, one open row per admin), its guard triggers and the function that closes an expired row and writes its end audit row
+	"0023": {"impersonations"},
 }
 
 // relationsThrough is the sorted union of what the listed versions add.
@@ -165,6 +167,10 @@ func downStepBefore(t *testing.T, c *pgx.Conn, v string) {
 	t.Helper()
 	when := "before down " + v
 	switch v {
+	case "0023":
+		requireRelations(t, c, relationsThrough("0000", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023"), when)
+		impersonationObjects(t, c, true, when)
+		suppressionRemovalObjects(t, c, true, when) // the migration below is whole
 	case "0022":
 		requireRelations(t, c, relationsThrough("0000", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022"), when)
 		suppressionRemovalObjects(t, c, true, when)
@@ -267,6 +273,13 @@ func downStepAfter(t *testing.T, c *pgx.Conn, v string) {
 	t.Helper()
 	when := "after down " + v
 	switch v {
+	case "0023":
+		// the impersonations table, its guard triggers and functions and the closing function are gone; everything of 0022 and below is untouched
+		requireRelations(t, c, relationsThrough("0000", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022"), when)
+		impersonationObjects(t, c, false, when)
+		suppressionRemovalObjects(t, c, true, when)
+		retentionTemplateObjects(t, c, true, when)
+		userSettingsObjects(t, c, true, when)
 	case "0022":
 		// the history table, its trigger and function, the paging index and the grant are gone and the table's comment is platform_0009's again; everything of 0021 and below is untouched
 		requireRelations(t, c, relationsThrough("0000", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021"), when)
@@ -1195,7 +1208,7 @@ func TestRunnerLifecycle(t *testing.T) {
 
 	// The executable expectation of the migration chain. scripts/check-migrations.sh reads this literal and fails when the
 	// newest migration is not named in it, so a migration cannot be added without extending this test.
-	wantChain := []string{"0000", "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022"}
+	wantChain := []string{"0000", "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023"}
 
 	dir := repoMigrationsDir(t)
 	if onDisk := chainOnDisk(t, dir); !sameStrings(onDisk, wantChain) {

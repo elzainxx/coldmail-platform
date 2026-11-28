@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RefreshOutcome } from '../auth/session.ts'
 import { getConnectivity, resetConnectivity } from './connectivity.ts'
-import { buildUrl, createApi, type ApiSession, type FetchLike } from './client.ts'
+import { buildUrl, createApi, getImpersonation, setImpersonation, type ApiSession, type FetchLike } from './client.ts'
 import { ApiError, isAbortError } from './errors.ts'
 
 function envelope(code: string, details?: Record<string, unknown>) {
@@ -45,9 +45,11 @@ function headerOf(init: RequestInit | undefined, name: string): string | undefin
 
 beforeEach(() => {
   resetConnectivity()
+  setImpersonation(null)
 })
 afterEach(() => {
   vi.unstubAllGlobals()
+  setImpersonation(null)
 })
 
 describe('buildUrl', () => {
@@ -361,5 +363,69 @@ describe('aborting', () => {
     await Promise.resolve()
     expect(settled).toBe(false)
     api.abortAll() // clean up
+  })
+})
+
+describe('impersonation (an admin looking at the app as a user, read only)', () => {
+  it('sends X-Impersonation with the id, next to the bearer token of the admin, on every call while one is active', async () => {
+    const fetch = vi.fn<FetchLike>(async () => json({ ok: 1 }))
+    const api = createApi({ session: fakeSession('admin-token'), fetch })
+    setImpersonation('imp_123')
+    expect(getImpersonation()).toBe('imp_123')
+    await api.get('/v1/jobs')
+    await api.post('/v1/jobs', { a: 1 })
+    await api.getText('/v1/jobs/x/results.csv')
+    expect(fetch).toHaveBeenCalledTimes(3)
+    for (const [, init] of fetch.mock.calls) {
+      expect(headerOf(init, 'X-Impersonation')).toBe('imp_123')
+      expect(headerOf(init, 'Authorization')).toBe('Bearer admin-token')
+    }
+  })
+
+  it('paired control: with none set the header is NOT sent; setting then clearing it stops it at once', async () => {
+    const fetch = vi.fn<FetchLike>(async () => json({ ok: 1 }))
+    const api = createApi({ session: fakeSession(), fetch })
+    expect(getImpersonation()).toBeNull()
+    await api.get('/v1/jobs')
+    expect(headerOf(fetch.mock.calls[0]![1], 'X-Impersonation')).toBeUndefined()
+    setImpersonation('imp_123')
+    await api.get('/v1/jobs')
+    expect(headerOf(fetch.mock.calls[1]![1], 'X-Impersonation')).toBe('imp_123')
+    setImpersonation(null)
+    expect(getImpersonation()).toBeNull()
+    await api.get('/v1/jobs')
+    expect(headerOf(fetch.mock.calls[2]![1], 'X-Impersonation')).toBeUndefined()
+  })
+
+  it('an empty id is no impersonation (an empty header would mean something to nobody)', async () => {
+    const fetch = vi.fn<FetchLike>(async () => json({ ok: 1 }))
+    setImpersonation('')
+    expect(getImpersonation()).toBeNull()
+    await createApi({ session: fakeSession(), fetch }).get('/v1/jobs')
+    expect(headerOf(fetch.mock.calls[0]![1], 'X-Impersonation')).toBeUndefined()
+  })
+
+  it('the retry after a silent refresh carries it too (the same request, a new token)', async () => {
+    const fetch = vi.fn<FetchLike>()
+    fetch.mockResolvedValueOnce(json(envelope('unauthenticated'), 401))
+    fetch.mockResolvedValueOnce(json({ ok: 1 }))
+    setImpersonation('imp_9')
+    await createApi({ session: fakeSession('old', 'refreshed', 'new'), fetch }).get('/v1/me')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(headerOf(fetch.mock.calls[0]![1], 'X-Impersonation')).toBe('imp_9')
+    expect(headerOf(fetch.mock.calls[1]![1], 'X-Impersonation')).toBe('imp_9')
+    expect(headerOf(fetch.mock.calls[1]![1], 'Authorization')).toBe('Bearer new')
+  })
+
+  it('wiping the session (sign out, a refused refresh, the back-forward cache) ends an impersonation: it is memory of this session only', async () => {
+    const session = fakeSession()
+    const fetch = vi.fn<FetchLike>(async () => json({ ok: 1 }))
+    const api = createApi({ session, fetch })
+    setImpersonation('imp_123')
+    expect(session.clearedListeners).toHaveLength(1)
+    session.clearedListeners[0]?.()
+    expect(getImpersonation()).toBeNull()
+    await api.get('/v1/jobs')
+    expect(headerOf(fetch.mock.calls[0]![1], 'X-Impersonation')).toBeUndefined()
   })
 })

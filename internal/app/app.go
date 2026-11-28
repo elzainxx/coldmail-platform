@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/coldmail-platform/platform/internal/adminapi"
 	"github.com/coldmail-platform/platform/internal/config"
 	"github.com/coldmail-platform/platform/internal/dsnscrub"
 	"github.com/coldmail-platform/platform/internal/entitlements"
@@ -102,6 +103,17 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 	}
 	defer closeWeb()
 
+	// The sign-in client and the session routes (Phase 7 C1, session.go): the browser never talks to GoTrue, the platform does, server to server. The routes are mounted only when the app is served; the
+	// client (nil without PLATFORM_GOTRUE_URL) is also what the admin API's invitation uses (`gt` is its admin.Inviter). Built here, before the pool, so that nothing is opened for a service that cannot start.
+	gt, err := gotrueClient(cfg)
+	if err != nil {
+		return err
+	}
+	sess, err := newSessionService(cfg, gt, web != nil, log)
+	if err != nil {
+		return err
+	}
+
 	m3, err := newSuspender(cfg)
 	if err != nil {
 		return err
@@ -142,6 +154,17 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 		return err
 	}
 
+	// The admin console (Phase 7, admin.go): built over the same stores, after the engine and the entitlement service it reports on.
+	adm, err := newAdminAPI(deps, cfg, gt, ent, eng, log)
+	if err != nil {
+		return err
+	}
+	var adminAPI *adminapi.API
+	if adm != nil {
+		adminAPI = adm.API
+		defer adm.Mods.Close()
+	}
+
 	var draining atomic.Bool
 	handler := httpapi.NewHandler(httpapi.Deps{
 		Logger:       log,
@@ -149,8 +172,8 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 		Draining:     draining.Load,
 		ReadyTimeout: cfg.ReadyzTimeout,
 		Now:          time.Now,
-		Mount:        deps.mount(), // the job API's routes, or nil: then every one of them is the catch-all's 404
-		Web:          web,          // the built web app, or nil: then every path no route took is the catch-all's 404
+		Mount:        withAdmin(withSession(deps.mount(), sess), adminAPI), // the job API's routes (or nil: then every one of them is the catch-all's 404) and, with the app served, the /session/ routes
+		Web:          web,                                                  // the built web app, or nil: then every path no route took is the catch-all's 404
 	})
 
 	// The startup line names what an operator needs and nothing from the Config struct as a whole.
@@ -170,6 +193,9 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 		})
 	} else {
 		log.Info("the reachability sync is not started: module 1 cannot be asked in this process", "set", config.VarM1URL+" and "+config.VarM1KeySecret, "effect", "the price of a module 1 job follows the flag stored in the database")
+	}
+	if adm != nil {
+		background = append(background, adm.Sweep) // closes the impersonation windows that ran out, in every instance
 	}
 	var engine loopRunner // a nil *jobengine.Engine must not become a non-nil interface
 	if eng != nil {

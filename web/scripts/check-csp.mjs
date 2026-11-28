@@ -3,18 +3,21 @@
 //   npm run build && node scripts/check-csp.mjs            (npm run check:csp, once package.json names it: see web/README.md)
 //   node scripts/check-csp.mjs --selftest                  the instrument's own cases (every reject case names the reason it fails for)
 //
-// The platform serves the app with `script-src 'self'` and `default-src 'none'` (Docs/phase-6-spec.md, decision 1): an INLINE script or an inline event
-// handler would not run, so a build that holds one is broken, and a build that needed `'unsafe-inline'` to work would weaken the policy. This check reads
-// dist/index.html and fails on:
+// The platform serves the app with `script-src 'self'`, `default-src 'none'` and `connect-src 'self'` (Docs/phase-6-spec.md decision 1, Docs/phase-7-spec.md decision 1): an INLINE
+// script or an inline event handler would not run, so a build that holds one is broken, and a build that needed `'unsafe-inline'` to work would weaken the policy; and a page whose
+// `connect-src` is `'self'` cannot reach the sign-in service, so a build that still tries is broken too. This check reads dist/index.html and fails on:
 //   - a <script> with a body (inline script) or without a src
 //   - a <script src> or <link rel=stylesheet|modulepreload href> that is not a path of this origin (script-src 'self', style-src 'self')
 //   - an on*= attribute on any tag (onclick, onload, onerror...)
 //   - a javascript: URL in href, src or action
+// and it reads every dist/assets/*.js and fails on what only a browser that talks to the sign-in service itself would hold (Phase 7: the browser holds no key and asks no config; every
+// sign-in step goes to the platform's own /session routes): a /config.json request, the names anon_key, supabase_url, apikey, supabase or gotrue, the sign-in service's /auth/v1 path and a
+// grant_type of its token route. The file names are printed, never the bytes.
 //
 // Exit codes: 0 = clean, 1 = a violation, 2 = could not run the check (no built index.html, or it holds no script at all: a page with no script is not
 // the app, and a check that looked at nothing must not pass). The codes differ so a control run that exits 2 cannot pass for "correctly rejected".
 
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -75,6 +78,20 @@ export function findViolations(html, stats = { tags: 0, scripts: 0 }) {
   return out
 }
 
+const KEY_TRACES = [
+  { re: /config\.json/i, why: 'a /config.json request (the browser is given no config and no key)' },
+  { re: /\banon_key\b|\bsupabase_url\b/i, why: 'the members of the old config document (anon_key, supabase_url)' },
+  { re: /\bapikey\b/i, why: 'an apikey header (the key of the sign-in service)' },
+  { re: /supabase|gotrue/i, why: 'the name of the sign-in service' },
+  { re: /\/auth\/v1\b/, why: "the path of the sign-in service's routes" },
+  { re: /grant_type/, why: "a grant of the sign-in service's token route" },
+]
+
+/** What in this built script shows the browser talking to the sign-in service itself, as readable lines ([] when clean). */
+export function findKeyTraces(js) {
+  return KEY_TRACES.filter((t) => t.re.test(js)).map((t) => t.why)
+}
+
 // ---- the instrument's own cases: each reject case asserts the REASON it fails for ----
 
 const OK_PAGE = '<!doctype html><html><head><meta charset="UTF-8"><link rel="icon" href="data:,"><script type="module" crossorigin src="/assets/index-abc.js"></script><link rel="stylesheet" crossorigin href="/assets/index-abc.css"></head><body><div id="root"></div></body></html>'
@@ -95,7 +112,22 @@ export const SELFTEST_CASES = [
   { name: 'the word "onclick" in text is not a handler', html: OK_PAGE.replace('<div id="root">', '<p>onclick=1</p><div id="root">'), want: null },
 ]
 
-export const SELFTEST_FLOOR = 10
+const CLEAN_JS = 'fetch("/session/refresh",{method:"POST",headers:{"X-Platform-Csrf":"1"},credentials:"same-origin"}).then(r=>r.json())'
+
+export const TRACE_CASES = [
+  { name: 'a script that calls only the platform\'s own session routes is clean', js: CLEAN_JS, want: null },
+  { name: 'the word "config" in a variable name is not a /config.json request', js: 'const config={a:1};fetch("/v1/me")', want: null },
+  { name: 'a /config.json request', js: CLEAN_JS + ';fetch("/config.json")', want: 'config.json' },
+  { name: 'the anon_key member of the old config document', js: CLEAN_JS + ';const k=cfg.anon_key', want: 'anon_key' },
+  { name: 'the supabase_url member of the old config document', js: CLEAN_JS + ';const u=cfg.supabase_url', want: 'anon_key, supabase_url' },
+  { name: 'an apikey header', js: CLEAN_JS + ';h.apikey=k', want: 'apikey' },
+  { name: 'the name of the sign-in service', js: CLEAN_JS + ';const x="https://abc.supabase.co"', want: 'name of the sign-in service' },
+  { name: 'the name GoTrue, in any case', js: CLEAN_JS + ';const g=new GoTrueClient()', want: 'name of the sign-in service' },
+  { name: "the path of the sign-in service's routes", js: CLEAN_JS + ';fetch(base+"/auth/v1/token")', want: 'path of the sign-in service' },
+  { name: "a grant of the sign-in service's token route", js: CLEAN_JS + ';fetch("/x?grant_type=password")', want: 'grant' },
+]
+
+export const SELFTEST_FLOOR = 20
 
 export function selftest(log = console) {
   let failed = 0
@@ -107,11 +139,20 @@ export function selftest(log = console) {
       log.error(`check-csp selftest: FAIL - ${c.name}: wanted ${c.want === null ? 'clean' : `a violation naming "${c.want}"`}, got ${JSON.stringify(found)}`)
     }
   }
-  if (SELFTEST_CASES.length < SELFTEST_FLOOR) {
-    failed++
-    log.error(`check-csp selftest: FAIL - only ${SELFTEST_CASES.length} cases, the floor is ${SELFTEST_FLOOR}`)
+  for (const c of TRACE_CASES) {
+    const found = findKeyTraces(c.js)
+    const ok = c.want === null ? found.length === 0 : found.length > 0 && found.some((l) => l.includes(c.want))
+    if (!ok) {
+      failed++
+      log.error(`check-csp selftest: FAIL - ${c.name}: wanted ${c.want === null ? 'clean' : `a trace naming "${c.want}"`}, got ${JSON.stringify(found)}`)
+    }
   }
-  if (failed === 0) log.log(`check-csp selftest: OK - ${SELFTEST_CASES.length} cases, each reject case named the reason it fails for`)
+  const total = SELFTEST_CASES.length + TRACE_CASES.length
+  if (total < SELFTEST_FLOOR) {
+    failed++
+    log.error(`check-csp selftest: FAIL - only ${total} cases, the floor is ${SELFTEST_FLOOR}`)
+  }
+  if (failed === 0) log.log(`check-csp selftest: OK - ${total} cases (${SELFTEST_CASES.length} for the page, ${TRACE_CASES.length} for the scripts), each reject case named the reason it fails for`)
   return failed === 0 ? 0 : 1
 }
 
@@ -136,7 +177,29 @@ export function check(distDir, log = console) {
     for (const v of violations) log.error(`  - ${v}`)
     return 1
   }
-  log.log(`check-csp: OK - ${stats.tags} tags and ${stats.scripts} script tag(s) read in ${join(distDir, 'index.html')}: no inline script, no event handler attribute, no javascript: URL, nothing from another origin`)
+
+  // the scripts: nothing that talks to the sign-in service (the page's connect-src is 'self')
+  let scripts
+  try {
+    scripts = readdirSync(join(distDir, 'assets')).filter((f) => f.endsWith('.js'))
+  } catch {
+    scripts = []
+  }
+  if (scripts.length === 0) {
+    log.error(`check-csp: no script found under ${join(distDir, 'assets')}: the instrument matched nothing, so it cannot call the build free of the sign-in service's traces`)
+    return 2
+  }
+  const offenders = []
+  for (const f of scripts) {
+    const found = findKeyTraces(readFileSync(join(distDir, 'assets', f), 'utf8'))
+    if (found.length > 0) offenders.push({ file: f, found })
+  }
+  if (offenders.length > 0) {
+    log.error(`check-csp: FAIL - ${offenders.length} built script(s) talk to the sign-in service, which the page's connect-src 'self' refuses:`)
+    for (const o of offenders) log.error(`  - ${o.file}: ${o.found.join('; ')}`)
+    return 1
+  }
+  log.log(`check-csp: OK - ${stats.tags} tags and ${stats.scripts} script tag(s) read in ${join(distDir, 'index.html')}: no inline script, no event handler attribute, no javascript: URL, nothing from another origin; ${scripts.length} built script(s) read: no /config.json, no key, no call to the sign-in service`)
   return 0
 }
 

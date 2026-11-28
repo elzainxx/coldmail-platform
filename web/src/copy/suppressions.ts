@@ -46,10 +46,7 @@ export const suppressions = {
   'suppressions.remove.title': 'Remove {email} from the list?',
   'suppressions.remove.body':
     'You will be able to mail this address again: your next job will no longer leave it out. A job that has already started is not changed. We keep a record that you removed it.',
-  'suppressions.remove.bodyUnsubscribed':
-    'This person unsubscribed from your messages themselves. If you remove them, your next job can send to them again, and you are responsible for mailing someone who asked you to stop. Only remove them if they have asked to hear from you again. We keep a record that you removed them.',
   'suppressions.remove.confirm': 'Remove from the list',
-  'suppressions.remove.confirmUnsubscribed': 'Remove anyway and allow mailing',
   'suppressions.remove.done': '{email} was removed from the list.',
   'suppressions.remove.gone': '{email} was no longer on the list.',
 

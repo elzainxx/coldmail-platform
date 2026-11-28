@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/coldmail-platform/platform/internal/actor"
 	"github.com/coldmail-platform/platform/internal/adapters/m3"
 	"github.com/coldmail-platform/platform/internal/config"
 	"github.com/coldmail-platform/platform/internal/httpapi"
@@ -57,7 +58,7 @@ func (a adapterAccounts) For(userID string) (M3Account, error) {
 	if err != nil {
 		return nil, err // never a typed nil in the interface
 	}
-	return c, nil
+	return guardM3(c), nil // the four calls that change something at module 3 refuse a read-only context before they reach it (impersonation_m3.go)
 }
 
 // NewM3Accounts is the production M3Accounts over module 3's adapter; nil (a nil INTERFACE) when the adapter is nil, which is module 3 not configured in this process.
@@ -322,7 +323,17 @@ func (a *API) m3Client(w http.ResponseWriter, r *http.Request, p principal) (M3A
 		a.fail(w, r, err) // the principal is always a customer, so this is the server's own mistake: a 500 whose cause is logged
 		return nil, false
 	}
-	return c, true
+	return guardM3(c), true // whatever M3Accounts gave (the adapter, which already guards, or a fake): its write calls refuse a read-only context
+}
+
+// m3WriteClient is m3Client for the four calls that change something at module 3 (add, test, bulk add, remove): it first asks whether the request may write at all, so that a request acting under an administrator's
+// read-only view (impersonation.go) is refused 403 `impersonation_read_only` before a client is built, and then gives the client wrapped in the guard of impersonation_m3.go: two walls, each tested alone.
+func (a *API) m3WriteClient(w http.ResponseWriter, r *http.Request, p principal) (M3Account, bool) {
+	if err := actor.RequireWritable(r.Context()); err != nil {
+		a.fail(w, r, err)
+		return nil, false
+	}
+	return a.m3Client(w, r, p)
 }
 
 // m3Entitled runs the gate, when there is one, for an action that is a real attempt against a mail provider.
@@ -384,7 +395,7 @@ func (a *API) addM3Account(w http.ResponseWriter, r *http.Request, p principal) 
 		a.refuseAccount(w, r, 0, bad)
 		return
 	}
-	c, ok := a.m3Client(w, r, p)
+	c, ok := a.m3WriteClient(w, r, p)
 	if !ok || !a.m3Entitled(w, r, p) {
 		return
 	}
@@ -429,7 +440,7 @@ func (a *API) testM3Account(w http.ResponseWriter, r *http.Request, p principal)
 			return
 		}
 	}
-	c, ok := a.m3Client(w, r, p)
+	c, ok := a.m3WriteClient(w, r, p)
 	if !ok || !a.m3Entitled(w, r, p) {
 		return
 	}
@@ -456,7 +467,7 @@ func (a *API) removeM3Account(w http.ResponseWriter, r *http.Request, p principa
 	if _, ok := a.query(w, r); !ok {
 		return
 	}
-	c, ok := a.m3Client(w, r, p)
+	c, ok := a.m3WriteClient(w, r, p)
 	if !ok {
 		return
 	}
@@ -519,7 +530,7 @@ func (a *API) bulkM3Accounts(w http.ResponseWriter, r *http.Request, p principal
 		}
 		accounts[i] = n
 	}
-	c, ok := a.m3Client(w, r, p)
+	c, ok := a.m3WriteClient(w, r, p)
 	if !ok || !a.m3Entitled(w, r, p) {
 		return
 	}

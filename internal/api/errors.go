@@ -92,6 +92,9 @@ func classify(err error) problem {
 		stale *jobs.StalePreviewError
 		tmpl  *jobs.TemplateError
 	)
+	if p, ok := classifyImpersonation(err); ok { // a write refused under an administrator's read-only view, and a header that is not accepted (Phase 7 C7): impersonation.go; judged FIRST, so that no wrapper of another mapping can hide it
+		return p
+	}
 	if p, ok := classifyExtra(err); ok { // the suppression list and module 3's accounts (Phase 6 A4): errors_extra.go
 		return p
 	}

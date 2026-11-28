@@ -1,7 +1,6 @@
 package webapp
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -19,16 +18,13 @@ import (
 // the directory the app is given.
 
 const (
-	supabaseOrigin = "https://abcdefgh.supabase.example"
-	anonKey        = "anon-anon-anon-anon"
-
-	indexBody    = `<!doctype html><html><head><title>ColdmailApp</title></head><body><div id="root"></div><script type="module" src="/assets/app-abc123.js"></script></body></html>`
-	jsBody       = `console.log("the app")`
-	cssBody      = `body{margin:0}`
-	outsideBody  = "TOPSECRET-OUTSIDE-THE-DIRECTORY"
-	dotfileBody  = "DOTFILE-SECRET-IN-THE-DIRECTORY"
-	hiddenBody   = "HIDDEN-SCRIPT-IN-THE-DIRECTORY"
-	shadowedBody = "SHADOWED-FILE-NAMED-CONFIG-JSON"
+	indexBody   = `<!doctype html><html><head><title>ColdmailApp</title></head><body><div id="root"></div><script type="module" src="/assets/app-abc123.js"></script></body></html>`
+	jsBody      = `console.log("the app")`
+	cssBody     = `body{margin:0}`
+	outsideBody = "TOPSECRET-OUTSIDE-THE-DIRECTORY"
+	dotfileBody = "DOTFILE-SECRET-IN-THE-DIRECTORY"
+	hiddenBody  = "HIDDEN-SCRIPT-IN-THE-DIRECTORY"
+	configBody  = "A-FILE-NAMED-CONFIG-JSON-THE-BUILD-NEVER-WRITES"
 )
 
 type site struct {
@@ -62,10 +58,9 @@ func newSite(t *testing.T) *site {
 	write(t, filepath.Join(dir, "assets", ".hidden.js"), hiddenBody)
 	write(t, filepath.Join(dir, "favicon.svg"), "<svg/>")
 	write(t, filepath.Join(dir, "robots.txt"), "User-agent: *")
-	write(t, filepath.Join(dir, "config.json"), shadowedBody)
 	write(t, filepath.Join(dir, ".env"), dotfileBody)
 	write(t, filepath.Join(dir, "sub.d", "page.html"), "<p>in a directory with an extension</p>")
-	a, err := New(Options{Dir: dir, SupabaseURL: supabaseOrigin, AnonKey: anonKey})
+	a, err := New(Options{Dir: dir})
 	if err != nil {
 		t.Fatalf("New over a good directory: %v", err)
 	}
@@ -96,10 +91,8 @@ func askTarget(a *App, method, target string) answer {
 	return answer{served: served, header: rec.Header(), body: rec.Body.String()}
 }
 
-// wantCSP is the policy of Docs/phase-6-spec.md decision 1, written out here independently of the code that builds it.
-func wantCSP(origin string) string {
-	return "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self' " + origin + "; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
-}
+// wantCSP is the policy of Docs/phase-6-spec.md decision 1 as Docs/phase-7-spec.md decision 1 changed it (connect-src 'self' and no other origin), written out here independently of the code that builds it.
+const wantCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 func TestNew_RefusesWhatItCannotServeWithANameOfTheDialAndNeverAValue(t *testing.T) {
 	s := newSite(t)
@@ -109,7 +102,7 @@ func TestNew_RefusesWhatItCannotServeWithANameOfTheDialAndNeverAValue(t *testing
 	if err := os.Mkdir(filepath.Join(indexIsDir, "index.html"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	good := Options{Dir: s.dir, SupabaseURL: supabaseOrigin, AnonKey: anonKey}
+	good := Options{Dir: s.dir}
 	with := func(f func(*Options)) Options { o := good; f(&o); return o }
 	missing := filepath.Join(s.root, "no-such-directory-XYZ123")
 
@@ -123,14 +116,7 @@ func TestNew_RefusesWhatItCannotServeWithANameOfTheDialAndNeverAValue(t *testing
 		{"a directory with no index.html", with(func(o *Options) { o.Dir = empty }), []string{config.VarWebDir}},
 		{"an index.html that is a directory", with(func(o *Options) { o.Dir = indexIsDir }), []string{config.VarWebDir}},
 		{"no directory at all", with(func(o *Options) { o.Dir = "" }), []string{config.VarWebDir}},
-		{"no Supabase address", with(func(o *Options) { o.SupabaseURL = "" }), []string{config.VarPublicSupabaseURL}},
-		{"an address that is not http or https", with(func(o *Options) { o.SupabaseURL = "ftp://supabase-XYZ123.example" }), []string{config.VarPublicSupabaseURL}},
-		{"an address with credentials", with(func(o *Options) { o.SupabaseURL = "https://user-XYZ123:pw-XYZ123@supabase.example" }), []string{config.VarPublicSupabaseURL}},
-		{"an address that would end the policy's source", with(func(o *Options) { o.SupabaseURL = "https://supabase.example;script-src-XYZ123" }), []string{config.VarPublicSupabaseURL}},
-		{"an address with a quote in the host", with(func(o *Options) { o.SupabaseURL = "https://supabase.example'unsafe-eval-XYZ123" }), []string{config.VarPublicSupabaseURL}},
-		{"no key", with(func(o *Options) { o.AnonKey = "" }), []string{config.VarPublicSupabaseAnonKey}},
-		{"a key with a space", with(func(o *Options) { o.AnonKey = "two words-XYZ123" }), []string{config.VarPublicSupabaseAnonKey}},
-		{"everything wrong at once", Options{Dir: missing, SupabaseURL: "nope-XYZ123", AnonKey: "bad key-XYZ123"}, []string{config.VarPublicSupabaseURL, config.VarPublicSupabaseAnonKey, config.VarWebDir}},
+		{"everything wrong at once", Options{Dir: missing}, []string{config.VarWebDir}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a, err := New(c.o)
@@ -148,7 +134,7 @@ func TestNew_RefusesWhatItCannotServeWithANameOfTheDialAndNeverAValue(t *testing
 			if strings.Join(got, ",") != strings.Join(c.want, ",") {
 				t.Fatalf("problems name %v, want %v", got, c.want)
 			}
-			for _, secret := range []string{c.o.Dir, c.o.SupabaseURL, c.o.AnonKey} {
+			for _, secret := range []string{c.o.Dir} {
 				if len(secret) >= 5 && strings.Contains(err.Error(), secret) {
 					t.Errorf("the message echoes a value (%q): %v", secret, err)
 				}
@@ -172,7 +158,7 @@ func TestServe_EveryAnswerCarriesTheSameFiveHeadersAndTheCacheRuleOfItsKind(t *t
 	}{
 		{"the root", "/", true, html, noStore},
 		{"index.html asked for by name", "/index.html", true, html, noStore},
-		{"the public config", "/config.json", true, "application/json; charset=utf-8", noStore},
+		{"the file the browser used to ask for at boot, which is gone", "/config.json", false, "", noStore},
 		{"a script of the build", "/assets/app-abc123.js", true, js, immutable},
 		{"a style sheet of the build", "/assets/app-abc123.css", true, css, immutable},
 		{"a font of the build", "/assets/font-1.woff2", true, "font/woff2", immutable},
@@ -191,8 +177,8 @@ func TestServe_EveryAnswerCarriesTheSameFiveHeadersAndTheCacheRuleOfItsKind(t *t
 				}
 				h := r.header
 				// the five headers: on every answer, and on the path the app declined (which the platform then answers with its own 404)
-				if got := h.Values("Content-Security-Policy"); len(got) != 1 || got[0] != wantCSP(supabaseOrigin) {
-					t.Errorf("Content-Security-Policy = %q, want exactly %q", got, wantCSP(supabaseOrigin))
+				if got := h.Values("Content-Security-Policy"); len(got) != 1 || got[0] != wantCSP {
+					t.Errorf("Content-Security-Policy = %q, want exactly %q", got, wantCSP)
 				}
 				for name, want := range map[string]string{
 					"X-Content-Type-Options": "nosniff",
@@ -223,15 +209,22 @@ func TestServe_EveryAnswerCarriesTheSameFiveHeadersAndTheCacheRuleOfItsKind(t *t
 		}
 	}
 
-	// the twin that makes the table mean something: another Supabase origin is another policy, and only the origin changes
-	other, err := New(Options{Dir: s.dir, SupabaseURL: "http://gotrue:9999/", AnonKey: anonKey})
-	if err != nil {
-		t.Fatal(err)
+	// the policy is strict: connect-src is exactly 'self' (no origin of any other service), no directive names a host, and the only scheme source is the https: of the preview's images
+	csp := ask(s.app, http.MethodGet, "/").header.Get("Content-Security-Policy")
+	for _, d := range strings.Split(csp, "; ") {
+		name, val, _ := strings.Cut(d, " ")
+		if name == "connect-src" && val != "'self'" {
+			t.Errorf("connect-src is %q, want exactly 'self'", val)
+		}
+		for _, src := range strings.Fields(val) {
+			if strings.Contains(src, ".") || strings.Contains(src, "//") || strings.Contains(src, ":/") || (strings.HasSuffix(src, ":") && !(name == "img-src" && (src == "https:" || src == "data:"))) {
+				t.Errorf("%s names a source that is not 'self': %q", name, src)
+			}
+		}
 	}
-	defer other.Close()
-	got := ask(other, http.MethodGet, "/").header.Get("Content-Security-Policy")
-	if got != wantCSP("http://gotrue:9999") || strings.Contains(got, "supabase.example") {
-		t.Fatalf("the policy of an app with another origin is %q", got)
+	// the control of that check: the policy of Phase 6 (with an origin in connect-src) is what it would refuse
+	if strings.Contains(csp, "supabase") || strings.Contains(csp, "gotrue") {
+		t.Errorf("the policy names the sign-in service: %s", csp)
 	}
 	// and the table cannot be satisfied by one cache rule for everything: the three rules above each appear on the file that needs them
 	if ask(s.app, http.MethodGet, "/assets/app-abc123.js").header.Get("Cache-Control") == ask(s.app, http.MethodGet, "/").header.Get("Cache-Control") {
@@ -317,12 +310,9 @@ func TestServe_ANamedFileIsReadAtEachRequestAndAMissingIndexIsNotInvented(t *tes
 			t.Errorf("GET %s was served with no index.html: %q", p, r.body)
 		}
 	}
-	// the files that are still there are, and /config.json needs no file
+	// the files that are still there are
 	if r := ask(s.app, http.MethodGet, "/assets/app-abc123.js"); !r.served || r.body != jsBody {
 		t.Errorf("an asset is not served once the index is gone: %+v", r)
-	}
-	if r := ask(s.app, http.MethodGet, "/config.json"); !r.served || !strings.Contains(r.body, anonKey) {
-		t.Errorf("/config.json needs the index: %+v", r)
 	}
 }
 
@@ -413,48 +403,39 @@ func TestServe_ASymbolicLinkThatLeavesTheDirectoryIsNotFollowed(t *testing.T) {
 	}
 }
 
-func TestServe_ConfigJSONIsTheTwoPublicDialsAndShadowsAFileOfThatName(t *testing.T) {
+func TestServe_ThereIsNoConfigJSONAndNothingOfTheSignInServiceIsServed(t *testing.T) {
 	s := newSite(t)
-	r := ask(s.app, http.MethodGet, "/config.json")
-	if !r.served {
-		t.Fatal("/config.json was not served")
+	// Phase 6 answered /config.json with the browser's Supabase address and key. The browser needs nothing at boot any more: with no such file the path is declined (the platform answers its own 404)
+	for _, m := range []string{http.MethodGet, http.MethodHead} {
+		if r := ask(s.app, m, "/config.json"); r.served || r.body != "" {
+			t.Fatalf("%s /config.json = served %v, %q: the route is gone", m, r.served, r.body)
+		}
 	}
-	if want := `{"supabase_url":"` + supabaseOrigin + `","anon_key":"` + anonKey + `"}`; r.body != want {
-		t.Fatalf("/config.json = %s, want %s", r.body, want)
+	// the twin that proves it is the ABSENCE of the route and nothing else: a file of that name in the directory is served as the file it is, by the ordinary rule for a path with an extension
+	write(t, filepath.Join(s.dir, "config.json"), configBody)
+	if r := ask(s.app, http.MethodGet, "/config.json"); !r.served || r.body != configBody || r.header.Get("Cache-Control") != "no-cache" || r.header.Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("a config.json in the directory = %+v, want that file, served like any other file outside /assets/", r)
 	}
-	var m map[string]string
-	if err := json.Unmarshal([]byte(r.body), &m); err != nil || len(m) != 2 || m["supabase_url"] != supabaseOrigin || m["anon_key"] != anonKey {
-		t.Fatalf("/config.json is not exactly the two members: %v (%v)", m, err)
-	}
-	if strings.Contains(r.body, shadowedBody) {
-		t.Fatal("a file named config.json in the directory was served instead of the dials")
-	}
-	// a HEAD says the same without the body; a path that is not exactly /config.json is not it
-	if h := ask(s.app, http.MethodHead, "/config.json"); !h.served || h.body != "" || h.header.Get("Content-Length") != strconv.Itoa(len(r.body)) {
-		t.Fatalf("HEAD /config.json = %+v", h)
-	}
+	// a path that only starts like it is the app's own route
 	if other := ask(s.app, http.MethodGet, "/config.json/"); !other.served || other.body != indexBody {
-		t.Fatalf("/config.json/ is the app's route, not the config: %+v", other)
+		t.Fatalf("/config.json/ is the app's route: %+v", other)
 	}
-	// the twin: another app with other dials gives other values, and a trailing slash of the address is dropped
-	a2, err := New(Options{Dir: s.dir, SupabaseURL: "http://gotrue:9999/auth//", AnonKey: "anon-anon-anon-two"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a2.Close()
-	if got := ask(a2, http.MethodGet, "/config.json").body; got != `{"supabase_url":"http://gotrue:9999/auth","anon_key":"anon-anon-anon-two"}` {
-		t.Fatalf("the second app's /config.json = %s", got)
-	}
-	// the anon key is in the config and NOWHERE else of what the app sends
+	// the app holds no address and no key to give: its options are the directory alone, and nothing of the answers names a sign-in service
 	for _, p := range []string{"/", "/jobs", "/assets/app-abc123.js"} {
 		x := ask(s.app, http.MethodGet, p)
-		if strings.Contains(x.body, anonKey) {
-			t.Errorf("GET %s carries the key", p)
-		}
-		for name, vs := range x.header {
-			if strings.Contains(strings.Join(vs, " "), anonKey) {
-				t.Errorf("GET %s carries the key in %s", p, name)
+		for _, word := range []string{"supabase", "gotrue", "anon_key", "apikey"} {
+			if strings.Contains(strings.ToLower(x.body), word) || strings.Contains(strings.ToLower(strings.Join(flatten(x.header), " ")), word) {
+				t.Errorf("GET %s mentions %q", p, word)
 			}
 		}
 	}
+}
+
+func flatten(h http.Header) []string {
+	var out []string
+	for k, vs := range h {
+		out = append(out, k)
+		out = append(out, vs...)
+	}
+	return out
 }

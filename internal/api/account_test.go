@@ -32,6 +32,7 @@ type fakeAccount struct {
 	balances map[string]map[string]money.Balance // user -> module -> balance
 	ents     map[string]entitlements.Entitlement
 	syncs    map[string]entitlements.SyncState
+	admins   map[string]bool  // the users that are active administrators (Phase 7)
 	fail     map[string]error // by method name
 }
 
@@ -41,8 +42,16 @@ func newFakeAccount() *fakeAccount {
 		balances: map[string]map[string]money.Balance{},
 		ents:     map[string]entitlements.Entitlement{},
 		syncs:    map[string]entitlements.SyncState{},
+		admins:   map[string]bool{},
 		fail:     map[string]error{},
 	}
+}
+
+func (f *fakeAccount) IsAdmin(_ context.Context, user string) (bool, error) {
+	if err := f.rec("IsAdmin", user, ""); err != nil {
+		return false, err
+	}
+	return f.admins[user], nil
 }
 
 func (f *fakeAccount) rec(method, user, module string) error {
@@ -102,6 +111,7 @@ func (f *fakeAccount) seedTwoUsers() {
 	f.ents[userB] = entitlements.Entitlement{UserID: userB, Exists: true, Enabled: false}
 	f.syncs[userA] = entitlements.SyncState{UserID: userA, Exists: true, Observed: "active"}
 	f.syncs[userB] = entitlements.SyncState{UserID: userB, Exists: true, Observed: "suspended"}
+	f.admins[userA] = true // user A is an administrator and user B is not: the pair every is_admin test reads both ways
 }
 
 func TestMe_IsTheDatabasesAddressOfThePrincipalAndNeverAClaimOfTheToken(t *testing.T) {
@@ -110,11 +120,11 @@ func TestMe_IsTheDatabasesAddressOfThePrincipalAndNeverAClaimOfTheToken(t *testi
 
 	resp, body := r.get(loginA, "/v1/me")
 	m := r.wantStatus(resp, body, 200)
-	if len(m) != 1 || m["email"] != "ann@example.test" {
-		t.Fatalf("GET /v1/me = %s, want exactly {\"email\":\"ann@example.test\"}", body)
+	if len(m) != 2 || m["email"] != "ann@example.test" || m["is_admin"] != true {
+		t.Fatalf("GET /v1/me = %s, want exactly {\"email\":\"ann@example.test\",\"is_admin\":true}", body)
 	}
-	if got := r.account.seen(); len(got) != 1 || got[0] != (accountCall{"Email", userA, ""}) {
-		t.Fatalf("the service was asked %+v, want ONE read for the PLATFORM user of the login (%s), never the login's own id", got, userA)
+	if got := r.account.seen(); len(got) != 2 || got[0] != (accountCall{"Email", userA, ""}) || got[1] != (accountCall{"IsAdmin", userA, ""}) {
+		t.Fatalf("the service was asked %+v, want ONE read of the address and ONE of the admin flag, both for the PLATFORM user of the login (%s), never the login's own id", got, userA)
 	}
 	if resp.Header.Get("Cache-Control") != "no-store" {
 		t.Errorf("Cache-Control = %q on an authenticated answer", resp.Header.Get("Cache-Control"))
@@ -133,13 +143,57 @@ func TestMe_IsTheDatabasesAddressOfThePrincipalAndNeverAClaimOfTheToken(t *testi
 
 	// THE CROSS-USER PAIR: user B's token answers user B's address, and user A's address is in no answer to B
 	resp, body = r.get(loginB, "/v1/me")
-	if m := r.wantStatus(resp, body, 200); m["email"] != "bob@example.test" || strings.Contains(string(body), "ann@") {
-		t.Fatalf("user B read %s", body)
+	if m := r.wantStatus(resp, body, 200); m["email"] != "bob@example.test" || strings.Contains(string(body), "ann@") || m["is_admin"] != false {
+		t.Fatalf("user B read %s: B's address and is_admin false (A is the administrator, and a normal user never sees true)", body)
 	}
 	for _, c := range r.account.seen() {
 		if c.User != userA && c.User != userB {
 			t.Errorf("the service was given the user %q", c.User)
 		}
+	}
+}
+
+// is_admin is the database's answer for the principal and nothing a token says: a token of a normal user that CLAIMS to be an administrator (every spelling a login service might carry) is still false, the
+// administrator's own answer is true, and an answer that cannot be read is the 500, never a guess in either direction.
+func TestMe_IsAdminIsTheDatabasesAnswerForThePrincipalAndNeverATokenClaim(t *testing.T) {
+	r := newRig(t)
+	r.account.seedTwoUsers()
+
+	claims := r.mint.Mint(r.mint.Good(loginB).With("is_admin", true, "role", "admin", "app_metadata", map[string]any{"is_admin": true, "role": "admin"}, "user_metadata", map[string]any{"is_admin": true}, "aal", "aal2"))
+	resp, body := r.do(req{method: http.MethodGet, path: "/v1/me", token: claims})
+	if m := r.wantStatus(resp, body, 200); m["is_admin"] != false {
+		t.Fatalf("a normal user whose token claims to be an administrator read %s, want is_admin false", body)
+	}
+	if got := r.account.seen(); len(got) != 2 || got[1] != (accountCall{"IsAdmin", userB, ""}) {
+		t.Fatalf("the service was asked %+v, want the admin flag of user B read from the service", got)
+	}
+	// the twin: the administrator, with a token that claims nothing, is true
+	resp, body = r.get(loginA, "/v1/me")
+	if m := r.wantStatus(resp, body, 200); m["is_admin"] != true {
+		t.Fatalf("the administrator read %s, want is_admin true", body)
+	}
+	// the flag is a member of the answer for EVERY user (never absent): a client that reads it as undefined would read it as false by accident
+	for _, who := range []string{loginA, loginB} {
+		if _, b := r.get(who, "/v1/me"); !strings.Contains(string(b), `"is_admin":`) {
+			t.Errorf("the answer for %s has no is_admin member: %s", who, b)
+		}
+	}
+
+	// the admin flag is not read for a request the login refused, and a failure to read it is the 500 with no cause in the answer
+	r.account.reset()
+	r.account.fail["IsAdmin"] = errors.New("connection refused for ann@example.test")
+	resp, body = r.get(loginA, "/v1/me")
+	r.wantError(resp, body, http.StatusInternalServerError, "internal_error")
+	if strings.Contains(string(body), "connection refused") || strings.Contains(string(body), "ann@") || strings.Contains(r.logs.String(), "ann@example.test") {
+		t.Fatalf("the cause or an address reached the answer or the log: %s / %s", body, r.logs.String())
+	}
+	// and a user switched off between the two reads is the 401 of every refused login, never an is_admin answer
+	r.account.fail["IsAdmin"] = tenant.ErrInactive
+	resp, body = r.get(loginA, "/v1/me")
+	r.wantError(resp, body, http.StatusUnauthorized, "unauthenticated")
+	delete(r.account.fail, "IsAdmin")
+	if resp, _ := r.get(loginA, "/v1/me"); resp.StatusCode != 200 { // the control
+		t.Fatalf("control failed: %d", resp.StatusCode)
 	}
 }
 

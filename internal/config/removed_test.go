@@ -170,6 +170,8 @@ var removedAllowed = []removedAllow{
 	{"db/migrations/platform_0013_reachable_units.up.sql", true, "an applied migration is history: its comments describe the design of its day and are never edited"},
 	{"Docs/phase-4-spec.md", false, "the Locked decision 23, open decision 7 and the row C3 as ruled: the record of the decision that removed the variable"},
 	{"Docs/coldmail-platform-build-plan.md", false, "the build plan's historical text"},
+	{"Docs/phase-6-spec.md", false, "the Phase 6 record: decision 1 and the config rows describe the browser-facing address as it was built, before Phase 7 removed it"},
+	{"Docs/phase-7-spec.md", false, "decision 1 of Phase 7 records the removal of the browser-facing Supabase address and what replaced it"},
 }
 
 // historyPrefix is the directory of preserved historical documents; nothing in it is judged.

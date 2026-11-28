@@ -2,9 +2,10 @@ package jobs
 
 import (
 	"context"
-	"errors"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/coldmail-platform/platform/internal/actor"
 )
 
 // The ErrNotAllowed reasons of the store's own (a refusal of the database's carries its constraint's name instead).
@@ -31,26 +32,8 @@ func (s *Store) lockedMove(ctx context.Context, op, userID, jobID string, withMo
 	}
 	var out Job
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		if withMoney {
-			var module string
-			if err := tx.QueryRow(ctx, `SELECT module_id FROM platform.jobs WHERE id = $1::uuid AND user_id = $2::uuid`, jobID, userID).Scan(&module); err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					return ErrNotFound
-				}
-				return s.fail(err)
-			}
-			if err := s.mny.LockIn(ctx, tx, userID, module); err != nil {
-				return err
-			}
-		}
-		j, err := s.getJob(ctx, tx, userID, jobID, true)
-		if err != nil {
-			return err
-		}
-		if err := fn(tx, j); err != nil {
-			return err
-		}
-		out, err = s.getJob(ctx, tx, userID, jobID, false)
+		var err error
+		_, out, err = s.moveIn(ctx, tx, userMover(userID), jobID, withMoney, fn) // the body shared with an administrator's move (admin_moves.go)
 		return err
 	})
 	if err != nil {
@@ -64,6 +47,9 @@ func (s *Store) lockedMove(ctx context.Context, op, userID, jobID string, withMo
 // DiscardDraft cancels a draft or a previewed job (actor: the user, reason "discarded by the user"). A draft and a previewed job hold nothing: no credits, no slot. Any other status is
 // ErrNotAllowed (a confirmed job is cancelled by CancelBeforeStart, which releases what it holds).
 func (s *Store) DiscardDraft(ctx context.Context, userID, jobID string) (Job, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Job{}, err
+	}
 	return s.lockedMove(ctx, "discard", userID, jobID, false, func(tx pgx.Tx, j Job) error {
 		if j.Status != StatusDraft && j.Status != StatusPreviewed {
 			return notAllowed(reasonNotADraft)
@@ -75,6 +61,9 @@ func (s *Store) DiscardDraft(ctx context.Context, userID, jobID string) (Job, er
 // Reopen takes a previewed job back to draft (actor: the user): the list or the settings are about to change, so the preview no longer describes the job and its columns are cleared. A
 // job that is already a draft is ErrNotAllowed; any other status is refused by the lifecycle (job_transition_illegal).
 func (s *Store) Reopen(ctx context.Context, userID, jobID string) (Job, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Job{}, err
+	}
 	return s.lockedMove(ctx, "reopen", userID, jobID, false, func(tx pgx.Tx, j Job) error {
 		if j.Status == StatusDraft {
 			return notAllowed(reasonAlreadyDraft)
@@ -105,16 +94,26 @@ func (s *Store) Reopen(ctx context.Context, userID, jobID string) (Job, error) {
 // A job paused while running is NEVER taken to cancelled directly: the database refuses that pair too (job_submitted_pause_cancels_through_the_engine, which the API words
 // submitted_job_ends_through_the_engine), so a writer that tries it, the admin surface included, is stopped where every writer passes.
 func (s *Store) Cancel(ctx context.Context, userID, jobID string) (Job, error) {
-	return s.lockedMove(ctx, "cancel", userID, jobID, true, func(tx pgx.Tx, j Job) error {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Job{}, err
+	}
+	return s.lockedMove(ctx, "cancel", userID, jobID, true, s.cancelMove(ctx, userMover(userID)))
+}
+
+// cancelMove is the body of a cancel, whoever takes it: the owner's Cancel runs it as the user and an administrator's AdminCancelIn (admin_moves.go) runs the very same body as the administrator, so a
+// cancel by an administrator releases the reserve and frees the slot exactly as the owner's does. It acts on the job it is handed (j.UserID is the owner, whoever the actor is); only the actor and the
+// way a reason names it come from mv.
+func (s *Store) cancelMove(ctx context.Context, mv mover) func(tx pgx.Tx, j Job) error {
+	return func(tx pgx.Tx, j Job) error {
 		switch {
 		case j.Status == StatusDraft || j.Status == StatusPreviewed:
 			return notAllowed(reasonNotConfirmed)
 		case j.Status == StatusRunning:
-			return s.move(ctx, tx, userID, jobID, StatusCancelling, "cancel requested by the user")
+			return s.moveBy(ctx, tx, mv, j.ID, StatusCancelling, mv.say("cancel requested by %s"))
 		case j.Status == StatusPaused && j.PausedFrom == StatusRunning:
-			return s.move(ctx, tx, userID, jobID, StatusCancelling, "cancel requested by the user while the job was paused: the module is told and releases what it holds")
+			return s.moveBy(ctx, tx, mv, j.ID, StatusCancelling, mv.say("cancel requested by %s while the job was paused: the module is told and releases what it holds"))
 		}
-		if err := s.move(ctx, tx, userID, jobID, StatusCancelled, "cancelled by the user before it started"); err != nil {
+		if err := s.moveBy(ctx, tx, mv, j.ID, StatusCancelled, mv.say("cancelled by %s before it started")); err != nil {
 			return err
 		}
 		rule, err := resultRule("cancelled")
@@ -125,10 +124,10 @@ func (s *Store) Cancel(ctx context.Context, userID, jobID string) (Job, error) {
 			SELECT r.job_id, r.user_id, r.id, r.ordinal, COALESCE(r.email_norm, r.email_raw), 'platform', 'cancelled', NULL, 'free', $3::text
 			FROM platform.job_rows r
 			WHERE r.job_id = $1::uuid AND r.user_id = $2::uuid
-			  AND NOT EXISTS (SELECT 1 FROM platform.job_results x WHERE x.job_id = r.job_id AND x.item_ref = r.id)`, jobID, userID, rule); err != nil {
+			  AND NOT EXISTS (SELECT 1 FROM platform.job_results x WHERE x.job_id = r.job_id AND x.item_ref = r.id)`, j.ID, j.UserID, rule); err != nil {
 			return s.fail(err)
 		}
-		if _, err := s.markNeverSubmittedItems(ctx, tx, jobID); err != nil { // the job ended without sending: the items of its rows get the terminal marker (D9)
+		if _, err := s.markNeverSubmittedItems(ctx, tx, j.ID); err != nil { // the job ended without sending: the items of its rows get the terminal marker (D9)
 			return err
 		}
 		var metered bool
@@ -136,16 +135,19 @@ func (s *Store) Cancel(ctx context.Context, userID, jobID string) (Job, error) {
 			return s.fail(err)
 		}
 		if metered {
-			if _, err := s.mny.ReleaseIn(ctx, tx, jobID); err != nil {
+			if _, err := s.mny.ReleaseIn(ctx, tx, j.ID); err != nil {
 				return err
 			}
 		}
 		return nil
-	})
+	}
 }
 
 // CancelBeforeStart is Cancel under its older name (every caller before the module routes of the close-out used it): the same move, the same refusals.
 func (s *Store) CancelBeforeStart(ctx context.Context, userID, jobID string) (Job, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Job{}, err
+	}
 	return s.Cancel(ctx, userID, jobID)
 }
 
@@ -160,13 +162,24 @@ func (s *Store) CancelBeforeStart(ctx context.Context, userID, jobID string) (Jo
 //
 // Every other status is refused by the lifecycle (job_transition_illegal).
 func (s *Store) Pause(ctx context.Context, userID, jobID string) (Job, error) {
-	return s.lockedMove(ctx, "pause", userID, jobID, false, func(tx pgx.Tx, j Job) error {
-		return s.move(ctx, tx, userID, jobID, StatusPaused, "paused by the user")
-	})
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Job{}, err
+	}
+	return s.lockedMove(ctx, "pause", userID, jobID, false, s.pauseMove(ctx, userMover(userID)))
+}
+
+// pauseMove is the body of a pause, whoever takes it (see cancelMove).
+func (s *Store) pauseMove(ctx context.Context, mv mover) func(tx pgx.Tx, j Job) error {
+	return func(tx pgx.Tx, j Job) error {
+		return s.moveBy(ctx, tx, mv, j.ID, StatusPaused, mv.say("paused by %s"))
+	}
 }
 
 // PauseScheduled is Pause under its older name (when only a scheduled job could be paused): the same move, the same refusals.
 func (s *Store) PauseScheduled(ctx context.Context, userID, jobID string) (Job, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Job{}, err
+	}
 	return s.Pause(ctx, userID, jobID)
 }
 
@@ -175,24 +188,35 @@ func (s *Store) PauseScheduled(ctx context.Context, userID, jobID string) (Job, 
 // before its start, when its start deadline has passed by the database's clock (start_deadline_passed: the engine expires such a job and releases its reserve). A job paused while running has no start
 // deadline to pass: it never expires. The target is read from the row, and the database holds the rule that a pause resumes only where it paused from (job_resume_to_where_it_paused_from).
 func (s *Store) Resume(ctx context.Context, userID, jobID string) (Job, error) {
-	return s.lockedMove(ctx, "resume", userID, jobID, false, func(tx pgx.Tx, j Job) error {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Job{}, err
+	}
+	return s.lockedMove(ctx, "resume", userID, jobID, false, s.resumeMove(ctx, userMover(userID)))
+}
+
+// resumeMove is the body of a resume, whoever takes it (see cancelMove).
+func (s *Store) resumeMove(ctx context.Context, mv mover) func(tx pgx.Tx, j Job) error {
+	return func(tx pgx.Tx, j Job) error {
 		if j.Status != StatusPaused {
 			return notAllowed(reasonNotPaused)
 		}
 		if j.PausedFrom == StatusScheduled {
 			var passed bool
-			if err := tx.QueryRow(ctx, `SELECT start_deadline IS NOT NULL AND start_deadline <= now() FROM platform.jobs WHERE id = $1::uuid AND user_id = $2::uuid`, jobID, userID).Scan(&passed); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT start_deadline IS NOT NULL AND start_deadline <= now() FROM platform.jobs WHERE id = $1::uuid AND user_id = $2::uuid`, j.ID, j.UserID).Scan(&passed); err != nil {
 				return s.fail(err)
 			}
 			if passed {
 				return notAllowed(reasonDeadlinePassed)
 			}
 		}
-		return s.move(ctx, tx, userID, jobID, j.PausedFrom, "resumed by the user")
-	})
+		return s.moveBy(ctx, tx, mv, j.ID, j.PausedFrom, mv.say("resumed by %s"))
+	}
 }
 
 // ResumeScheduled is Resume under its older name (when only a job paused before its start could be resumed): the same move, the same refusals.
 func (s *Store) ResumeScheduled(ctx context.Context, userID, jobID string) (Job, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Job{}, err
+	}
 	return s.Resume(ctx, userID, jobID)
 }

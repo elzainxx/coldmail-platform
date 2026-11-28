@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/coldmail-platform/platform/internal/actor"
 	"github.com/coldmail-platform/platform/internal/money"
 )
 
@@ -28,6 +29,9 @@ const reasonPreviewStatus = "job_status_has_no_preview"
 // reclassified (pending for include, excluded for exclude), both only while the job is draft or previewed, so the answer is the snapshot of the list under the choice, with the fingerprint that
 // names it. On a job that is not chained, or with a value that is neither include nor exclude, it is a bad request and nothing is written.
 func (s *Store) Preview(ctx context.Context, userID, jobID string, opts ...PreviewOption) (Preview, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Preview{}, err
+	}
 	choice, choiceGiven := PreviewChoice(opts...)
 	if err := checkUser(userID); err != nil {
 		return Preview{}, opErr("preview", err)

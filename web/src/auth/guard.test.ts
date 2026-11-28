@@ -18,10 +18,10 @@ const ROUTES: RouteDef[] = [
   route('/open'),
 ]
 
-const OUT: SessionSnapshot = { status: 'signed-out', setupKind: null, endedBecause: null }
-const IN: SessionSnapshot = { status: 'signed-in', setupKind: null, endedBecause: null }
-const INVITED: SessionSnapshot = { status: 'password-required', setupKind: 'invite', endedBecause: null }
-const RESET: SessionSnapshot = { status: 'password-required', setupKind: 'recovery', endedBecause: null }
+const OUT: SessionSnapshot = { status: 'signed-out', setupKind: null, endedBecause: null, aal: null, factors: [] }
+const IN: SessionSnapshot = { status: 'signed-in', setupKind: null, endedBecause: null, aal: 'aal1', factors: [] }
+const INVITED: SessionSnapshot = { status: 'password-required', setupKind: 'invite', endedBecause: null, aal: null, factors: [] }
+const RESET: SessionSnapshot = { status: 'password-required', setupKind: 'recovery', endedBecause: null, aal: null, factors: [] }
 
 const at = (pathname: string, search = '') => ({ pathname, search, hash: '' })
 const guard = (s: SessionSnapshot, path: string, search = '') => guardRoute(s, matchRoute(ROUTES, path)?.route ?? null, at(path, search))

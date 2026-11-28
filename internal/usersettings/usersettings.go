@@ -20,6 +20,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/coldmail-platform/platform/internal/actor"
 )
 
 // Settings is every setting of one user, with the defaults of a user who never stated one.
@@ -124,6 +126,9 @@ func VendorOptOutOf(ctx context.Context, q Querier, userID string) (bool, error)
 // Set states the user's vendor opt-out and returns the settings now in force. It is idempotent: the same value again changes nothing (no history row, the time of the row is the time of the last change),
 // a first row that states the default writes the row and no history, and a change writes exactly one history row, whose actor is the user. A user that does not exist is ErrUnknownUser.
 func (s *Store) Set(ctx context.Context, userID string, vendorOptOut bool) (Settings, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Settings{}, err
+	}
 	if s == nil || s.pool == nil {
 		return Settings{}, opErr("set", ErrNoDB)
 	}

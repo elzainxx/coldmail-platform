@@ -13,8 +13,14 @@ import { routes as jobs } from './pages/jobs/routes.ts'
 import { routes as newjob } from './pages/newjob/routes.ts'
 import { routes as settings } from './pages/settings/routes.ts'
 import { routes as suppressions } from './pages/suppressions/routes.ts'
+import { routes as adminUsers } from './pages/admin/users/routes.ts'
+import { routes as adminCosts } from './pages/admin/costs/routes.ts'
+import { routes as adminMonitor } from './pages/admin/monitor/routes.ts'
+import { routes as adminAudit } from './pages/admin/audit/routes.ts'
+import { routes as adminModules } from './pages/admin/modules/routes.ts'
+import { routes as adminBreakglass } from './pages/admin/breakglass/routes.ts'
 
 /** Every area's routes by name (the nav test reads this to check each entry has a page once its area has any). */
-export const routesByArea = { auth, dashboard, jobs, newjob, accounts, suppressions, settings } as const
+export const routesByArea = { auth, dashboard, jobs, newjob, accounts, suppressions, settings, adminUsers, adminCosts, adminMonitor, adminAudit, adminModules, adminBreakglass } as const
 
-export const routes: RouteDef[] = [...auth, ...dashboard, ...jobs, ...newjob, ...accounts, ...suppressions, ...settings]
+export const routes: RouteDef[] = [...auth, ...dashboard, ...jobs, ...newjob, ...accounts, ...suppressions, ...settings, ...adminUsers, ...adminCosts, ...adminMonitor, ...adminAudit, ...adminModules, ...adminBreakglass]

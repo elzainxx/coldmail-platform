@@ -19,9 +19,9 @@ import (
 // the process with a configuration error that names the dial.
 
 const (
-	testSupabase = "https://abcdefgh.supabase.example"
-	testAnonKey  = "anon-anon-anon-anon"
-	testIndex    = "<!doctype html><title>ColdmailApp</title><div id=root></div>"
+	testGoTrue  = "http://gotrue.invalid:9999/auth/v1"
+	testAnonKey = "anon-anon-anon-anon"
+	testIndex   = "<!doctype html><title>ColdmailApp</title><div id=root></div>"
 )
 
 // builtApp is a directory shaped like a Vite build.
@@ -43,7 +43,7 @@ func builtApp(t *testing.T) string {
 func webEnv(t *testing.T, dir string) map[string]string {
 	return merge(base(closedPortDSN(t)), map[string]string{
 		config.VarWebDir:                dir,
-		config.VarPublicSupabaseURL:     testSupabase,
+		config.VarGoTrueURL:             testGoTrue,
 		config.VarPublicSupabaseAnonKey: testAnonKey,
 	})
 }
@@ -80,18 +80,19 @@ func TestRun_TheServiceServesTheBuiltAppAndEveryPlatformPathKeepsItsAnswer(t *te
 	on := startApp(t, webEnv(t, dir))
 	off := startApp(t, base(closedPortDSN(t)))
 
-	// the app: the root and a route of the app are index.html, the build's own file is itself, /config.json is the two public dials, all under the policy
+	// the app: the root and a route of the app are index.html, the build's own file is itself, all under the policy (connect-src 'self': the browser talks to this service and nothing else)
 	for _, p := range []string{"/", "/jobs", "/jobs/7/results", "/new-send"} {
 		r := get(t, "http://"+on.addr+p)
-		if r.code != http.StatusOK || r.body != testIndex || !strings.Contains(r.header.Get("Content-Security-Policy"), "connect-src 'self' "+testSupabase+";") || r.header.Get("Cache-Control") != "no-store" {
+		if r.code != http.StatusOK || r.body != testIndex || !strings.Contains(r.header.Get("Content-Security-Policy"), "connect-src 'self'; frame-src") || strings.Contains(r.header.Get("Content-Security-Policy"), "gotrue") || r.header.Get("Cache-Control") != "no-store" {
 			t.Errorf("GET %s = %d %q (CSP %q, Cache-Control %q), want the index under the policy", p, r.code, r.body, r.header.Get("Content-Security-Policy"), r.header.Get("Cache-Control"))
 		}
 	}
 	if r := get(t, "http://"+on.addr+"/assets/app-abc123.js"); r.code != http.StatusOK || r.body != "console.log(1)" || r.header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
 		t.Errorf("an asset = %d %q (Cache-Control %q)", r.code, r.body, r.header.Get("Cache-Control"))
 	}
-	if r := get(t, "http://"+on.addr+"/config.json"); r.code != http.StatusOK || r.body != `{"supabase_url":"`+testSupabase+`","anon_key":"`+testAnonKey+`"}` {
-		t.Errorf("/config.json = %d %q", r.code, r.body)
+	// there is no /config.json any more: the browser needs nothing at boot, so the path is the platform's own 404 (with the policy on it), and nowhere does the app hand out the key
+	if r := get(t, "http://"+on.addr+"/config.json"); r.code != http.StatusNotFound || !strings.Contains(r.body, `"code":"not_found"`) || strings.Contains(r.body, testAnonKey) {
+		t.Errorf("/config.json with the app on = %d %q, want the 404 envelope", r.code, r.body)
 	}
 	// a file that is not there is the platform's own 404, with the policy on it and never the index
 	if r := get(t, "http://"+on.addr+"/assets/missing.js"); r.code != http.StatusNotFound || !strings.Contains(r.body, `"code":"not_found"`) || r.header.Get("X-Content-Type-Options") != "nosniff" {
@@ -139,16 +140,16 @@ func TestRun_TheServiceServesTheBuiltAppAndEveryPlatformPathKeepsItsAnswer(t *te
 	}
 }
 
-func TestRun_AWebDirWithoutWhatTheBrowserNeedsRefusesToStartAndNamesTheDial(t *testing.T) {
+func TestRun_AWebDirWithoutWhatTheSignInRoutesNeedRefusesToStartAndNamesTheDial(t *testing.T) {
 	dir := builtApp(t)
 	for _, c := range []struct {
 		name string
 		drop []string
 		want []string
 	}{
-		{"no address", []string{config.VarPublicSupabaseURL}, []string{config.VarPublicSupabaseURL}},
+		{"no address", []string{config.VarGoTrueURL}, []string{config.VarGoTrueURL}},
 		{"no key", []string{config.VarPublicSupabaseAnonKey}, []string{config.VarPublicSupabaseAnonKey}},
-		{"neither", []string{config.VarPublicSupabaseURL, config.VarPublicSupabaseAnonKey}, []string{config.VarPublicSupabaseURL, config.VarPublicSupabaseAnonKey}},
+		{"neither", []string{config.VarGoTrueURL, config.VarPublicSupabaseAnonKey}, []string{config.VarGoTrueURL, config.VarPublicSupabaseAnonKey}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			env := webEnv(t, dir)
@@ -166,7 +167,7 @@ func TestRun_AWebDirWithoutWhatTheBrowserNeedsRefusesToStartAndNamesTheDial(t *t
 					t.Errorf("the message does not name %s: %v", name, err)
 				}
 			}
-			for _, present := range []string{config.VarPublicSupabaseURL, config.VarPublicSupabaseAnonKey} {
+			for _, present := range []string{config.VarGoTrueURL, config.VarPublicSupabaseAnonKey} {
 				named := strings.Contains(err.Error(), present)
 				wanted := false
 				for _, w := range c.want {

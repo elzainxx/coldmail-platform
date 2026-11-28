@@ -1,9 +1,10 @@
 import { t } from '../copy/index.ts'
 import { Link, useIsActive } from '../router.tsx'
 import { cx } from '../ui/index.ts'
-import { NAV_ITEMS, type NavItem } from './navItems.ts'
+import { useIsAdmin } from '../auth/useAdmin.ts'
+import { ADMIN_NAV_ITEM, NAV_ITEMS, type NavItem } from './navItems.ts'
 
-function NavLink({ item, onNavigate }: { item: NavItem; onNavigate?: () => void }) {
+function NavLink({ item, onNavigate }: { item: Pick<NavItem, 'to' | 'label' | 'end'>; onNavigate?: () => void }) {
   const active = useIsActive(item.to, item.end === true)
   return (
     <Link
@@ -29,6 +30,7 @@ export interface NavProps {
 
 /** The main navigation: the seven areas of the app. */
 export function Nav({ id, className, onNavigate }: NavProps) {
+  const isAdmin = useIsAdmin()
   return (
     <nav id={id} aria-label={t('common.nav.label')} className={className}>
       <ul className="flex flex-col gap-0.5">
@@ -37,6 +39,11 @@ export function Nav({ id, className, onNavigate }: NavProps) {
             <NavLink item={item} onNavigate={onNavigate} />
           </li>
         ))}
+        {isAdmin ? (
+          <li key={ADMIN_NAV_ITEM.id}>
+            <NavLink item={ADMIN_NAV_ITEM} onNavigate={onNavigate} />
+          </li>
+        ) : null}
       </ul>
     </nav>
   )

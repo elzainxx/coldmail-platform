@@ -41,6 +41,8 @@ export interface RouteDef {
   element: ComponentType | LazyExoticComponent<ComponentType>
   /** true: the page shows a user's data. It renders nothing and redirects to the sign-in page unless the user is signed in. */
   protected: boolean
+  /** true: a page of the admin area (Phase 7). It must also be `protected`. The shell shows it only to an admin whose session passed the second factor (shell/AdminArea.tsx); anyone else sees what an unknown address shows. */
+  admin?: boolean
   /** true: only for people who are not signed in (the sign-in page). A signed-in user is sent to the dashboard. */
   guestOnly?: boolean
   /** true: reached from an invitation or reset link, to choose a password. Anyone else is sent away. */

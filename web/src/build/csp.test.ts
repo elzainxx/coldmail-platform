@@ -1,16 +1,17 @@
 // The page the build makes must hold nothing the platform's Content-Security-Policy refuses (scripts/check-csp.mjs, and the guard in vite.config.ts that
 // fails the build itself). The instrument is tried on pages that must be refused, each for its own reason.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { SELFTEST_CASES, SELFTEST_FLOOR, check, findViolations, selftest } from '../../scripts/check-csp.mjs'
+import { SELFTEST_CASES, SELFTEST_FLOOR, TRACE_CASES, check, findKeyTraces, findViolations, selftest } from '../../scripts/check-csp.mjs'
 
 const quiet = () => ({ log: vi.fn(), error: vi.fn() })
 
 describe('findViolations', () => {
   it('has a case for every kind of thing it refuses, and each reject case names the reason it fails for', () => {
-    expect(SELFTEST_CASES.length).toBeGreaterThanOrEqual(SELFTEST_FLOOR)
+    expect(SELFTEST_CASES.length + TRACE_CASES.length).toBeGreaterThanOrEqual(SELFTEST_FLOOR) // the floor counts the cases for the page and for the scripts together
+    expect(SELFTEST_CASES.length).toBeGreaterThanOrEqual(10)
     const rejects = SELFTEST_CASES.filter((c) => c.want !== null)
     expect(rejects.length).toBeGreaterThanOrEqual(8)
     for (const c of rejects) {
@@ -36,6 +37,25 @@ describe('findViolations', () => {
   })
 })
 
+describe('findKeyTraces (the page holds no key and calls no sign-in service: its connect-src is \'self\')', () => {
+  it('has a case for every kind of trace it refuses, each naming the reason it fails for, and clean cases that stay clean', () => {
+    const rejects = TRACE_CASES.filter((c) => c.want !== null)
+    expect(rejects.length).toBeGreaterThanOrEqual(7)
+    for (const c of rejects) {
+      const found = findKeyTraces(c.js)
+      expect(found.length, c.name).toBeGreaterThan(0)
+      expect(found.some((l) => l.includes(c.want as string)), `${c.name}: ${JSON.stringify(found)}`).toBe(true)
+    }
+    for (const c of TRACE_CASES.filter((x) => x.want === null)) expect(findKeyTraces(c.js), c.name).toEqual([])
+  })
+
+  it('refuses the old way of signing in (a key header, a config document, the service\'s token route) but not the platform\'s own routes', () => {
+    expect(findKeyTraces('fetch("/session/login",{method:"POST"})')).toEqual([])
+    expect(findKeyTraces('fetch("/session/mfa/verify")')).toEqual([])
+    expect(findKeyTraces('fetch(u+"/token?grant_type=password",{headers:{apikey:k}})').length).toBeGreaterThanOrEqual(2)
+  })
+})
+
 describe('the instrument itself', () => {
   it('its selftest passes, and says how many cases it ran', () => {
     const log = quiet()
@@ -45,9 +65,14 @@ describe('the instrument itself', () => {
 })
 
 describe('check on a directory', () => {
-  function distWith(html: string | null): string {
+  const CLEAN_JS = 'fetch("/session/refresh",{method:"POST",headers:{"X-Platform-Csrf":"1"}}).then(r=>r.json())'
+  function distWith(html: string | null, script: string | null = CLEAN_JS): string {
     const dir = mkdtempSync(join(tmpdir(), 'csp-'))
     if (html !== null) writeFileSync(join(dir, 'index.html'), html)
+    if (script !== null) {
+      mkdirSync(join(dir, 'assets'))
+      writeFileSync(join(dir, 'assets', 'index-1.js'), script)
+    }
     return dir
   }
   const GOOD = '<!doctype html><html><head><script type="module" crossorigin src="/assets/index-1.js"></script><link rel="stylesheet" href="/assets/index-1.css"></head><body><div id="root"></div></body></html>'
@@ -58,6 +83,48 @@ describe('check on a directory', () => {
       const log = quiet()
       expect(check(dir, log)).toBe(0)
       expect(log.log).toHaveBeenCalledWith(expect.stringContaining('no inline script'))
+      expect(log.log).toHaveBeenCalledWith(expect.stringContaining('1 built script(s) read'))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('fails (1) when a built script talks to the sign-in service, naming the file and the reason and never the bytes', () => {
+    const secret = 'SECRET-KEY-VALUE-1234'
+    const dir = distWith(GOOD, `${CLEAN_JS};fetch(base+"/auth/v1/token?grant_type=password",{headers:{apikey:"${secret}"}})`)
+    try {
+      const log = quiet()
+      expect(check(dir, log)).toBe(1)
+      const said = log.error.mock.calls.map((c) => String(c[0])).join('\n')
+      expect(said).toContain('index-1.js')
+      expect(said).toContain('apikey header')
+      expect(said).toContain('path of the sign-in service')
+      expect(said).not.toContain(secret)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('fails (1) for a /config.json request, and the paired clean script passes', () => {
+    const bad = distWith(GOOD, `${CLEAN_JS};fetch("/config.json")`)
+    const good = distWith(GOOD)
+    try {
+      const log = quiet()
+      expect(check(bad, log)).toBe(1)
+      expect(log.error).toHaveBeenCalledWith(expect.stringContaining('config.json'))
+      expect(check(good, quiet())).toBe(0)
+    } finally {
+      rmSync(bad, { recursive: true, force: true })
+      rmSync(good, { recursive: true, force: true })
+    }
+  })
+
+  it('cannot run (2) when the page is clean but there is no built script to read: a check that looked at nothing is not a pass', () => {
+    const dir = distWith(GOOD, null)
+    try {
+      const log = quiet()
+      expect(check(dir, log)).toBe(2)
+      expect(log.error).toHaveBeenCalledWith(expect.stringContaining('matched nothing'))
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

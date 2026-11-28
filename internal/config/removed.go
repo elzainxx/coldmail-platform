@@ -24,6 +24,10 @@ var removedVars = []RemovedVar{
 		Name:    "PLATFORM_M1_VENDOR_REACHABLE",
 		Instead: "module 1 says whether its vendor fallback is reachable (GET /v1/describe, vendor_fallback.reachable) and the platform reads it at every module 1 preview and confirm; switch module 1's own TM_EXTERNAL_* dials, nothing on the platform",
 	},
+	{
+		Name:    "PLATFORM_PUBLIC_SUPABASE_URL",
+		Instead: "the browser no longer talks to the sign-in service at all (every sign-in step is a request to the platform's own /session/ routes): the platform calls GoTrue itself, server to server, at PLATFORM_GOTRUE_URL, and the browser is given neither an address nor a key",
+	},
 }
 
 // RemovedVars returns a copy of the list of removed variables.

@@ -113,6 +113,28 @@ type Claims struct {
 	Role      string
 	Email     string
 	SessionID string
+	// AAL is the authenticator assurance level Supabase puts in the token: "aal1" (a password) or "aal2" (a second factor, TOTP, was verified in this session). "" when the claim is absent or not a string.
+	// Carried like Role and Email: the admin console REQUIRES aal2, so an absent claim is never read as aal2.
+	AAL string
+	// AMR lists how the session was authenticated, newest first as GoTrue writes it: {"method":"totp","timestamp":<unix seconds>}. Entries of the wrong shape are dropped. The break-glass reads the
+	// timestamp of the latest "totp" entry (LastTOTP) to ask for a code entered a moment ago.
+	AMR []AMREntry
+}
+
+// AMREntry is one authentication method of the token's amr claim.
+type AMREntry struct {
+	Method    string
+	Timestamp time.Time
+}
+
+// LastTOTP is the time of the newest "totp" entry of the amr claim; ok is false when there is none.
+func (c Claims) LastTOTP() (t time.Time, ok bool) {
+	for _, e := range c.AMR {
+		if e.Method == "totp" && !e.Timestamp.IsZero() && (!ok || e.Timestamp.After(t)) {
+			t, ok = e.Timestamp, true
+		}
+	}
+	return t, ok
 }
 
 // Options configures a Verifier. At least one of HMACSecret and JWKSURL is required.
@@ -417,7 +439,32 @@ func (v *Verifier) checkClaims(now time.Time, p map[string]json.RawMessage) (Cla
 	c.Role, _ = asString(p["role"])
 	c.Email, _ = asString(p["email"])
 	c.SessionID, _ = asString(p["session_id"])
+	c.AAL, _ = asString(p["aal"])
+	c.AMR = amrOf(p["amr"])
 	return c, nil
+}
+
+// amrOf reads the amr claim, an array of {"method": string, "timestamp": number}. Anything else (a missing claim, a string array, an entry of the wrong shape) yields no entry for that part: the claim
+// is carried, never trusted, and only an entry that is exactly that shape counts.
+func amrOf(raw json.RawMessage) []AMREntry {
+	if len(raw) == 0 || raw[0] != '[' {
+		return nil
+	}
+	var list []struct {
+		Method    *string  `json:"method"`
+		Timestamp *float64 `json:"timestamp"`
+	}
+	if json.Unmarshal(raw, &list) != nil {
+		return nil
+	}
+	var out []AMREntry
+	for _, e := range list {
+		if e.Method == nil || e.Timestamp == nil || *e.Timestamp <= 0 || *e.Timestamp > 1e11 {
+			continue
+		}
+		out = append(out, AMREntry{Method: *e.Method, Timestamp: time.Unix(int64(*e.Timestamp), 0).UTC()})
+	}
+	return out
 }
 
 // audienceOf reads aud, a string or an array of strings.

@@ -1,11 +1,11 @@
 // Settings: the vendor opt-out (with its disclosure), the account (the address, change the password) and sign out.
 //
 // THE PASSWORDS of the change-password form are in uncontrolled inputs: no state holds them, they are read from the form at the submit, handed to the session's
-// sign-in client and emptied. They are in no address and in no log.
+// client of /session/password and emptied. They are in no address and in no log.
 import { useEffect, useState, type FormEvent } from 'react'
 import { meApi, settingsApi } from '../../api/endpoints.ts'
 import { isAbortError, isApiError } from '../../api/errors.ts'
-import { isAuthError, type AuthErrorKind } from '../../auth/gotrue.ts'
+import { isAuthError, type AuthErrorKind } from '../../auth/sessionClient.ts'
 import { SIGN_IN_PATH } from '../../auth/paths.ts'
 import { PASSWORD_MAX_BYTES, PASSWORD_MIN_LENGTH, passwordProblem, type PasswordProblem } from '../../auth/password.ts'
 import { session } from '../../auth/session.ts'
@@ -126,14 +126,13 @@ const PROBLEM_COPY: Record<PasswordProblem, CopyKey> = {
   mismatch: 'auth.password.mismatch',
 }
 
-/** What each way the sign-in service can refuse a new password means to the user (its own text is never read). */
+/** What each way the platform can refuse a new password means to the user (only the code of its answer is read, never its sentence). */
 const AUTH_LINE: Partial<Record<AuthErrorKind, CopyKey>> = {
   weak_password: 'auth.error.weak_password',
-  same_password: 'auth.error.same_password',
   rate_limited: 'auth.error.rate_limited',
-  unavailable: 'auth.error.unavailable',
+  auth_unavailable: 'auth.error.auth_unavailable',
   network: 'auth.error.network',
-  session_ended: 'settings.password.sessionEnded',
+  no_session: 'settings.password.sessionEnded',
 }
 
 function passwordFailureText(err: unknown): string {
@@ -176,7 +175,7 @@ function AccountCard() {
     if (found !== null) return // nothing was sent: what the user typed stays
     setBusy(true)
     try {
-      await session.setPassword(password)
+      await session.changePassword(password)
       toast.notify(t('settings.password.done'), { tone: 'success' })
     } catch (err) {
       if (isAbortError(err)) return
@@ -237,7 +236,7 @@ function AccountCard() {
 
 function SessionCard() {
   const signOut = () => {
-    void session.signOut() // wipes the tokens at once (GoTrue is told afterwards) ...
+    void session.signOut() // wipes the tokens at once (the platform is told afterwards) ...
     navigate(SIGN_IN_PATH, { replace: true }) // ... so the sign-in page is shown with nothing of the user left
   }
   return (

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/coldmail-platform/platform/internal/actor"
 	"github.com/coldmail-platform/platform/internal/faultpoint"
 	"github.com/coldmail-platform/platform/internal/money"
 	"github.com/coldmail-platform/platform/internal/suppress"
@@ -48,6 +49,9 @@ import (
 //
 // The slot is not checked in Go, on purpose: the index is what decides (the concurrency test shows both confirms succeed when it is dropped).
 func (s *Store) Confirm(ctx context.Context, userID string, req ConfirmReq) (ConfirmResult, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return ConfirmResult{}, err
+	}
 	if err := checkUser(userID); err != nil {
 		return ConfirmResult{}, opErr("confirm", err)
 	}

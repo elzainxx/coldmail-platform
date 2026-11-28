@@ -60,13 +60,13 @@ type service struct {
 	web          WebHandler
 }
 
-// IsPlatformPath says whether a request path is the platform's own and never the web app's, whatever is mounted on it: `/healthz` and `/readyz`, everything under `/u/` (the public unsubscribe routes)
-// and everything under `/v1/` or any other API version (`/v2/`, `/v10/` ...). The catch-all never offers such a path to Deps.Web, so an unknown `/v1/...` stays the JSON 404 and a wrong verb on a
+// IsPlatformPath says whether a request path is the platform's own and never the web app's, whatever is mounted on it: `/healthz` and `/readyz`, everything under `/u/` (the public unsubscribe routes),
+// everything under `/session/` (the sign-in routes of internal/session: a GET of one is the 405 with its Allow header, never the app's index.html) and everything under `/v1/` or any other API version (`/v2/`, `/v10/` ...). The catch-all never offers such a path to Deps.Web, so an unknown `/v1/...` stays the JSON 404 and a wrong verb on a
 // real route stays the 405, byte for byte, with the web app on or off.
 func IsPlatformPath(p string) bool {
 	first, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
 	switch first {
-	case "u", "healthz", "readyz":
+	case "u", "session", "healthz", "readyz":
 		return true
 	}
 	if len(first) >= 2 && first[0] == 'v' {

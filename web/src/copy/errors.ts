@@ -1,12 +1,16 @@
 // One customer wording per API error code and per `not_allowed` / `preview_stale` reason (Docs/jobs-api.md, "Errors"), and per error the app makes
 // itself (no network, an unreadable reply). Each line says what happened and what to do, in words a customer uses.
+// Phase 7 adds ONE operator wording per code of the admin API's error table (Docs/admin-api.md) and for the two codes an administrator meets while viewing as a user: the same file, the same lookup,
+// the operator's plain words (the last section). Closed words (the `reason` of conflict, module_failed and invite_unavailable, the `why` of validation_failed) get a line of their own.
 // The API's own `message` is never shown (it is a sentence for developers); an unknown code shows `error.unknown` and is logged to the console.
 //
 // How a line is chosen (copy/index.ts, errorText):
-//   code + reason  ->  error.<code>.<reason>        (only for the codes whose reason is a closed list of words: not_allowed, preview_stale)
+//   code + reason  ->  error.<code>.<reason>        (only for the codes whose reason is a closed list of words: not_allowed, preview_stale, conflict, module_failed, invite_unavailable)
+//   code + why     ->  error.validation_failed.<why>  (the admin API's closed words, ADMIN_VALIDATION_WHYS)
 //   code           ->  error.<code>
+//   a line with {module} is used only when the error names a module (m1, m2, m3); otherwise the code's own line
 //   a line with {needed}, {available}, {shortfall}, {limit} is used only when the error carries the number; otherwise error.<code>.plain
-// copy.test.ts holds the three tables below equal to the list of codes in api/errors.ts and to Docs/jobs-api.md.
+// copy.test.ts holds the tables below equal to the list of codes in api/errors.ts and to the error tables of Docs/jobs-api.md and Docs/admin-api.md.
 import type { AreaCopy } from './types.ts'
 
 export const errors = {
@@ -92,4 +96,68 @@ export const errors = {
   'error.field.not_found': 'We could not find this.',
   'error.field.conflict': 'This conflicts with something you already have.',
   'error.field.forbidden_value': 'This value is not allowed.',
+
+  // ---- the admin API's codes (Docs/admin-api.md, "Errors") and the two an administrator meets while viewing as a user (Docs/jobs-api.md): the OPERATOR's wording ----
+  // An operator may read "module" and "engine"; nothing else of the internals (copy.test.ts: operatorKeys). Each line says what happened and what to do, and whether anything was changed.
+  'error.forbidden': 'This account is not an active administrator, so it cannot do that. If you should have access, ask another administrator.',
+  'error.mfa_required': 'The admin area needs your second factor. Enter a code from your authenticator app, then try again.',
+  'error.mfa_stale': 'This action needs a code you entered a moment ago. Enter a fresh code from your authenticator app and try again.',
+  'error.reason_required': 'Give a reason of 3 to 500 characters. Nothing was done.',
+  'error.audit_unavailable': 'The record of this action could not be written, so nothing was done and nothing was shown. Try again.',
+  'error.invite_unavailable': 'Invitations are not set up on this server, so nothing was sent. Ask the person who runs the platform to set them up.',
+  'error.invite_unavailable.login_created_account_not_saved':
+    'The sign-in for this address was created, but the user could not be saved here. Do not invite the address again. Ask the person who runs the platform to repair it; the log holds the details under the reference below.',
+  'error.module_unconfigured': 'That module is not set up on this server, so nothing was done. Ask the person who runs the platform to set it up.',
+  'error.impersonation_active': 'You are already viewing as a user. End that view first, then try again.',
+  'error.impersonation_invalid':
+    'This view as a user is no longer valid: it ended, it ran out of time, or it is not yours. Go back to the admin area and start it again.',
+  'error.impersonation_read_only': 'You are viewing as a user, and that view is read-only. Nothing was changed. End the view to work in the admin area.',
+  'error.already_exists': 'That already exists, so nothing new was created.',
+  'error.conflict':
+    'That cannot be done in the current state. For example, you cannot disable your own account, and something that is already as you asked cannot be set again. Reload the page to see where things stand.',
+  'error.conflict.insufficient_credits':
+    'This user has {available} credits available, and {needed} were to be removed, so nothing was changed. Remove at most {available}.',
+  'error.conflict.insufficient_credits.plain': 'This user does not have that many credits available, so nothing was changed. Remove fewer.',
+  'error.conflict.idempotency_key_reused': 'This request key was already used for a different request, so nothing was done. Start the action again from the beginning.',
+  'error.conflict.busy': "Another change to this user's credits is still in progress. Wait a moment and try again.",
+  'error.conflict.job_transition_illegal': 'The job cannot move that way from where it is now. Reload the page to see its state.',
+  'error.conflict.job_module_cannot_cancel': 'This kind of job cannot be cancelled once it has started.',
+  'error.conflict.job_module_cannot_pause': 'This kind of job cannot be paused.',
+  'error.conflict.job_submitted_pause_cancels_through_the_engine':
+    'This job has already been handed over for processing, so it cannot be paused. A cancel stops it as soon as it can.',
+  'error.conflict.not_paused': 'This job is not paused, so it cannot be resumed. Reload the page to see where it stands.',
+  'error.conflict.start_deadline_passed': 'The time this job was due to start has passed, so it cannot be resumed. Cancel it instead.',
+  'error.conflict.not_confirmed': 'This job has not been confirmed, so that cannot be done to it yet.',
+  'error.module_failed':
+    "A module could not do this. Nothing is known to have changed. Look at that module's page for its current state, then try again.",
+  'error.module_failed.unavailable': '{module} could not be reached or is not ready. Nothing was changed. Try again in a moment.',
+  'error.module_failed.timeout':
+    '{module} did not answer in time. The change may or may not have been made: look at its current state before you try again.',
+  'error.module_failed.refused':
+    "{module} said no to this request. Nothing was shown or changed. Check that the account has a credential to give and that the platform's key for that module is still accepted.",
+  'error.module_failed.unsupported': '{module} does not offer this action: its switch for it is off, or it is an older version. Nothing was changed.',
+  'error.module_failed.contract':
+    '{module} answered in a way the platform does not understand, so the result is not known. Look at the current state before you try again.',
+  'error.module_failed.internal': '{module} had a fault of its own. Try again in a moment. If it keeps happening, look at that module\'s own log.',
+  'error.module_failed.unauthorized':
+    "{module} refused the platform's own key. This is a setup fault: ask the person who runs the platform to check that module's operator key.",
+  'error.module_failed.failed': '{module} could not do this, or the change could not be confirmed. Look at its current state before you try again.',
+
+  // The closed words of the admin API's validation_failed (details.why): what is wrong with the field the screen puts the line beside.
+  'error.validation_failed.vendor_must_exceed_one': 'The vendor fallback must cost more than 1 credit. Enter a higher cost.',
+  'error.validation_failed.not_in_the_future': 'The end date must be in the future. Pick a later date and time.',
+  'error.validation_failed.too_far': 'The end date can be at most 365 days from now. Pick an earlier date and time.',
+  'error.validation_failed.not_a_time': 'That is not a date and time the system can read. Use the format shown next to the field.',
+  'error.validation_failed.not_metered': 'Module 3 holds no credits, so there is nothing to change there. Choose module 1 or module 2.',
+  'error.validation_failed.must_be_m1_or_m2': 'Choose module 1 or module 2.',
+  'error.validation_failed.is_an_administrator': 'An administrator cannot be viewed as a user. Choose a user who is not an administrator.',
+  'error.validation_failed.too_long':
+    'That is too long. A reason that reaches the credit ledger can hold at most 1,000 bytes, and fewer characters if some are outside the basic alphabet. Shorten it.',
+  'error.validation_failed.out_of_range': 'A number is outside the allowed range. Check it and try again.',
+  'error.validation_failed.required': 'A required value is missing. Fill it in and try again.',
+  'error.validation_failed.invalid': 'A value is not valid. Check what you entered and try again.',
+  'error.validation_failed.malformed': 'A value is not written correctly. Check what you entered and try again.',
+  'error.validation_failed.not_after_from': 'The end of the range must be after its start.',
+  'error.validation_failed.ordering': 'That value must stay in order with another setting, and it does not. Check the settings next to it.',
+  'error.validation_failed.unknown_parameter': 'The request has a filter this screen does not know. Reload the page and try again.',
 } as const satisfies AreaCopy<'error'>

@@ -1,0 +1,252 @@
+// The client of the platform's own session routes (Docs/phase-7-spec.md, "Session"). The browser no longer talks to the sign-in service (GoTrue) at all and holds
+// no key: every step goes to the platform at its own origin under /session/.
+//
+//   POST /session/login         { email, password }                                -> the session body, and the refresh cookie
+//   POST /session/refresh       (the cookie)    + X-Platform-Csrf: 1               -> the session body (401 no_session: nobody is signed in)
+//   POST /session/logout        (the cookie)    + X-Platform-Csrf: 1               -> 204, the cookie cleared
+//   POST /session/forgot        { email }                                          -> 202 always (nothing is said about the address)
+//   POST /session/set-password  { access_token, refresh_token, password }          -> the session body (the tokens are the invite or reset link's)
+//   POST /session/password      { password }    (Bearer)                           -> 204
+//   POST /session/mfa/enroll    (Bearer)                                           -> { factor_id, secret, uri, qr_svg }
+//   POST /session/mfa/verify    { factor_id, code }   (Bearer)                     -> the session body, aal2, and a new cookie
+//
+// The session body is { access_token, expires_in, aal, factors:[{id,type,status}] }. The REFRESH token is never in a body: it is the httpOnly cookie, which this page
+// cannot read, write or send by hand (credentials: 'same-origin' lets the browser attach it to the two routes that take it). The access token is returned to the caller and
+// written nowhere here. The two cookie routes carry `X-Platform-Csrf: 1`: a cross-site page cannot add a custom header without a CORS preflight the platform never answers
+// (decision 3); the Bearer routes are not cookie routes and carry the access token instead.
+//
+// The platform's own error envelope is read for its CODE only and then dropped: a failure becomes an AuthError whose `kind` the pages turn into a line of the copy
+// catalogue (auth/errors.ts). The sign-in service's words never reach this page (decision 5), and neither do the platform's sentences.
+
+export type Aal = 'aal1' | 'aal2'
+
+export interface FactorInfo {
+  id: string
+  type: string
+  status: string
+}
+
+/** What a sign-in, a refresh, a set-password and a verified code answer with: the access token (memory only), how long it lives, and what the user has proven. */
+export interface Grant {
+  accessToken: string
+  /** seconds, as the platform says */
+  expiresIn: number
+  aal: Aal
+  factors: FactorInfo[]
+}
+
+/** The tokens of an invite or reset link (parsed from the URL hash by auth/hash.ts): posted ONCE to /session/set-password with the new password. */
+export interface LinkTokens {
+  accessToken: string
+  refreshToken: string
+  /** seconds, as the link says (kept only because the parser reads it; nothing schedules a refresh from a link's tokens) */
+  expiresIn: number
+}
+
+/** A TOTP factor just created, to be shown once: the QR picture, the same secret as text, and the factor's id for the verify call. */
+export interface MfaEnrollment {
+  factorId: string
+  secret: string
+  uri: string
+  /** an SVG document or a data URI, as the platform sends it: render it only through auth/mfa.ts qrImageSrc */
+  qrSvg: string
+}
+
+export type AuthErrorKind =
+  | 'invalid_credentials'
+  | 'no_session'
+  | 'csrf_refused'
+  | 'weak_password'
+  | 'link_invalid'
+  | 'mfa_invalid_code'
+  | 'rate_limited'
+  | 'auth_unavailable'
+  | 'network'
+  | 'unknown'
+
+export const AUTH_ERROR_KINDS: readonly AuthErrorKind[] = [
+  'invalid_credentials',
+  'no_session',
+  'csrf_refused',
+  'weak_password',
+  'link_invalid',
+  'mfa_invalid_code',
+  'rate_limited',
+  'auth_unavailable',
+  'network',
+  'unknown',
+]
+
+export class AuthError extends Error {
+  readonly kind: AuthErrorKind
+  readonly status: number
+
+  constructor(kind: AuthErrorKind, status: number) {
+    super(kind) // the kind, never a sentence from the server
+    this.name = 'AuthError'
+    this.kind = kind
+    this.status = status
+  }
+}
+
+export function isAuthError(e: unknown): e is AuthError {
+  return e instanceof AuthError
+}
+
+export interface SessionClient {
+  login(email: string, password: string): Promise<Grant>
+  /** The cookie and the CSRF header. Rejects with kind `no_session` when nobody is signed in (the cookie is gone, expired or refused). */
+  refresh(): Promise<Grant>
+  /** The cookie and the CSRF header. The platform revokes the session at the sign-in service and clears the cookie. */
+  logout(): Promise<void>
+  /** Resolves for every answer that is about the address (the platform says 202 whoever it is); rejects only when the request could not be made or the service failed. */
+  forgot(email: string): Promise<void>
+  setPassword(link: Pick<LinkTokens, 'accessToken' | 'refreshToken'>, password: string): Promise<Grant>
+  changePassword(accessToken: string, password: string): Promise<void>
+  mfaEnroll(accessToken: string): Promise<MfaEnrollment>
+  mfaVerify(accessToken: string, factorId: string, code: string): Promise<Grant>
+}
+
+function asRecord(v: unknown): Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+}
+
+/**
+ * What a failed answer means, from its status and the CODE of the envelope `{"error":{"code",...}}` (the message and the request id are read nowhere). A code that is
+ * not one of the session codes is `unknown`, never shown; a 429 and a 5xx are what they say whatever the body.
+ */
+export function classifyAuthFailure(status: number, body: unknown): AuthErrorKind {
+  const code = asRecord(asRecord(body)['error'])['code']
+  switch (code) {
+    case 'invalid_credentials':
+    case 'csrf_refused':
+    case 'weak_password':
+    case 'link_invalid':
+    case 'mfa_invalid_code':
+    case 'rate_limited':
+    case 'auth_unavailable':
+    case 'no_session':
+      return code
+    case 'unauthenticated': // a Bearer route that did not accept the access token: the same thing to this page as having no session
+      return 'no_session'
+  }
+  if (status === 429) return 'rate_limited'
+  if (status >= 500) return 'auth_unavailable'
+  return 'unknown'
+}
+
+function readFactors(v: unknown): FactorInfo[] {
+  if (!Array.isArray(v)) return []
+  const out: FactorInfo[] = []
+  for (const item of v) {
+    const f = asRecord(item)
+    if (typeof f['id'] === 'string' && f['id'] !== '' && typeof f['type'] === 'string' && typeof f['status'] === 'string') {
+      out.push({ id: f['id'], type: f['type'], status: f['status'] })
+    }
+  }
+  return out
+}
+
+/** The session body, or null when it holds no access token (an answer this app cannot use). An unreadable `aal` is the lower of the two: nothing is granted by guessing. */
+export function readGrant(body: unknown): Grant | null {
+  const b = asRecord(body)
+  const access = b['access_token']
+  if (typeof access !== 'string' || access === '') return null
+  const expiresIn = b['expires_in']
+  return {
+    accessToken: access,
+    expiresIn: typeof expiresIn === 'number' && expiresIn > 0 ? expiresIn : 3600,
+    aal: b['aal'] === 'aal2' ? 'aal2' : 'aal1',
+    factors: readFactors(b['factors']),
+  }
+}
+
+function readEnrollment(body: unknown): MfaEnrollment | null {
+  const b = asRecord(body)
+  const { factor_id: factorId, secret, uri, qr_svg: qrSvg } = b
+  if (typeof factorId !== 'string' || factorId === '' || typeof secret !== 'string' || secret === '') return null
+  return { factorId, secret, uri: typeof uri === 'string' ? uri : '', qrSvg: typeof qrSvg === 'string' ? qrSvg : '' }
+}
+
+export function createSessionClient(fetchImpl?: typeof fetch): SessionClient {
+  // The fetch is looked up at the moment of the call, so a test that stubs the global one after this module loaded is heard.
+  const doFetch = (input: string, init: RequestInit) => (fetchImpl ?? globalThis.fetch)(input, init)
+
+  async function call(path: string, opts: { body?: unknown; bearer?: string; csrf?: boolean } = {}): Promise<{ status: number; body: unknown }> {
+    const headers: Record<string, string> = { Accept: 'application/json' }
+    if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
+    if (opts.bearer !== undefined) headers['Authorization'] = `Bearer ${opts.bearer}`
+    if (opts.csrf === true) headers['X-Platform-Csrf'] = '1'
+    let res: Response
+    try {
+      res = await doFetch(path, {
+        method: 'POST',
+        headers,
+        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+        cache: 'no-store',
+        // the page's own origin only: the browser attaches the httpOnly refresh cookie to /session/refresh and /session/logout and never lets this code see it
+        credentials: 'same-origin',
+      })
+    } catch {
+      throw new AuthError('network', 0)
+    }
+    let body: unknown
+    try {
+      const text = await res.text()
+      body = text === '' ? undefined : JSON.parse(text)
+    } catch {
+      body = undefined
+    }
+    if (!res.ok) throw new AuthError(classifyAuthFailure(res.status, body), res.status)
+    return { status: res.status, body }
+  }
+
+  async function grantFrom(res: { status: number; body: unknown }): Promise<Grant> {
+    const grant = readGrant(res.body)
+    if (grant === null) throw new AuthError('unknown', res.status)
+    return grant
+  }
+
+  return {
+    async login(email, password) {
+      try {
+        return await grantFrom(await call('/session/login', { body: { email, password } }))
+      } catch (e) {
+        // A malformed address or an empty field is the same answer to the user as a wrong password (the platform says one thing for every cause of a refusal).
+        if (isAuthError(e) && e.kind === 'unknown' && e.status === 400) throw new AuthError('invalid_credentials', 400)
+        throw e
+      }
+    },
+    async refresh() {
+      return grantFrom(await call('/session/refresh', { csrf: true }))
+    },
+    async logout() {
+      await call('/session/logout', { csrf: true })
+    },
+    async forgot(email) {
+      try {
+        await call('/session/forgot', { body: { email } })
+      } catch (e) {
+        // The page says the same thing whether or not the address has an account, so an answer that is about the address (a 4xx) is not told. Only "could not ask"
+        // (no network), "asked too often" and "the service failed" are real failures: none of them says anything about the address.
+        if (isAuthError(e) && e.kind !== 'network' && e.kind !== 'auth_unavailable' && e.kind !== 'rate_limited') return
+        throw e
+      }
+    },
+    async setPassword(link, password) {
+      return grantFrom(await call('/session/set-password', { body: { access_token: link.accessToken, refresh_token: link.refreshToken, password } }))
+    },
+    async changePassword(accessToken, password) {
+      await call('/session/password', { body: { password }, bearer: accessToken })
+    },
+    async mfaEnroll(accessToken) {
+      const res = await call('/session/mfa/enroll', { bearer: accessToken })
+      const enrollment = readEnrollment(res.body)
+      if (enrollment === null) throw new AuthError('unknown', res.status)
+      return enrollment
+    },
+    async mfaVerify(accessToken, factorId, code) {
+      return grantFrom(await call('/session/mfa/verify', { body: { factor_id: factorId, code }, bearer: accessToken }))
+    },
+  }
+}

@@ -10,6 +10,8 @@ import (
 	"io"
 	"sort"
 	"strings"
+
+	"github.com/coldmail-platform/platform/internal/actor"
 )
 
 // THE CSV IMPORT (Phase 6, A4). One call reads the list, classifies every line and writes the valid addresses through AddMany, which validates them first: this file writes nothing itself.
@@ -69,6 +71,9 @@ func (e *ImportHeaderError) Error() string {
 // *ImportHeaderError, *TooManyRowsError, ErrBadUser, a failure of the database (mapped as AddMany maps it), and whatever the body's reader returns (a cap of bytes, a dropped connection), unwrapped so that
 // errors.As reaches an *http.MaxBytesError.
 func ImportCSV(ctx context.Context, q Execer, userID string, body io.Reader, maxRows int) (ImportResult, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return ImportResult{}, err
+	}
 	if !uuidShape.MatchString(userID) {
 		return ImportResult{}, opErr("import", ErrBadUser)
 	}

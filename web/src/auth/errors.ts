@@ -1,16 +1,17 @@
-// What a sign-in service failure means to the user: one line of the catalogue per kind. GoTrue's own text is never read (auth/gotrue.ts drops it).
+// What a sign-in failure means to the user: one line of the catalogue per kind (the closed set of codes of the session routes, Docs/phase-7-spec.md "Session", plus the two
+// the page makes itself). The platform's own sentence is never read (auth/sessionClient.ts keeps the code only) and neither is the sign-in service's.
 import type { CopyKey } from '../copy/index.ts'
-import { AuthError, type AuthErrorKind } from './gotrue.ts'
+import { AuthError, type AuthErrorKind } from './sessionClient.ts'
 
 const KEYS: Record<AuthErrorKind, CopyKey> = {
   invalid_credentials: 'auth.error.invalid_credentials',
-  email_not_confirmed: 'auth.error.email_not_confirmed',
-  account_disabled: 'auth.error.account_disabled',
-  rate_limited: 'auth.error.rate_limited',
+  no_session: 'auth.error.no_session',
+  csrf_refused: 'auth.error.csrf_refused',
   weak_password: 'auth.error.weak_password',
-  same_password: 'auth.error.same_password',
-  session_ended: 'auth.error.session_ended',
-  unavailable: 'auth.error.unavailable',
+  link_invalid: 'auth.error.link_invalid',
+  mfa_invalid_code: 'auth.error.mfa_invalid_code',
+  rate_limited: 'auth.error.rate_limited',
+  auth_unavailable: 'auth.error.auth_unavailable',
   network: 'auth.error.network',
   unknown: 'auth.error.unknown',
 }

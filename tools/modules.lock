@@ -3,4 +3,4 @@
 # The parent repository (elzainxx/coldmail) pins the same three commits as submodules; tools/check-modules-lock.sh <parent-dir> compares the two when you re-pin.
 coldmail-verify 8aa147c50890a0fb90898b45ddf331874659d11d
 coldmail-send-managed 00655333b803e8a3dddf8d69730f2c57bdf9ea59
-coldmail-send-byo 67a7e15d727812123655f0fd680ad5f4d70af431
+coldmail-send-byo 1637aec9903a7c61729f82b66ca42334fbd182b8

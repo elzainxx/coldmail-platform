@@ -18,7 +18,7 @@ node scripts/check-csp.mjs && node scripts/check-csp.mjs --selftest           # 
 | `src/pages/<area>/` | one folder per area; `routes.ts` in each is **the only file that registers a page** |
 | `src/copy/` | the catalogue: `common.ts`, `auth.ts`, `errors.ts` (mine) and one file per area (the area's agent) |
 | `src/api/` | `client.ts` (`api.get/post/put/del`), `endpoints.ts` (one typed function per route), `types.ts`, `errors.ts`, `poll.ts` |
-| `src/auth/` | the session (in memory), the sign-in client (`gotrue.ts`), the guard |
+| `src/auth/` | the session (access token in memory; the refresh token is the platform's httpOnly cookie), the client of the platform's `/session/*` routes (`sessionClient.ts`: the browser never talks to the sign-in service), the guard, the second step (`mfa.ts`, `useAal`, `useIsAdmin`) |
 | `src/shell/` | the frames (top bar, navigation, skip link), theme, error boundary, offline banner |
 | `src/test/helpers.tsx` | `renderApp(path)`, `signInForTest()`, `mockApi({...})`, `resetForTest()`: for your page tests |
 
@@ -54,15 +54,22 @@ You touch **only** `src/pages/<your area>/` and `src/copy/<your area>.ts` (and y
 - **`src/api/types.ts` is the contract to reconcile.** Part 1 is verified against the Go views; part 2 (me, balances, template check, suppressions, module 3 accounts) follows the
   new sections of `Docs/jobs-api.md` as they were on 2026-11-28 while those routes were still being built. If an answer differs, fix `types.ts`, `endpoints.ts` and `copy/errors.ts` together.
   `copy.test.ts` reads the error table of `Docs/jobs-api.md` and is red until every code and every `not_allowed` reason in it has a customer line in `src/copy/errors.ts`.
-- **The session lives in memory only** (`src/auth/session.ts`). No storage API is called anywhere except `src/shell/theme.ts` (the word "light" or "dark"): a scan fails otherwise.
-  A reload signs the user out; an expired token is refreshed silently a minute before `exp` and once more after a 401; a refused refresh ends the session and the router guard
-  sends the user to the sign-in page (which says why). A page restored from the back-forward cache is wiped.
-- **An invite or reset link** lands with `#access_token=…&type=invite|recovery`: `main.tsx` reads it once, removes it from the address bar and keeps the tokens in memory
-  (`auth/hash.ts`); the app then shows only the choose-a-password page. Password rule: 12 to 72 characters (`auth/password.ts`), stated on the page.
+- **The access token lives in memory only** (`src/auth/session.ts`); the refresh token is the platform's httpOnly cookie `__Host-coldmail_rt`, which the page cannot read (Docs/phase-7-spec.md
+  decisions 1 to 4). No storage API is called anywhere except `src/shell/theme.ts` (the word "light" or "dark"): a scan fails otherwise. **A reload does not sign the user out**: before any
+  screen is drawn the app calls `POST /session/refresh` once (a neutral loading state meanwhile, never the sign-in page); a 401 `no_session` shows the sign-in page, and a network failure or a 503
+  shows a "cannot reach the service" screen with Try again, NOT the sign-in page. An expired token is refreshed silently a minute before `exp` and once more after a 401, through the same
+  route; a refused refresh ends the session and the router guard sends the user to the sign-in page (which says why). Sign out clears the memory first and then calls `POST /session/logout`
+  (the cookie routes carry `X-Platform-Csrf: 1`). A page restored from the back-forward cache is wiped.
+- **The second step (TOTP)**: the session snapshot has `aal` and `factors`; `pages/auth/MfaGate.tsx` (reason `'admin'`) shows the enrol screen (QR picture as an `<img>`, the secret as text, one code
+  field) or the verify screen and lets its children through at aal2; `verifyFreshMfa(factorId, code)` (`auth/mfa.ts`) replaces the token set with one whose latest verification is now (the
+  break-glass). `useIsAdmin()` reads `is_admin` of `GET /v1/me` (a missing field is false). `setImpersonation(id | null)` (`api/client.ts`) makes every API call carry `X-Impersonation: <id>`.
+- **An invite or reset link** lands with `#access_token=…&refresh_token=…&type=invite|recovery`: `main.tsx` reads it once, removes it from the address bar and keeps the tokens in memory
+  (`auth/hash.ts`); the app then shows only the choose-a-password page, and posts the two tokens and the new password ONCE to `POST /session/set-password`, whose answer is the real session.
+  Password rule: 12 to 72 characters (`auth/password.ts`), stated on the page.
 - **The email links** (invite, reset) point where GoTrue's Site URL points: that must be the platform's public origin (the app sends no `redirect_to`), and the link carries the
   session in the URL hash, which the app reads once.
-- **`/config.json`**: `supabase_url` is the address GoTrue answers at. A hosted project given as its bare origin (`https://<ref>.supabase.co`, what `install.md` says) gets `/auth/v1`
-  added; any other URL is used as it is (the e2e GoTrue answers at the root).
+- **No `/config.json`, no key**: the app holds no address of the sign-in service and no key (Phase 7 decision 1); the page's `connect-src` is `'self'`. `npm run check:csp` fails a build that
+  names the sign-in service or a key.
 - **Light and dark**: the system preference decides until the user picks one with the toggle (`data-theme` on `<html>`, one stored word). A stored override that differs
   from the system can flash once before the first paint (no inline script is allowed to prevent it).
 
@@ -79,7 +86,7 @@ To run the CSP check in CI (needs `package.json` and `.github/workflows/web.yml`
 
 Hand-written focus trap (not `<dialog>`); the router renders nothing while a guard redirects; `404`s of `/v1/me` are tolerated (the top bar shows no name); a refused refresh signs out,
 a refresh that could not be made (offline) does not; `busy` is retried twice after `Retry-After` (never more than 5 s), no other 503 is; the forgot-password page says the same thing
-whatever GoTrue answered about the address; sign out asks GoTrue to end this session only (`scope=local`); job and result states get their colours from `ui/status.ts`, their words from `copy/common.ts`.
+whatever the platform answered about the address; sign out asks the platform to end this session only (it revokes it at the sign-in service and clears the cookie); job and result states get their colours from `ui/status.ts`, their words from `copy/common.ts`.
 
 ## Not checked here
 

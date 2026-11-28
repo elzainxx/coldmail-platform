@@ -99,7 +99,37 @@ describe('the route registry', () => {
   it('has the four sign-in pages, none of them protected, and the registry only joins the six area files and mine', () => {
     expect(routesByArea.auth.map((r) => r.path)).toEqual(['/sign-in', '/forgot-password', '/accept-invite', '/reset-password'])
     expect(routesByArea.auth.every((r) => !r.protected)).toBe(true)
-    expect(Object.keys(routesByArea).sort()).toEqual(['accounts', 'auth', 'dashboard', 'jobs', 'newjob', 'settings', 'suppressions'])
+    expect(Object.keys(routesByArea).sort()).toEqual([
+      'accounts',
+      'adminAudit',
+      'adminBreakglass',
+      'adminCosts',
+      'adminModules',
+      'adminMonitor',
+      'adminUsers',
+      'auth',
+      'dashboard',
+      'jobs',
+      'newjob',
+      'settings',
+      'suppressions',
+    ])
+  })
+
+  it('every page of an admin area is protected, marked admin and under /admin; no other page is marked admin (Phase 7: the shell gates on the mark)', () => {
+    const adminAreas = Object.entries(routesByArea).filter(([area]) => area.startsWith('admin'))
+    expect(adminAreas.length).toBe(6)
+    for (const [area, list] of adminAreas) {
+      for (const r of list) {
+        expect(r.protected, `${area}: ${r.path} is not protected`).toBe(true)
+        expect(r.admin, `${area}: ${r.path} is not marked admin`).toBe(true)
+        expect(r.path === '/admin' || r.path.startsWith('/admin/'), `${area}: ${r.path} is outside /admin`).toBe(true)
+      }
+    }
+    const stray = routes.filter((r) => r.admin === true && !(r.path === '/admin' || r.path.startsWith('/admin/')))
+    expect(stray.map((r) => r.path)).toEqual([])
+    const unmarked = routes.filter((r) => (r.path === '/admin' || r.path.startsWith('/admin/')) && r.admin !== true)
+    expect(unmarked.map((r) => r.path), 'a page under /admin that is not marked admin would skip the gate').toEqual([])
   })
 
   it('every page that is not one of the sign-in pages is protected (an area agent cannot leave a page of user data open by omission)', () => {
@@ -184,13 +214,13 @@ describe('the top bar', () => {
     expect(document.getElementById('site-nav')).toHaveClass('block')
   })
 
-  it('signing out goes to sign in and tells the service', async () => {
-    const gotrue = await signInForTest()
+  it('signing out goes to sign in and tells the platform (POST /session/logout)', async () => {
+    const client = await signInForTest()
     mockApi({})
     renderApp('/no/such/page')
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
-    expect(gotrue.signOut).toHaveBeenCalledTimes(1)
+    expect(client.logout).toHaveBeenCalledTimes(1)
   })
 })
 

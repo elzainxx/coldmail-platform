@@ -1,5 +1,7 @@
-// The suppression list: the addresses every future job of the user leaves out. Search (debounced), add one, import a file, remove one after a confirmation that
-// says what it means (more strongly for an address that unsubscribed itself).
+// The suppression list: the addresses every future job of the user leaves out. Search (debounced), add one, import a file, remove one. Removal is the same plain
+// action for every entry whatever its source (owner ruling, Docs/phase-7-spec.md decision 7): the one confirmation every removal in the app uses (as for a sending
+// account), saying what removing does, and nothing about how the address got here. The platform keeps its own record of who removed what (a history row); the page
+// says nothing more about it than that it is kept.
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { suppressionsApi } from '../../api/endpoints.ts'
 import { isAbortError, isApiError } from '../../api/errors.ts'
@@ -137,7 +139,6 @@ export function SuppressionsPage() {
       setRemoveBusy(false)
     }
   }
-  const byUnsubscribe = removing?.source === 'unsubscribe'
 
   const columns: Column<Row>[] = [
     { key: 'address', header: t('suppressions.col.address'), rowHeader: true, cell: (r) => <span className="break-all">{r.email}</span> },
@@ -230,8 +231,8 @@ export function SuppressionsPage() {
         destructive
         busy={removeBusy}
         title={t('suppressions.remove.title', { email: removing?.email ?? '' })}
-        description={byUnsubscribe ? t('suppressions.remove.bodyUnsubscribed') : t('suppressions.remove.body')}
-        confirmLabel={byUnsubscribe ? t('suppressions.remove.confirmUnsubscribed') : t('suppressions.remove.confirm')}
+        description={t('suppressions.remove.body')}
+        confirmLabel={t('suppressions.remove.confirm')}
         onConfirm={() => void confirmRemove()}
         onCancel={() => setRemoving(null)}
       />

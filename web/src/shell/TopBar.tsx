@@ -31,7 +31,7 @@ export function TopBar({ menuOpen, onToggleMenu, navId }: TopBarProps) {
   }, [])
 
   const signOut = () => {
-    void session.signOut() // wipes the tokens at once (GoTrue is told afterwards) ...
+    void session.signOut() // wipes the tokens at once (the platform is told afterwards) ...
     navigate(SIGN_IN_PATH, { replace: true }) // ... so the sign-in page is shown with nothing of the user left
   }
 

@@ -6,6 +6,8 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/coldmail-platform/platform/internal/actor"
 )
 
 // rowBatch is how many rows one INSERT statement carries. The statement takes its columns as arrays (nine parameters whatever the batch), so this bounds only the size of one message and of
@@ -25,6 +27,9 @@ const rowBatch = 5000
 // invalid_text for text that cannot be stored); a second row whose normalised address equals an earlier PENDING row's -> duplicate, duplicate_of that row's id; everything else pending.
 // Suppression is NOT applied here: the user's suppression list changes between a draft and its confirm, so it is counted by Preview and applied by Confirm.
 func (s *Store) CreateDraft(ctx context.Context, userID string, req CreateReq) (Job, error) {
+	if err := actor.RequireWritable(ctx); err != nil {
+		return Job{}, err
+	}
 	if err := checkUser(userID); err != nil {
 		return Job{}, opErr("create", err)
 	}

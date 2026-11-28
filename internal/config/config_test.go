@@ -118,10 +118,10 @@ func TestVars_AreWellFormed(t *testing.T) {
 		}
 	}
 	// Every other variable is a non-secret dial: a new secret must be added to the list above on purpose.
-	knownSecrets := map[string]bool{VarDatabaseURL: true, VarM3AdminToken: true, VarM1KeySecret: true, VarM2ServiceToken: true, VarM3ServiceToken: true, VarJWTSecret: true, VarUnsubscribeSecret: true}
+	knownSecrets := map[string]bool{VarDatabaseURL: true, VarM3AdminToken: true, VarM1KeySecret: true, VarM2ServiceToken: true, VarM3ServiceToken: true, VarM2AdminToken: true, VarJWTSecret: true, VarUnsubscribeSecret: true, VarGoTrueServiceKey: true}
 	for _, v := range vars {
 		if v.Secret && !knownSecrets[v.Name] {
-			t.Errorf("%s is Secret but is not one of the seven known secrets: extend this test deliberately", v.Name)
+			t.Errorf("%s is Secret but is not one of the known secrets: extend this test deliberately", v.Name)
 		}
 	}
 
@@ -147,6 +147,9 @@ func TestLoad_DefaultsAreTheDocumentedOnes(t *testing.T) {
 		"PLATFORM_M3_RECONCILE_INTERVAL_SEC":       "5",
 		"PLATFORM_M3_REVERIFY_INTERVAL_SEC":        "300",
 		"PLATFORM_M3_REQUEST_TIMEOUT_SEC":          "10",
+
+		"PLATFORM_M2_ADMIN_TOKEN":    "(unset)",
+		"PLATFORM_STUCK_JOB_MINUTES": "30",
 
 		"PLATFORM_MONEY_LOCK_TIMEOUT_MS": "10000",
 
@@ -186,13 +189,19 @@ func TestLoad_DefaultsAreTheDocumentedOnes(t *testing.T) {
 		"PLATFORM_JOB_PAUSE_MAX_DAYS":     "7",
 		"PLATFORM_CONTENT_RETENTION_DAYS": "7",
 
+		"PLATFORM_IMPERSONATION_MINUTES": "30",
+
 		"PLATFORM_UNSUBSCRIBE_SECRET":       "(unset)",
 		"PLATFORM_PUBLIC_BASE_URL":          "(unset)",
 		"PLATFORM_UNSUBSCRIBE_RATE_PER_MIN": "30",
 
+		"PLATFORM_ADMIN_MFA_FRESH_SECONDS": "120",
+
 		"PLATFORM_WEB_DIR":                  "(unset)",
-		"PLATFORM_PUBLIC_SUPABASE_URL":      "(unset)",
 		"PLATFORM_PUBLIC_SUPABASE_ANON_KEY": "(unset)",
+		"PLATFORM_GOTRUE_URL":               "(unset)",
+		"PLATFORM_GOTRUE_SERVICE_KEY":       "(unset)",
+		"PLATFORM_SESSION_MAX_DAYS":         "30",
 
 		"PLATFORM_INSTANCE_ID": "(hostname)",
 	}
@@ -361,10 +370,11 @@ func inert(vars []Var, alt map[string]string, load func(func(string) string) (Co
 	return dropped, noAlt, nil
 }
 
-// companions are the dials that must be set beside a dial for an environment to load at all: a rule that joins dials (PLATFORM_WEB_DIR needs the two public Supabase dials, web.go). inert compares a
+// companions are the dials that must be set beside a dial for an environment to load at all: a rule that joins dials (PLATFORM_WEB_DIR needs the sign-in address and the public Supabase key, the service key needs the address: web.go). inert compares a
 // dial's alternative with the environment that has its companions and nothing else, so the companions cannot make an inert dial look consumed.
 var companions = map[string]map[string]string{
-	VarWebDir: {VarPublicSupabaseURL: "https://abcdefgh.supabase.co", VarPublicSupabaseAnonKey: "anon-anon-anon-one"},
+	VarWebDir:           {VarGoTrueURL: "https://abcdefgh.supabase.co/auth/v1", VarPublicSupabaseAnonKey: "anon-anon-anon-one"},
+	VarGoTrueServiceKey: {VarGoTrueURL: "https://abcdefgh.supabase.co/auth/v1"},
 }
 
 var alternatives = map[string]string{
@@ -382,6 +392,9 @@ var alternatives = map[string]string{
 	VarM3ReconcileIntervalSec:       "9",
 	VarM3ReverifyIntervalSec:        "600",
 	VarM3RequestTimeoutSec:          "25",
+
+	VarM2AdminToken:    "alt-m2-admin-token",
+	VarStuckJobMinutes: "45",
 
 	VarMoneyLockTimeoutMS: "2500",
 
@@ -421,13 +434,19 @@ var alternatives = map[string]string{
 	VarJobPauseMaxDays:      "3",
 	VarContentRetentionDays: "30",
 
+	VarImpersonationMinutes: "45",
+
 	VarUnsubscribeSecret:     strings.Repeat("unsub-", 7), // 42 bytes
 	VarPublicBaseURL:         "https://app.example.test/mail",
 	VarUnsubscribeRatePerMin: "75",
 
+	VarAdminMFAFreshSeconds: "300",
+
 	VarWebDir:                "/srv/web-alternative",
-	VarPublicSupabaseURL:     "https://other.supabase.example/auth",
 	VarPublicSupabaseAnonKey: "anon-anon-anon-two",
+	VarGoTrueURL:             "https://other.supabase.example/auth/v1",
+	VarGoTrueServiceKey:      "service-service-service-two",
+	VarSessionMaxDays:        "7",
 
 	VarInstanceID: "platform-2",
 }

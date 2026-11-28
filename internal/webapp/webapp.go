@@ -1,9 +1,8 @@
 // Package webapp serves the built web app (Phase 6, chunk A2; Docs/phase-6-spec.md decision 1): the one Go service answers the app and the API from one origin, so there is no CORS and no second
 // server. It is switched on by PLATFORM_WEB_DIR (internal/config, web.go); with the dial unset nothing in this package is built and the service behaves exactly as it did.
 //
-// WHAT IT SERVES. A GET or HEAD of a path that is not the platform's own (internal/httpapi decides: `/v1/`, `/u/`, `/healthz` and `/readyz` are never offered to this package):
+// WHAT IT SERVES. A GET or HEAD of a path that is not the platform's own (internal/httpapi decides: `/v1/`, `/u/`, `/session/`, `/healthz` and `/readyz` are never offered to this package):
 //
-//   - `/config.json`: {"supabase_url","anon_key"}, the two PUBLIC dials the browser signs in with (an anon key is a publishable key, shown to every visitor by design). It shadows a file of that name;
 //   - a path with a file extension: that file of the directory, when it is a regular file under it, and nothing else (a missing file is the platform's own 404, never index.html: a missing script that
 //     answered HTML would be a script error with no cause);
 //   - every other path (no extension, a trailing slash, the root): `index.html`, so the app's own router can take the URL. A directory is never listed.
@@ -12,18 +11,20 @@
 // directory; and anything that is not inside the directory: the files are opened through os.Root, which refuses a symbolic link whose target is outside it (a link to a file inside it is served: it is
 // still inside). Every refusal is `Serve` returning false, which the caller answers with its own 404 envelope, so a probe learns nothing about what exists.
 //
-// THE HEADERS. Every answer of this package carries the same five (headers.go), built once: the Content-Security-Policy of decision 1 with the Supabase origin of PLATFORM_PUBLIC_SUPABASE_URL in
-// connect-src, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` and a Permissions-Policy that denies the camera, the microphone and geolocation. They are set
-// before anything is decided, so the platform's 404 for a path this package did not serve has them too. Cache-Control: `no-store` on index.html, on /config.json and on every fallback (and so by
-// default); `public, max-age=31536000, immutable` on a file under /assets/ (the build gives those a content hash in the name); `no-cache` on any other file.
+// THE HEADERS. Every answer of this package carries the same five (headers.go), built once: the Content-Security-Policy with `connect-src 'self'` and nothing else (since Phase 7 the browser talks to
+// this service alone: sign-in goes through the platform's own /session/ routes, so no other origin is named), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`
+// and a Permissions-Policy that denies the camera, the microphone and geolocation. They are set before anything is decided, so the platform's 404 for a path this package did not serve has them too.
+// Cache-Control: `no-store` on index.html and on every fallback (and so by default); `public, max-age=31536000, immutable` on a file under /assets/ (the build gives those a content hash in the
+// name); `no-cache` on any other file.
+//
+// THERE IS NO /config.json. The browser needs nothing from the server at boot (no address, no key), so the route of Phase 6 is gone: `/config.json` is a path like any other with a file extension, a
+// file of that name in the directory would be served as a file, and with none it is the platform's own 404.
 //
 // WHAT IT DOES NOT DO. It has no state: the files are read at each request (a re-deployed directory is picked up), it never writes, and it logs nothing (the access log of internal/httpapi records the
 // path and the status). It does not compress, and it does not answer any method but GET and HEAD (the caller's catch-all answers those exactly as it always did).
 package webapp
 
 import (
-	"bytes"
-	"encoding/json"
 	"net/http"
 	"os"
 	"path"
@@ -33,42 +34,23 @@ import (
 	"github.com/coldmail-platform/platform/internal/config"
 )
 
-// Options are what the app is built from: the three dials, as the configuration loaded them.
+// Options are what the app is built from: the one dial, as the configuration loaded it. (Phase 6 also took the browser's Supabase address and key; the browser is given neither any more.)
 type Options struct {
-	Dir         string // PLATFORM_WEB_DIR
-	SupabaseURL string // PLATFORM_PUBLIC_SUPABASE_URL
-	AnonKey     string // PLATFORM_PUBLIC_SUPABASE_ANON_KEY
+	Dir string // PLATFORM_WEB_DIR
 }
 
 // App serves the built web app. It holds nothing that changes after New, so it is safe for concurrent use.
 type App struct {
-	root       *os.Root
-	headers    map[string]string // the five headers every answer carries, built once
-	configJSON []byte            // the body of /config.json, built once
+	root    *os.Root
+	headers map[string]string // the five headers every answer carries, built once
 }
 
-// New opens the directory and builds the headers and /config.json. Anything it cannot serve with is a *config.Error that names the dial (the service then exits with status 2) and never a value:
-// the directory missing, not a directory or without an index.html, an address or a key the dials' own rules refuse (they are judged here again, so that a caller that did not come through
-// config.Load cannot put a character into the policy that the rules keep out).
+// New opens the directory and builds the headers. Anything it cannot serve with is a *config.Error that names the dial (the service then exits with status 2) and never a value: the directory
+// missing, not a directory or without an index.html.
 func New(o Options) (*App, error) {
 	var problems []config.Problem
 	bad := func(name, reason string) { problems = append(problems, config.Problem{Name: name, Reason: reason}) }
 
-	full, origin, ok := config.ParsePublicURL(o.SupabaseURL)
-	if !ok {
-		if o.SupabaseURL == "" {
-			bad(config.VarPublicSupabaseURL, "is required when "+config.VarWebDir+" is set: the browser needs the Supabase address to sign in")
-		} else {
-			bad(config.VarPublicSupabaseURL, "must be an http or https URL with a host name, an optional port and an optional path, no credentials, query or fragment")
-		}
-	}
-	if !config.ValidAnonKey(o.AnonKey) {
-		if o.AnonKey == "" {
-			bad(config.VarPublicSupabaseAnonKey, "is required when "+config.VarWebDir+" is set: the browser needs the Supabase public key to sign in")
-		} else {
-			bad(config.VarPublicSupabaseAnonKey, "must be printable ASCII with no spaces")
-		}
-	}
 	var root *os.Root
 	if o.Dir == "" {
 		bad(config.VarWebDir, "must name the directory of the built web app")
@@ -88,15 +70,7 @@ func New(o Options) (*App, error) {
 		}
 		return nil, &config.Error{Problems: problems}
 	}
-	body, err := json.Marshal(struct {
-		SupabaseURL string `json:"supabase_url"`
-		AnonKey     string `json:"anon_key"`
-	}{full, o.AnonKey})
-	if err != nil { // two strings: not reachable
-		_ = root.Close()
-		return nil, err
-	}
-	return &App{root: root, headers: securityHeaders(origin), configJSON: body}, nil
+	return &App{root: root, headers: securityHeaders()}, nil
 }
 
 // Close releases the directory. The service never needs to: it holds the directory for its whole life.
@@ -114,13 +88,7 @@ func (a *App) Serve(w http.ResponseWriter, r *http.Request) bool {
 	}
 	h.Set("Cache-Control", "no-store")
 
-	p := r.URL.Path
-	if p == "/config.json" {
-		h.Set("Content-Type", "application/json; charset=utf-8")
-		http.ServeContent(w, r, "config.json", zeroTime, bytes.NewReader(a.configJSON))
-		return true
-	}
-	segs, dir, ok := segments(p)
+	segs, dir, ok := segments(r.URL.Path)
 	if !ok {
 		return false
 	}

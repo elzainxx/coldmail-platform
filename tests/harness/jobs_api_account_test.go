@@ -73,8 +73,8 @@ func TestJobsAPIAccount_MeIsTheDatabasesAddressOfThePrincipalAndOnlyTheirs(t *te
 	A, B, C := mnyUserA, mnyUserB, mnyUserC
 
 	meA := e.json(A, "GET", "/v1/me", nil).obj(t, 200)
-	if len(meA) != 1 || meA["email"] != "money-a@example.test" {
-		t.Fatalf("GET /v1/me as A = %v, want exactly {email: money-a@example.test}", meA)
+	if len(meA) != 2 || meA["email"] != "money-a@example.test" || meA["is_admin"] != false { // Phase 7 added is_admin; A is no administrator here (tests/harness/admin_users_me_test.go proves the flag both ways)
+		t.Fatalf("GET /v1/me as A = %v, want exactly {email: money-a@example.test, is_admin: false}", meA)
 	}
 	respB := e.json(B, "GET", "/v1/me", nil)
 	meB := respB.obj(t, 200)

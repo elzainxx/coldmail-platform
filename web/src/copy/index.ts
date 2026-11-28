@@ -6,7 +6,7 @@
 //
 // Files: common.ts, auth.ts, errors.ts (all mine) and one per area (dashboard, jobs, newjob, accounts, suppressions, settings), each owned by its screen agent.
 import type { ApiError } from '../api/errors.ts'
-import { CLOSED_REASON_CODES } from '../api/errors.ts'
+import { ADMIN_VALIDATION_WHYS, CLOSED_REASON_CODES, MODULE_IDS } from '../api/errors.ts'
 import { accounts } from './accounts.ts'
 import { auth } from './auth.ts'
 import { common } from './common.ts'
@@ -16,6 +16,13 @@ import { jobs } from './jobs.ts'
 import { newjob } from './newjob.ts'
 import { settings } from './settings.ts'
 import { suppressions } from './suppressions.ts'
+import { adminShell } from './adminShell.ts'
+import { adminUsers } from './adminUsers.ts'
+import { adminCosts } from './adminCosts.ts'
+import { adminMonitor } from './adminMonitor.ts'
+import { adminAudit } from './adminAudit.ts'
+import { adminModules } from './adminModules.ts'
+import { adminBreakglass } from './adminBreakglass.ts'
 
 export const catalogue = {
   ...common,
@@ -27,6 +34,13 @@ export const catalogue = {
   ...accounts,
   ...suppressions,
   ...settings,
+  ...adminShell,
+  ...adminUsers,
+  ...adminCosts,
+  ...adminMonitor,
+  ...adminAudit,
+  ...adminModules,
+  ...adminBreakglass,
 } as const
 
 export type CopyKey = keyof typeof catalogue
@@ -128,10 +142,17 @@ export function errorText(err: ApiError): string {
   if (shortfall !== undefined) vars['shortfall'] = nf.format(shortfall)
   if (limit !== undefined) vars['limit'] = nf.format(limit)
   if (limitBytes !== undefined) vars['limit'] = formatBytes(limitBytes)
+  // The module an admin error names (details.module is one of m1, m2, m3), written the way the operator's lines use it at the start of a sentence: "Module 2".
+  const moduleName = err.details?.['module']
+  if (typeof moduleName === 'string' && (MODULE_IDS as readonly string[]).includes(moduleName)) vars['module'] = `Module ${moduleName.slice(1)}`
 
   const candidates: string[] = []
   if (err.reason !== undefined && (CLOSED_REASON_CODES as readonly string[]).includes(err.code)) {
     candidates.push(`error.${err.code}.${err.reason}`)
+  }
+  // The admin API's validation_failed carries `details.why`, a closed word that says what is wrong with the field (never the field's own name: a screen puts the line by the input it belongs to).
+  if (err.code === 'validation_failed' && err.why !== undefined && (ADMIN_VALIDATION_WHYS as readonly string[]).includes(err.why)) {
+    candidates.push(`error.validation_failed.${err.why}`)
   }
   candidates.push(`error.${err.code}`)
 

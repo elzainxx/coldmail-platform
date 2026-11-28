@@ -1,18 +1,17 @@
-// The app: what is set up once (the settings from /config.json, the sign-in client, the browser listeners), then the router.
+// The app: what is set up once (the question "is anybody signed in?", the browser listeners), then the router.
 //
-//   booting   a spinner while /config.json loads (nothing of the app is rendered, so nothing can ask for data before the session is ready)
-//   failed    a calm message and a Try again button (the app cannot sign anyone in without the config)
-//   ready     <Router>: the guard decides, per route, whether the page is rendered at all
+//   booting   a neutral loading state while POST /session/refresh runs ONCE (nothing of the app is rendered, so no sign-in page flashes at a user who is signed in,
+//             and nothing can ask for data before the session is ready)
+//   failed    a calm message and a Try again button: the question could not be asked (no network, the sign-in service down). It is NOT the sign-in page: a user who is
+//             signed in must not be told to sign in because a cable was pulled.
+//   ready     <Router>: the guard decides, per route, whether the page is rendered at all (the sign-in page only when the platform said nobody is signed in)
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { watchBrowserConnectivity } from './api/connectivity.ts'
-import type { AppConfig } from './api/types.ts'
-import { loadConfig } from './auth/config.ts'
-import { createGoTrue } from './auth/gotrue.ts'
 import { guardRoute } from './auth/guard.ts'
 import type { AuthLanding } from './auth/hash.ts'
 import { installPageshowGuard } from './auth/lifecycle.ts'
 import { ACCEPT_INVITE_PATH, RESET_PASSWORD_PATH, SIGN_IN_PATH } from './auth/paths.ts'
-import { session } from './auth/session.ts'
+import { session, type BootOutcome } from './auth/session.ts'
 import { useSession } from './auth/useSession.ts'
 import { t } from './copy/index.ts'
 import { NotFoundPage } from './pages/NotFound.tsx'
@@ -25,11 +24,14 @@ import { Button, Spinner, ToastProvider } from './ui/index.ts'
 export interface AppProps {
   /** what the address bar held at start when it was a sign-in link (auth/hash.ts consumeAuthHash); main.tsx passes it */
   landing?: AuthLanding | null
-  /** how the config is fetched (tests pass a fake) */
-  load?: () => Promise<AppConfig>
+  /** how the first question is asked (tests pass a fake); the default is the session's own boot */
+  boot?: () => Promise<BootOutcome>
 }
 
 type Boot = 'booting' | 'ready' | 'failed'
+
+// One function for every render: the effect below depends on it, and a new one each time would ask the question again each time.
+const defaultBoot = () => session.boot()
 
 function Routed() {
   const snapshot = useSession()
@@ -37,11 +39,11 @@ function Routed() {
   return <Router routes={routes} guard={guard} notFound={NotFoundPage} layout={ShellLayout} fallback={<Spinner />} />
 }
 
-export function App({ landing = null, load = loadConfig }: AppProps) {
-  const [boot, setBoot] = useState<Boot>(session.isConfigured() ? 'ready' : 'booting')
+export function App({ landing = null, boot: ask = defaultBoot }: AppProps) {
+  const [boot, setBoot] = useState<Boot>(session.isBooted() ? 'ready' : 'booting')
   const landed = useRef(false)
 
-  // An invitation or reset link: keep its session in memory and go and choose the password. A dead link: say so on the sign-in page. Once only.
+  // An invitation or reset link: keep its tokens in memory and go and choose the password. A dead link: say so on the sign-in page. Once only.
   const applyLanding = useCallback(() => {
     if (landed.current) return
     landed.current = true
@@ -55,15 +57,18 @@ export function App({ landing = null, load = loadConfig }: AppProps) {
 
   const start = useCallback(() => {
     setBoot('booting')
-    load().then(
-      (config) => {
-        session.configure(createGoTrue(config))
+    ask().then(
+      (outcome) => {
+        if (outcome === 'unavailable') {
+          setBoot('failed')
+          return
+        }
         applyLanding()
         setBoot('ready')
       },
       () => setBoot('failed'),
     )
-  }, [load, applyLanding])
+  }, [ask, applyLanding])
 
   useEffect(() => {
     const stopConnectivity = watchBrowserConnectivity()
@@ -75,7 +80,7 @@ export function App({ landing = null, load = loadConfig }: AppProps) {
   }, [])
 
   useEffect(() => {
-    if (session.isConfigured()) applyLanding()
+    if (session.isBooted()) applyLanding()
     else start()
   }, [start, applyLanding])
 

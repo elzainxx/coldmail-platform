@@ -26,7 +26,7 @@ const (
 	acctA1 = "0a000000-0000-4000-8000-0000000000a1" // an account of userA
 	acctB1 = "0b000000-0000-4000-8000-0000000000b1" // an account of userB
 	acctNo = "0c000000-0000-4000-8000-0000000000ff" // an account nobody has
-	canary = "pw-canary-4f9d8e7a"                   // an SMTP password the tests send and look for everywhere
+	canary = "pw-canary-canary"                     // an SMTP password the tests send and look for everywhere
 )
 
 type fakeM3 struct {

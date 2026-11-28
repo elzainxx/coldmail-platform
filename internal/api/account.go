@@ -24,6 +24,9 @@ type AccountService interface {
 	Entitlement(ctx context.Context, userID string) (entitlements.Entitlement, error)
 	// M3Sync is the platform's bookkeeping of module 3's suspension state for the user, which holds the state module 3 was last SEEN in.
 	M3Sync(ctx context.Context, userID string) (entitlements.SyncState, error)
+	// IsAdmin is whether the platform user is an active administrator (an active row of platform.admins; Phase 7). It only SHOWS the web app whether to offer the admin area: the admin routes judge the caller on
+	// every request and this answer opens nothing.
+	IsAdmin(ctx context.Context, userID string) (bool, error)
 }
 
 // The paths of the three routes of this chunk. /v1/me and /v1/balances are mounted only when the API was given an AccountService (Deps.Account); the template check needs none.
@@ -35,6 +38,8 @@ const (
 // meView is the answer of GET /v1/me. Members are only ever added.
 type meView struct {
 	Email string `json:"email"`
+	// IsAdmin is true only for the platform user that has an active row in platform.admins (Phase 7), false for everyone else. It is read for the principal alone.
+	IsAdmin bool `json:"is_admin"`
 }
 
 func (a *API) me(w http.ResponseWriter, r *http.Request, p principal) {
@@ -50,7 +55,16 @@ func (a *API) me(w http.ResponseWriter, r *http.Request, p principal) {
 		a.fail(w, r, err)
 		return
 	}
-	a.writeJSON(w, r, http.StatusOK, meView{Email: email})
+	isAdmin, err := a.account.IsAdmin(r.Context(), p.UserID)
+	if err != nil {
+		if why, refusal := resolveWhy(err); refusal {
+			a.refuse(w, r, why)
+			return
+		}
+		a.fail(w, r, err)
+		return
+	}
+	a.writeJSON(w, r, http.StatusOK, meView{Email: email, IsAdmin: isAdmin})
 }
 
 // The states module 3 is reported in. They are the platform's own words for what it last SAW module 3 hold the user in (platform.m3_sync.observed): "unknown" is what it says before it has seen

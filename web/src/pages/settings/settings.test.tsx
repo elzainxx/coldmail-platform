@@ -1,12 +1,12 @@
 // The settings screen: the vendor opt-out with its disclosure (the round trip and its error path), the address of the account, changing the password (the same rule
-// as the sign-in pages, every refusal of the sign-in service in words, the password nowhere but in the one call) and signing out. Every property has a paired control.
+// as the sign-in pages, every refusal of the platform's session route in words, the password nowhere but in the one call) and signing out. Every property has a paired control.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AuthError, type AuthErrorKind, type GoTrueClient } from '../../auth/gotrue.ts'
+import { AuthError, type AuthErrorKind, type SessionClient } from '../../auth/sessionClient.ts'
 import { PASSWORD_MAX_BYTES, PASSWORD_MIN_LENGTH } from '../../auth/password.ts'
 import { session } from '../../auth/session.ts'
 import { t } from '../../copy/index.ts'
-import { fakeGoTrue, jsonResponse, mockApi, renderApp, resetForTest, signInForTest } from '../../test/helpers.tsx'
+import { fakeClient, fakeGrant, jsonResponse, mockApi, renderApp, resetForTest, signInForTest } from '../../test/helpers.tsx'
 
 const LEAK = 'LEAK-the-server-sentence'
 const CANARY = 'CANARY-pw-7Zq!x9-long'
@@ -26,11 +26,11 @@ function apiError(code: string, status: number): Response {
 
 interface Opened {
   fn: Fetch
-  gotrue: GoTrueClient
+  client: SessionClient
 }
 
-async function openSettings(routes: Record<string, unknown> = {}, gotrueOverrides: Partial<GoTrueClient> = {}): Promise<Opened> {
-  const gotrue = await signInForTest(fakeGoTrue(gotrueOverrides))
+async function openSettings(routes: Record<string, unknown> = {}, clientOverrides: Partial<SessionClient> = {}): Promise<Opened> {
+  const client = await signInForTest(fakeClient(clientOverrides))
   const fn = mockApi({
     'GET /v1/settings': { vendor_fallback_opt_out: false },
     'PUT /v1/settings': (_u: URL, init: RequestInit) => JSON.parse(String(init.body)),
@@ -39,7 +39,7 @@ async function openSettings(routes: Record<string, unknown> = {}, gotrueOverride
   })
   renderApp('/settings')
   await screen.findByRole('heading', { level: 1, name: t('settings.title') })
-  return { fn, gotrue }
+  return { fn, client }
 }
 
 const main = () => screen.getByRole('main')
@@ -255,13 +255,13 @@ describe('changing the password', () => {
     ['not the same twice', longEnough, `${longEnough}!`, 'auth.password.mismatch'],
     ['the address of the account', EMAIL, undefined, 'auth.password.sameAsEmail'],
   ] as const)('refuses a password that is %s, in words, and calls nobody', async (_name, password, confirmation, key) => {
-    const { gotrue } = await openSettings()
+    const { client } = await openSettings()
     await screen.findByText(EMAIL)
     fillPassword(password, confirmation ?? password)
     submitPassword()
     const line = t(key, { min: PASSWORD_MIN_LENGTH, max: PASSWORD_MAX_BYTES })
     expect(await screen.findByText(line)).toBeInTheDocument()
-    expect(gotrue.updatePassword).not.toHaveBeenCalled()
+    expect(client.changePassword).not.toHaveBeenCalled()
     expect(newPassword().value).toBe(password) // nothing was sent, so what was typed is kept
     expectNoInternalText()
   })
@@ -270,14 +270,14 @@ describe('changing the password', () => {
     ['the shortest allowed', 'x'.repeat(PASSWORD_MIN_LENGTH)],
     ['the longest allowed', 'x'.repeat(PASSWORD_MAX_BYTES)],
     ['the longest allowed in multi-byte characters', 'é'.repeat(PASSWORD_MAX_BYTES / 2)],
-  ])('control: %s is accepted: the sign-in client is asked once with it, the fields are emptied and the user is told', async (_name, password) => {
-    const { gotrue } = await openSettings()
+  ])('control: %s is accepted: the client of POST /session/password is asked once with it, the fields are emptied and the user is told', async (_name, password) => {
+    const { client } = await openSettings()
     await screen.findByText(EMAIL)
     fillPassword(password)
     submitPassword()
     expect(await screen.findByText(t('settings.password.done'))).toBeInTheDocument()
-    expect(gotrue.updatePassword).toHaveBeenCalledTimes(1)
-    expect(gotrue.updatePassword).toHaveBeenCalledWith(expect.any(String), password)
+    expect(client.changePassword).toHaveBeenCalledTimes(1)
+    expect(client.changePassword).toHaveBeenCalledWith(expect.any(String), password)
     expect(newPassword().value).toBe('')
     expect(confirmPassword().value).toBe('')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
@@ -285,19 +285,20 @@ describe('changing the password', () => {
 
   it.each<[AuthErrorKind, string]>([
     ['weak_password', t('auth.error.weak_password')],
-    ['same_password', t('auth.error.same_password')],
     ['rate_limited', t('auth.error.rate_limited')],
-    ['unavailable', t('auth.error.unavailable')],
+    ['auth_unavailable', t('auth.error.auth_unavailable')],
     ['network', t('auth.error.network')],
     ['unknown', t('settings.password.failed')],
     ['invalid_credentials', t('settings.password.failed')],
-  ])('shows a refusal of the sign-in service (%s) in words, and empties the fields', async (kind, line) => {
-    const { gotrue } = await openSettings({}, { updatePassword: vi.fn(async () => Promise.reject(new AuthError(kind, 400))) })
+    ['csrf_refused', t('settings.password.failed')],
+    ['link_invalid', t('settings.password.failed')],
+  ])('shows a refusal of the platform (%s) in words, and empties the fields', async (kind, line) => {
+    const { client } = await openSettings({}, { changePassword: vi.fn(async () => Promise.reject(new AuthError(kind, 400))) })
     await screen.findByText(EMAIL)
     fillPassword(longEnough)
     submitPassword()
     expect(await screen.findByRole('alert')).toHaveTextContent(line)
-    expect(gotrue.updatePassword).toHaveBeenCalledTimes(1)
+    expect(client.changePassword).toHaveBeenCalledTimes(1)
     expect(newPassword().value).toBe('')
     expect(confirmPassword().value).toBe('')
     expect(screen.queryByText(t('settings.password.done'))).not.toBeInTheDocument()
@@ -305,19 +306,58 @@ describe('changing the password', () => {
     expect(document.body.textContent).not.toContain(kind === 'unknown' ? 'unknown_' : kind)
   })
 
-  it('a session that has ended sends the user to sign in again (and says why there)', async () => {
-    await openSettings({}, { updatePassword: vi.fn(async () => Promise.reject(new AuthError('session_ended', 401))) })
+  it('a session that has ended (the token is refused, the refresh is refused) sends the user to sign in again (and says why there)', async () => {
+    const { client } = await openSettings(
+      {},
+      { changePassword: vi.fn(async () => Promise.reject(new AuthError('no_session', 401))), refresh: vi.fn(async () => Promise.reject(new AuthError('no_session', 401))) },
+    )
     await screen.findByText(EMAIL)
     fillPassword(longEnough)
     submitPassword()
     await waitFor(() => expect(window.location.pathname).toBe('/sign-in'))
     expect(session.getAccessToken()).toBeNull()
+    expect(client.changePassword).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText(t('auth.notice.sessionEnded'))).toBeInTheDocument()
+  })
+
+  it('paired control: a token that has only gone stale is renewed silently and the change goes through, the user is told it worked', async () => {
+    const { client } = await openSettings({}, { changePassword: vi.fn<SessionClient['changePassword']>().mockRejectedValueOnce(new AuthError('no_session', 401)).mockResolvedValue(undefined) })
+    await screen.findByText(EMAIL)
+    fillPassword(longEnough)
+    submitPassword()
+    expect(await screen.findByText(t('settings.password.done'))).toBeInTheDocument()
+    expect(client.refresh).toHaveBeenCalledTimes(1)
+    expect(client.changePassword).toHaveBeenCalledTimes(2)
+    expect(window.location.pathname).toBe('/settings')
+  })
+
+  it('with the real client the new password is the body of exactly one POST /session/password, carrying the access token, and is in no address', async () => {
+    const fn = mockApi({
+      'POST /session/login': { access_token: fakeGrant().accessToken, expires_in: 3600, aal: 'aal1', factors: [] },
+      'POST /session/password': 204,
+      'GET /v1/settings': { vendor_fallback_opt_out: false },
+      'GET /v1/me': { email: EMAIL },
+    })
+    session.configure(null) // the real client, over the stubbed network above (not booted yet: the sign in below is the first question answered)
+    await session.signIn(EMAIL, 'the current password')
+    renderApp('/settings')
+    await screen.findByRole('heading', { level: 1, name: t('settings.title') })
+    await screen.findByText(EMAIL)
+    fillPassword(longEnough)
+    submitPassword()
+    expect(await screen.findByText(t('settings.password.done'))).toBeInTheDocument()
+    const posts = requests(fn, 'POST', '/session/password')
+    expect(posts).toHaveLength(1)
+    expect(JSON.parse(String(posts[0]!.init.body))).toEqual({ password: longEnough })
+    expect((posts[0]!.init.headers as Record<string, string>)['Authorization']).toBe(`Bearer ${session.getAccessToken()}`)
+    expect(posts[0]!.url.search).toBe('')
+    expect(window.location.href).not.toContain(longEnough)
   })
 
   it('the password is in the one call and nowhere else: no address, no log call, no storage, nothing left in the page', async () => {
     const logs = watchConsole()
     const storage = watchStorage()
-    const { fn, gotrue } = await openSettings({}, { updatePassword: vi.fn(async (_token: string, password: string) => (password === `${CANARY}-refused` ? Promise.reject(new AuthError('weak_password', 422)) : undefined)) })
+    const { fn, client } = await openSettings({}, { changePassword: vi.fn(async (_token: string, password: string) => (password === `${CANARY}-refused` ? Promise.reject(new AuthError('weak_password', 422)) : undefined)) })
     await screen.findByText(EMAIL)
     fillPassword(CANARY)
     submitPassword()
@@ -326,7 +366,7 @@ describe('changing the password', () => {
     submitPassword()
     await screen.findByRole('alert')
 
-    expect(gotrue.updatePassword).toHaveBeenCalledWith(expect.any(String), CANARY) // control: the canary really was in the call, so the checks below can see it
+    expect(client.changePassword).toHaveBeenCalledWith(expect.any(String), CANARY) // control: the canary really was in the call, so the checks below can see it
     for (const [input, init] of fn.mock.calls) {
       expect(String(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)).not.toContain(CANARY)
       expect(JSON.stringify(init ?? {})).not.toContain(CANARY)
@@ -362,32 +402,32 @@ describe('changing the password', () => {
   })
 
   it('works by keyboard: the form is submitted as the Enter key submits it', async () => {
-    const { gotrue } = await openSettings()
+    const { client } = await openSettings()
     await screen.findByText(EMAIL)
     fillPassword(longEnough)
     ;(newPassword().closest('form') as HTMLFormElement).requestSubmit()
     expect(await screen.findByText(t('settings.password.done'))).toBeInTheDocument()
-    expect(gotrue.updatePassword).toHaveBeenCalledTimes(1)
+    expect(client.changePassword).toHaveBeenCalledTimes(1)
   })
 })
 
 describe('Sign out', () => {
-  it('ends the session at once, tells the sign-in service, and shows the sign-in page', async () => {
-    const { gotrue } = await openSettings()
+  it('ends the session at once, tells the platform (the cookie is cleared there), and shows the sign-in page', async () => {
+    const { client } = await openSettings()
     expect(session.getAccessToken()).not.toBeNull()
     fireEvent.click(within(main()).getByRole('button', { name: t('common.signOut') }))
     await waitFor(() => expect(window.location.pathname).toBe('/sign-in'))
     expect(session.getAccessToken()).toBeNull()
-    await waitFor(() => expect(gotrue.signOut).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(client.logout).toHaveBeenCalledTimes(1))
     expect(await screen.findByRole('heading', { level: 1, name: t('auth.signIn.title') })).toBeInTheDocument()
     // control: nothing of the user's is left on the page
     expect(screen.queryByText(EMAIL)).not.toBeInTheDocument()
   })
 
   it('control: opening the page does not sign anybody out', async () => {
-    const { gotrue } = await openSettings()
+    const { client } = await openSettings()
     expect(window.location.pathname).toBe('/settings')
-    expect(gotrue.signOut).not.toHaveBeenCalled()
+    expect(client.logout).not.toHaveBeenCalled()
     expect(session.getAccessToken()).not.toBeNull()
   })
 })

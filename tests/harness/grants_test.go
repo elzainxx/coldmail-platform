@@ -97,6 +97,12 @@ var declaredClasses = map[string]privClass{
 	"suppressions":         classOf([]string{"SELECT", "INSERT", "DELETE"}, privSelect),
 	"suppression_removals": classOf(privSelect, privSelect),
 	"admin_audit":          classOf(privSelectInsert, privSelectInsert),
+	// platform_0023 (Phase 7): the impersonations of an administrator (platform_app inserts a row and may update exactly the three columns that close it; platform_admin reads; nobody deletes or truncates)
+	"impersonations": {
+		Owner:        "platform_owner",
+		Grants:       map[string][]string{"platform_app": privSelectInsert, "platform_admin": privSelect},
+		ColumnGrants: map[string]map[string][]string{"platform_app": {"UPDATE": {"ended_at", "ended_by", "requests"}}},
+	},
 	// platform_0005: what each reserve held, charged and released; written ONLY by the ledger trigger, so both roles read it and nothing else
 	"reserves": classOf(privSelect, privSelect),
 	// platform_0006: delivery of each entitlement to module 3. Both roles read it; platform_app may record what the reconcile loop observed (these nine columns, and no others (platform_0008 added observed_version and m3_version to the seven of platform_0006): want_suspended,

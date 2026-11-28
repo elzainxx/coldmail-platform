@@ -7,6 +7,34 @@ import { t } from '../../copy/index.ts'
 import { Link, useRoute } from '../../router.tsx'
 import { Button, Card, FormField, PageHeader, TextInput } from '../../ui/index.ts'
 
+/**
+ * Shown while a sign out was not confirmed by the platform (session.ts `signout_unconfirmed`): the cookie that keeps the user signed in may still be there, so the page says so and offers one
+ * more try. The button asks POST /session/logout again; the notice goes only when the platform confirmed. Nothing is stored: the state lives in memory, like the session itself.
+ */
+function SignOutUnconfirmed() {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const again = async () => {
+    if (busy) return
+    setBusy(true)
+    setFailed(false)
+    const confirmed = await session.signOutAgain() // on success the snapshot changes and this notice is gone
+    if (!confirmed) {
+      setFailed(true)
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="mb-3 flex flex-col items-start gap-2 rounded-md bg-status-risky-bg px-3 py-2 text-sm text-status-risky">
+      <p role="status">{t('auth.notice.signOutUnconfirmed')}</p>
+      {failed && <p role="alert">{t('auth.signOutAgain.failed')}</p>}
+      <Button type="button" variant="secondary" size="sm" busy={busy} onClick={() => void again()}>
+        {busy ? t('auth.signOutAgain.working') : t('auth.signOutAgain.button')}
+      </Button>
+    </div>
+  )
+}
+
 /** Sign in with an email address and a password. There is no sign-up here and no link to one: accounts are made by invitation. */
 export function SignInPage() {
   const { query } = useRoute()
@@ -41,6 +69,7 @@ export function SignInPage() {
   return (
     <section>
       <PageHeader title={t('auth.signIn.title')} description={t('auth.signIn.intro')} />
+      {endedBecause === 'signout_unconfirmed' && <SignOutUnconfirmed />}
       {notice !== null && (
         <p role="status" className="mb-3 rounded-md bg-status-risky-bg px-3 py-2 text-sm text-status-risky">
           {notice}

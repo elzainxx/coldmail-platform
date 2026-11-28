@@ -4,7 +4,8 @@
 // (signature, exp/nbf, iss, aud) and its subject is resolved through tenant.Resolver.ByAuthUser (an unknown, inactive or system login is refused). EVERY failure there is the same 401 (except the one 503 auth_unavailable: the platform could not obtain the keys to judge the token, internal/auth ErrKeysUnavailable)
 // `unauthenticated`, with the same body and `WWW-Authenticate: Bearer`; the reason goes to the log under the request id and is never the token, a part of it, or anything in the response.
 // The user the request acts for is `public.users.id` of that principal, put in the request context, and it is the ONLY source of the user id of every store call: no path, query, header or
-// body names a user (a body or query that tries is refused as an unknown field, and a header is never read).
+// body names a user (a body or query that tries is refused as an unknown field). The one header the middleware reads besides Authorization is X-Impersonation (impersonation.go, Phase 7): it names an
+// impersonation row, never a user, and is accepted only for an administrator at aal2 whose own, open, unexpired row it is; the request then acts as that row's target, read-only.
 //
 // WHAT IT CALLS. Only the Service interface below, which *jobs.Store satisfies: every rule of a job (the lifecycle, the slot, the reserve, the idempotency of a confirm, the ownership of a job)
 // is the store's and the database's, never this package's; the API translates a request into a store call and the store's answer into JSON. A job of another user is the store's
@@ -34,6 +35,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/coldmail-platform/platform/internal/admin"
 	"github.com/coldmail-platform/platform/internal/auth"
 	"github.com/coldmail-platform/platform/internal/jobs"
 	"github.com/coldmail-platform/platform/internal/logging"
@@ -101,6 +103,9 @@ type Deps struct {
 	M3Accounts M3Accounts
 	// M3Gate decides whether a user may add, test or bulk-add accounts (no_entitlement, suspended); nil means no gate.
 	M3Gate M3Gate
+	// Impersonation judges the header X-Impersonation (Phase 7 C7, impersonation.go): the administrator check and the row. *admin.Store satisfies it. nil means a request that carries the header is refused 403
+	// `impersonation_invalid` (never served as the administrator, and never as the user); a request without the header is unaffected either way.
+	Impersonation Impersonation
 }
 
 // API serves the job routes. It holds nothing that changes after New, so it is safe for concurrent use.
@@ -115,6 +120,7 @@ type API struct {
 	supp     SuppressionService // nil: the suppression routes are not mounted
 	m3       M3Accounts         // nil: the module 3 account routes answer 503 module_unavailable
 	m3gate   M3Gate             // nil: no entitlement gate
+	imp      Impersonation      // nil: a request that carries X-Impersonation is refused (impersonation.go)
 }
 
 // New builds the API. A missing dependency or a ResultsPageMax out of range is a wiring bug and an error at start-up, never a route that fails later.
@@ -158,7 +164,11 @@ func New(d Deps) (*API, error) {
 	if !isNil(d.M3Gate) {
 		m3g = d.M3Gate
 	}
-	return &API{svc: d.Service, verifier: d.Verifier, resolver: d.Resolver, log: logging.Contextual(log), pageMax: pageMax, settings: settings, account: account, supp: supp, m3: m3a, m3gate: m3g}, nil
+	var imp Impersonation // optional: nil refuses every request that carries the header
+	if !isNil(d.Impersonation) {
+		imp = d.Impersonation
+	}
+	return &API{svc: d.Service, verifier: d.Verifier, resolver: d.Resolver, log: logging.Contextual(log), pageMax: pageMax, settings: settings, account: account, supp: supp, m3: m3a, m3gate: m3g, imp: imp}, nil
 }
 
 // isNil is true for a nil interface and for an interface holding a nil pointer (a wiring bug that would otherwise panic at the first request).
@@ -176,6 +186,8 @@ func isNil(v any) bool {
 	case *usersettings.Store:
 		return p == nil
 	case *suppress.Store:
+		return p == nil
+	case *admin.Store:
 		return p == nil
 	}
 	return false

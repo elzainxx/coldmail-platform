@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coldmail-platform/platform/internal/actor"
 	"github.com/coldmail-platform/platform/internal/auth"
 	"github.com/coldmail-platform/platform/internal/httpapi"
 	"github.com/coldmail-platform/platform/internal/tenant"
@@ -163,7 +164,15 @@ func (a *API) authenticated(next func(w http.ResponseWriter, r *http.Request, p 
 			a.refuse(w, r, whyWrongTenantRow)
 			return
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, principal{UserID: t.UserID, AuthUserID: t.AuthUserID})), principal{UserID: t.UserID, AuthUserID: t.AuthUserID})
+		p, ctx := principal{UserID: t.UserID, AuthUserID: t.AuthUserID}, r.Context()
+		if impersonationRequested(r) { // Phase 7 C7: an administrator's read-only view as a user (impersonation.go); a request without the header takes the line above, unchanged
+			target, who, ok := a.impersonate(w, r, claims, t)
+			if !ok {
+				return // refused: the answer is written
+			}
+			p, ctx = target, actor.With(ctx, who)
+		}
+		next(w, r.WithContext(context.WithValue(ctx, principalKey{}, p)), p)
 	})
 }
 

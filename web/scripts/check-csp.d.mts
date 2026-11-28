@@ -4,3 +4,5 @@ export function check(distDir: string, log?: Pick<Console, 'log' | 'error'>): 0 
 export function selftest(log?: Pick<Console, 'log' | 'error'>): 0 | 1
 export const SELFTEST_CASES: ReadonlyArray<{ name: string; html: string; want: string | null }>
 export const SELFTEST_FLOOR: number
+export function findKeyTraces(js: string): string[]
+export const TRACE_CASES: ReadonlyArray<{ name: string; js: string; want: string | null }>
