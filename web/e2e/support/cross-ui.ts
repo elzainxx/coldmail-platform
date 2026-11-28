@@ -2,8 +2,9 @@
 // control with the Tab key, and check a main screen (a picture, the internal-words check, axe) in one call. Every control is found by role and accessible name taken from the copy catalogue (`t()`),
 // never by a class; `data-testid` only for the ones the spec of the phase lists (job-status-<id>, balance-<module>, sample-<n>, preview-frame, ...).
 //
-// THE SESSION IS IN MEMORY ONLY (web/README.md): a reload or `page.goto` signs the user out, and the app then asks for a sign in and brings the user back to where they were going (`?next=`). So
-// `signIn(page, request, who, path)` opens the path, signs in on the page that appears, and lands on the path. Nothing here prints a password or a token.
+// THE SESSION IS THE PLATFORM'S COOKIE (Phase 7; the access token is in memory only): a reload or `page.goto` of a signed-in page KEEPS the user signed in, and a context that has no cookie (every test starts
+// with a fresh one) is asked to sign in and is brought back to where it was going (`?next=`). So `signIn(page, request, who, path)` is for a page that is NOT signed in yet: it opens the path, signs in on
+// the page that appears, and lands on the path. Nothing here prints a password or a token.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type APIRequestContext, type Locator, type Page } from '@playwright/test'

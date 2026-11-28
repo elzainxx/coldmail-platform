@@ -8,16 +8,17 @@ Everything is on the harness's private network (`internal: true`, no published p
 
 | Name (inside the network) | What |
 |---|---|
-| `https://app.harness.test` | the platform: the built app, `/config.json`, `/v1/...`, `/u/<token>` (one origin) behind a TLS sidecar (nginx, a per-run **self-signed** certificate; the config sets `ignoreHTTPSErrors`) |
-| `https://auth.harness.test/auth/v1` | a real, digest-pinned GoTrue, at the path a hosted Supabase project serves it at; this is `/config.json`'s `supabase_url` and the issuer of every token |
+| `https://app.harness.test` | the platform: the built app, `/session/...`, `/v1/...`, `/u/<token>` (one origin) behind a TLS sidecar (nginx, a per-run **self-signed** certificate; the config sets `ignoreHTTPSErrors`). There is no `/config.json`: the browser is given no key and talks to this origin alone (the page's `connect-src` is `'self'`) |
+| `https://auth.harness.test/auth/v1` | a real, digest-pinned GoTrue, at the path a hosted Supabase project serves it at; the issuer of every token. **The platform calls it, server to server; the browser never does.** The test runner opens an invite link at it (that is GoTrue's own `/verify` page) and nothing else |
 | `http://smtp-ctl:8025` | the controllable SMTP sink's control API (what modules 2 and 3 deliver to) |
+| `http://e2e-mail:8025` | the API of the Mailpit that GoTrue's own mail goes to (the admin console's invite, the recovery mail): `E2E_MAIL_URL`, read by `support/mail.ts`. Plain SMTP on 1025, no TLS, no credential, nothing else delivers there |
 | modules 1, 2, 3 | real, unmodified, with their workers; module 1 asks a **fixture DNS** and its vendor fallback is **on**, wired to module 1's own ZeroBounce stand-in |
 
 The engine runs with a 200 ms tick, so a small job finishes in seconds. Nothing reaches the internet.
 
 ## Environment (read lazily by `support/env.ts`; `--list` needs none)
 
-`E2E_BASE_URL`, `E2E_GOTRUE_URL`, `E2E_ANON_KEY` (public by design), `E2E_SINK_URL`, `E2E_M3_SINK_HOST`, `E2E_FIXTURES`, `E2E_ARTIFACTS_DIR`, `E2E_SHOTS_DIR`. No service-role key, JWT secret or database credential is in the container: a spec cannot make users or write the database (the stage did, before the run).
+`E2E_BASE_URL`, `E2E_GOTRUE_URL` (an invite link and the check of a mail's link only), `E2E_ANON_KEY` (public by design; no spec sends it: only the platform holds it now), `E2E_SINK_URL`, `E2E_MAIL_URL` (GoTrue's mail sink: `support/mail.ts`), `E2E_M3_SINK_HOST`, `E2E_FIXTURES`, `E2E_ARTIFACTS_DIR`, `E2E_SHOTS_DIR`. No service-role key, JWT secret or database credential is in the container: a spec cannot make users or write the database (the stage did, before the run).
 
 ## The users (`support/users.ts`, from the fixtures file the stage wrote)
 
@@ -28,7 +29,7 @@ The engine runs with a 200 ms tick, so a small job finishes in seconds. Nothing 
 | `c` | the same | the one spec that opens an **invite link in the browser** and sets a password on the screen. Nothing in the helpers ever opens `c`'s invite |
 | `s` | nothing: no credits, no entitlement, no sending account | the error states (a low balance, module 3 not enabled, no sending account) |
 
-Every user has an `invite_link` (minted by GoTrue's admin route; open it with `page.goto(link)`: GoTrue verifies it and sends the browser to the app with the session in the URL fragment, which is what the invite screen consumes) and a per-run `password`. `ready(request, 'a')` gives a signed-in session **without a screen** (it signs in; the first time it opens the invite WITHOUT a browser and sets the password with the invite's own tokens); it keeps no state, so call it at the top of any test. `bearer(session)` is the header of an API call. For a spec that signs in **through the screen**, use the user's `email` and `password` (call `ready` first for `a`, `b` and `s`, so the password exists).
+Every user has an `invite_link` (minted by GoTrue's admin route; open it with `page.goto(link)`: GoTrue verifies it and sends the browser to the app with the session in the URL fragment, which is what the invite screen consumes) and a per-run `password`. `ready(request, 'a')` gives a signed-in session **without a screen** (it signs in at the platform's `POST /session/login`; the first time it opens the invite WITHOUT a browser and sets the password with the invite's own tokens at `POST /session/set-password`); it keeps no state, so call it at the top of any test. The `Session` it returns is the **access token** alone: the refresh token is the platform's httpOnly cookie, which no helper reads. `bearer(session)` is the header of an API call. For a spec that signs in **through the screen**, use the user's `email` and `password` (call `ready` first for `a`, `b` and `s`, so the password exists).
 
 **The users are shared by the whole run** (one worker, files in order): their balances, jobs, suppression lists and module 3 accounts accumulate across specs. Do not assume an empty state; make your own data (unique recipients, below) and assert what changed. Specs must not depend on the order of the files.
 
@@ -72,13 +73,85 @@ The specs are listed first (`E2E_MIN_TESTS`, **raise it as specs land**: it is t
 
 ## Not covered by this scope
 
-Chromium only; a self-signed certificate and no real edge; no mail leaves GoTrue (the invite is minted by the admin route and the recovery mail is never sent: a "forgot password" screen shows its confirmation, the mail is not followed); a fixture DNS for module 1 and for the From-gate; the sink, never a real mailbox provider; one worker.
+Chromium only; a self-signed certificate and no real edge; GoTrue's mail goes to a plain-SMTP sink of the scope (`e2e-mail`: a real mail provider, TLS to the mail server, a bounce and a real inbox are not covered), and only TOTP is exercised of the second steps; a fixture DNS for module 1 and for the From-gate; the sink, never a real mailbox provider; one worker.
+
+## The administrators (`support/admin.ts`)
+
+Phase 7. The stage makes four administrators beside the four users, **after** the users (so the acting admin of every credit grant stays the one stage 4b made). Each is a GoTrue login with a minted password and a confirmed address (GoTrue's admin `POST /admin/users`: they sign in at once, there is no invite to open), a `public.users` row, and a `platform.admins` row with a display name, made by the harness's superuser. **No TOTP factor exists at the start** (the specs enrol one: the enrolment screens are exercised). They are in the fixtures file under `admins`; `admin('a')` returns one, `admins()` all.
+
+| tag | state | second step | e-mail, display name | use it for |
+|---|---|---|---|---|
+| `a` | active | `enrol` | `e2e-admin-a@example.test`, "E2E Admin A" | the admin of the screen specs: enrols **through the enrol screen** (`enrolMfa(page, 'a')`) |
+| `b` | active | `enrol` | `e2e-admin-b@example.test`, "E2E Admin B" | the second admin and **the reader of the audit log** (`audit.ts` signs in as `b`; it enrols through the platform's route when nobody has, and a spec that signs `b` in through a screen uses the secret the helper kept). Two names in the log; one open impersonation per admin |
+| `nomfa` | active | `never` | `e2e-admin-nomfa@example.test`, "E2E Admin NoMfa" | an administrator who **never** has a factor: its aal1 session must be refused the admin area and the admin API (`mfa_required`). No helper enrols it (`adminToken` throws; its aal1 token for the refusal is `(await login(request, 'nomfa')).access_token`) |
+| `disabled` | `disabled_at` set | `enrol` | `e2e-admin-disabled@example.test`, "E2E Admin Disabled" | refused everywhere as a non-admin (`forbidden`), **whatever its token**: `adminToken` enrols and verifies it like the others, so the spec can prove a valid aal2 token of a disabled admin is refused. The row is made active and then disabled by an UPDATE, as an owner would |
+
+Helpers (`support/admin.ts`; re-read the header of the file for the rules):
+
+* `signInAs(page, who)`: the sign-in page with the admin's password; waits for the dashboard. The admin area is entered afterwards and asks its code there.
+* `enrolMfa(page, tag?)`: the enrol screen is showing: reads the secret from the screen (`data-testid=mfa-secret`), types the current code, confirms, waits for the screen to close, **returns the secret** (and keeps it under `tag`).
+* `answerMfa(page, secret)` / `signInWithMfa(page, who, entry, secret?)`: the code screen; `entry` is a path (`page.goto`, which a reload-proof session survives) or a function that clicks to the admin area.
+* `adminToken(request, who)` / `adminApi(request, who)` / `api(request, token, headers?)`: an aal2 access token **without a screen** (`POST /session/login`, then `POST /session/mfa/verify`), cached until shortly before it ends, and the calls of the admin API with it (`get/post/put` and the `*Json` forms that throw naming the call, the status and the platform's error code). Pass `{ 'X-Impersonation': id }` as `headers` to act as an impersonating admin.
+
+The users `a`, `b`, `c`, `s` are the ones the console acts on (their balances, jobs and module 3 state are shared by the whole run: make your own data). To disable, enable or invite without disturbing the other specs, **invite a new address from the console** (`e2e-<something unique>@example.test`) and act on that user.
+
+## The second step (TOTP): `support/totp.ts` and the replay rule
+
+TOTP is RFC 6238 on `node:crypto` (HMAC-SHA1, 30-second steps, 6 digits). Its unit tests (`totp.test.ts`, the RFC's appendix B vectors and their controls) run with the app's own tests (`npm test`, the `web` workflow): `vite.config.ts` includes `e2e/support/**/*.test.ts`, never the `*.spec.ts`.
+
+* **GoTrue v2.198.0, read from its source** (`internal/api/mfa.go`, `verifyTOTPFactor`): a code is valid for the server's previous, current and next step (a skew of one) and **there is no replay check**: nothing records that a code was used. The helper is stricter on purpose: `freshCode(secret)` never hands out the same step twice for one secret in one process (current step, then the next, then the previous one while at least ten seconds of the current step are left); when all were used it waits for the next step to begin (up to 30 s, only for a fourth code of one secret within a minute). **Every code a helper types or sends comes from `freshCode`**; a spec that needs a code calls it, never `totpAt`.
+* **The secret is kept for the run**, in memory and in a mode-600 file in the runner container's `/tmp` (`rememberSecret`/`mfaSecret`/`needSecret`): Playwright starts a new worker after a failed test and a secret held only in memory would fail every later admin test. The file is never an artifact and goes with the container.
+* **GoTrue ends the user's other sessions below aal2 when a factor is verified.** Finish the browser's code screen (`answerMfa`) **before** you take `adminToken` for the same admin, or the token's verification ends the browser's pending aal1 session. An aal2 session is never ended by another sign in.
+* **The windows of this stack** (docker-compose.e2e.yml): `PLATFORM_ADMIN_MFA_FRESH_SECONDS=30` (the dial's own minimum: the break-glass needs a TOTP verification at most 30 s old, so a spec types a fresh code and acts at once, and waits 35 s to prove `mfa_stale`) and `PLATFORM_IMPERSONATION_MINUTES=2` (a read-only view as a user ends 2 minutes after it began, by the database's clock: a spec waits for it, whole minutes are the dial's unit).
+* Module 3's break-glass route is switched on in this scope only (`ADMIN_BREAK_GLASS=enabled` on module 3); module 2's operator key is the platform's alone (`PLATFORM_M2_ADMIN_TOKEN`): neither is in the runner's environment.
+
+## The audit log (`support/audit.ts`)
+
+Every admin write leaves one row (decision 10 of `Docs/phase-7-spec.md`); the e2e suite drives each action once and reads its row through the admin API, as admin `b`.
+
+```ts
+const mark = await auditMark(request)                      // before the action: the newest row's id
+// ... the admin acts (the screen or the API) ...
+const rows = await expectAudit(request, { action: 'credits.grant', admin: 'a', targetUser: user('s').id, reasonContains: 'e2e', after: mark })
+expect(rows.every(detailsHoldNoAddress)).toBe(true)         // details hold ids and counts, never an address
+await expectNoAudit(request, { action: 'user.disable', after: mark })   // the control: a refused action leaves no row
+```
+
+`after` keeps an earlier test's row from satisfying a later one (the log is shared by the whole run). `auditRows(request, filter)` pages through `GET /v1/admin/audit` (`admin_id`, `user_id`, `action`, `entry_type`, `from`, `to`). A row is visible as soon as the action's answer came (it is written in the action's own transaction): nothing polls. Failures name the action, the admin's tag and counts, never a detail.
+
+## GoTrue's mail (`support/mail.ts`)
+
+The admin console's invite is a mail: the platform asks GoTrue's admin `POST /invite`, GoTrue mails the link. In this stack GoTrue's SMTP host is `e2e-mail` (a Mailpit of the scope's own, plain SMTP), so a spec **reads the invite from its API**:
+
+```ts
+const before = await mailCount(request, address)           // before the click that sends the invite
+// ... the console invites `address` ...
+const link = await actionLink(request, address, 'invite', { after: before })
+await page.goto(link)                                      // GoTrue verifies it and sends the browser on to the app with the session in the URL fragment
+```
+
+`actionLink(request, address, 'recovery', ...)` reads the recovery mail of "forgot password" the same way (GoTrue sends at most one recovery mail a second to one user here). The link is returned, never printed or put in a message; `linkOf` checks it starts with `E2E_GOTRUE_URL` (a link under another host means GoTrue was given another external URL). The stage's own users and administrators send **no** mail (their invite links are minted, `fixtures.users.*.invite_link`), and the stage proves the whole path once before any spec runs (it invites `e2e-mailcheck@example.test` through GoTrue and reads the mail back).
+
+## The session and the admin API specs (chunk C13, part 1)
+
+Three files prove the exit criteria of Part 0.1 (the session) and of the admin API on the real stack. None of them drives an admin screen (the screen specs do); `session.spec.ts` drives only the sign-in screens.
+
+| File | Tests | What it proves |
+|---|---|---|
+| `session.spec.ts` | 10 | a reload on each of the seven main screens (the heading, `POST /session/refresh` 200 and a rotated cookie, the API answers); sign out, Back, reload show the sign-in page and nothing of the app; the cookie's attributes and the page that cannot read it; the stolen-cookie replay (401 `no_session` after sign out, 200 while the session lives: on a throw-away session of user b), and GoTrue's own refusal of the old access token after the sign out; the three CSRF walls of `/session/refresh` and `/session/logout`, each alone, with the cookie untouched; a GET is 405 and never the app, an OPTIONS never a preflight; no token in storage or markup and no request to the sign-in service; forgot password, same answer and a mail only for the known address |
+| `admin-access.spec.ts` | 6 | EVERY route of `Docs/admin-api.md` is swept with no token and a bad token (401), a plain user (403 `forbidden`), the disabled administrator at aal1 and at aal2 (403 `forbidden`), the administrator with no factor (403 `mfa_required`), and administrator `a` at aal2 (the handler is reached; the audit log shows the sweep wrote nothing but the export's own row); the number of routes and what the sweep does not check are printed |
+| `admin-actions-audit.spec.ts` | 19 | each audit action driven ONCE against a throw-away target and its row read as admin `b`: the action, `E2E Admin A` by id and name, the kind, the target user, the target, the reason, details without an address; a refused call writes no row; the three content views (the row is written no later than the answer); the three job moves; the read-only view, with `content.impersonated_view` (one row per content route and target, none for a repeat or for metadata); the export; the module operations (two rows, `requested` then `done`) and a dial that is read back from the module's own summary; every action of the closed list seen at the end |
+
+* **The route table and the closed list of actions are CONSTANTS** (`support/admin-contract.ts`) because this container mounts `web/` alone and `Docs/` is not in it. `support/admin-contract.test.ts` (vitest, `npm test`, the `web` workflow checks the whole repository out) reads `Docs/admin-api.md`, `Docs/phase-7-spec.md` and the `Action...` constants of `internal/admin` and fails when they differ from the constants in either direction; `internal/adminapi/docs_test.go` holds the document to the Go route table. A new route or action fails a unit test first, then the specs sweep or drive it. `AUDIT_ACTION_DRIVEN_BY` says which spec drives each action (`m3.break_glass.reveal` is the break-glass spec's: the closing test of `admin-actions-audit.spec.ts` judges only its own).
+* **The throw-away targets**: a user invited from the console (`e2e-adm-<run>@example.test`, signed in through the invite mail), a module 2 send job of user b (slowed by the sink, ended in `afterAll`), module 2's account and pool of user c and one dial (each undone in a `finally`), and the cost of `m2_bounced` (changed and changed back). The first group and the job group are `describe.serial` (each test needs what the one before left; a failure skips the rest of THAT group), the rest are independent.
+* **The aal2 sweep is safe** because every write handler validates before it changes anything and the sweep sends `{}` to an id nobody has; the test reads the log before and after to prove it.
+* `support/admin-flows.ts`: `claimsOf(token)` (the `aal` of a token, for a boolean), `rowsAfter(request, mark, filter)` and `rowsAfterExceptExpiry` (the rows written after a mark; the second leaves out the `impersonation.end` the platform writes on its own clock when a window runs out).
 
 ## Flows (`support/flows-*.ts`: sign in, verify job, send wizard, messages at the sink)
 
 Reusable steps of `login.spec.ts`, `verify-job.spec.ts` and `chained-send.spec.ts`. Every control is found by role and accessible name from the copy catalogue (`import { t } from '../src/copy/index.ts'`); the only selectors that are not a role plus a name are the listed test ids and one attribute (`chooseVerification` picks a verification's radio by its value, the job id, because its name is a time two verifications can share).
 
-**The session is in memory: `page.goto` and a reload end it.** After `signIn`/`openAs`, move by the navigation (`goTo(page, 'jobs')`); a recipient's own page (an unsubscribe link) is opened in a second page of the same context (`context.newPage()`).
+**The session is the platform's httpOnly cookie (the access token is in memory): `page.goto` and a reload KEEP the user signed in** (the app asks `POST /session/refresh` before it shows anything), and only a sign out (or an ended session) takes the cookie away. A fresh test context has no cookie, so `signIn` is for a page that is not signed in yet. After `signIn`/`openAs`, move by the navigation (`goTo(page, 'jobs')`; it is faster, not required); a recipient's own page (an unsubscribe link) is opened in a second page of the same context (`context.newPage()`), which shares the cookie. A test that needs to look at the page BEFORE the app shows a screen holds the first question back with `page.route('**/session/refresh', ...)` (see `sandbox.spec.ts`).
 
 | File | What it gives |
 |---|---|

@@ -55,6 +55,7 @@ export const adminAudit = {
   'admin.audit.action.content.items': 'Recipients of a job viewed',
   'admin.audit.action.content.template': 'Message template of a job viewed',
   'admin.audit.action.content.message': 'Message of a job viewed',
+  'admin.audit.action.content.impersonated_view': 'Content seen while viewing as a user',
   'admin.audit.action.module.account.quarantine': 'Account quarantined',
   'admin.audit.action.module.account.unquarantine': 'Account released from quarantine',
   'admin.audit.action.module.account.pause': 'Account paused',

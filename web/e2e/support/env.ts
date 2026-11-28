@@ -13,16 +13,19 @@ export function need(name: string): string {
 
 const noSlash = (v: string): string => v.replace(/\/+$/, '')
 
-/** The platform's origin as the browser sees it: the app, `/config.json`, `/v1/...` and `/u/<token>` are all under it (one origin, decision 1). */
+/** The platform's origin as the browser sees it: the app, `/session/...`, `/v1/...` and `/u/<token>` are all under it (one origin, decision 1). The browser talks to nothing else. */
 export const appUrl = (): string => noSlash(need('E2E_BASE_URL'))
 
-/** The address the browser calls GoTrue at (`/config.json`'s `supabase_url`, the issuer of every token): its routes are `${authUrl()}/token`, `/user`, `/verify`, `/health`. */
+/**
+ * GoTrue's address (the issuer of every token): its routes are `${authUrl()}/token`, `/user`, `/verify`, `/health`. THE BROWSER NEVER CALLS IT (Phase 7: the platform calls it, server to server, and the page's
+ * connect-src is 'self'). The test runner uses it for two things only: to open an invite link without a browser (the link is GoTrue's `/verify` URL) and to check that a mail's link points at it.
+ */
 export const authUrl = (): string => noSlash(need('E2E_GOTRUE_URL'))
 
-/** GoTrue's origin (what the Content-Security-Policy names in connect-src). */
+/** GoTrue's origin (no longer named by the Content-Security-Policy: its connect-src is 'self'). */
 export const authOrigin = (): string => new URL(authUrl()).origin
 
-/** The public anon key: the only key the browser is ever given (it is in `/config.json`). It is a JWT: never put it, or a token, in an assertion message. */
+/** The public anon key. The browser is given NO key any more (Phase 7: there is no `/config.json`); only the platform holds it, to call GoTrue. It is a JWT: never put it, or a token, in an assertion message. */
 export const anonKey = (): string => need('E2E_ANON_KEY')
 
 /** The controllable sink's control API (`GET /api/messages`, `GET /api/message?seq=N`, `POST /api/mode`, `POST /api/reset`): plain http, on the private network only. */

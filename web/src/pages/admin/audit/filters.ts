@@ -24,6 +24,7 @@ export const AUDIT_ACTIONS = [
   'content.items',
   'content.template',
   'content.message',
+  'content.impersonated_view',
   'module.account.quarantine',
   'module.account.unquarantine',
   'module.account.pause',

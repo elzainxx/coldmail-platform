@@ -41,8 +41,8 @@ e2e_admin_mfa() { if [ "$1" = nomfa ]; then echo never; else echo enrol; fi; }
 # module 1's two node rows (the console's read-only view reads them through platform.m1_nodes(), db/install/postmodule1.sql): ids and the audit rows' uuids are fixed so that the selftest and the specs can name them
 E2E_M1_NODE_ACTIVE="e2e-node-active"; E2E_M1_NODE_QUARANTINED="e2e-node-quarantined"
 E2E_CREDITS=400000                               # per metered module and funded user, through the ledger
-E2E_MIN_TESTS="${E2E_MIN_TESTS:-38}"             # the floor of this scope: the lead raises it as the screens' specs land (web/e2e/README.md); the smoke spec holds ten tests
-E2E_MIN_SHOTS="${E2E_MIN_SHOTS:-100}"              # pictures the run must have left in E2E_SHOTS_DIR (the smoke spec takes one: the helper is proven; the screens' specs take one per main screen)
+E2E_MIN_TESTS="${E2E_MIN_TESTS:-165}"             # the floor of this scope: the lead raises it as the screens' specs land (web/e2e/README.md); the smoke spec holds ten tests
+E2E_MIN_SHOTS="${E2E_MIN_SHOTS:-160}"              # pictures the run must have left in E2E_SHOTS_DIR (the smoke spec takes one: the helper is proven; the screens' specs take one per main screen)
 E2E_UNSUB=""; E2E_ANON=""; E2E_SERVICE=""        # set by e2e_mint (only the shell's copies: the leak scans look for them)
 E2E_BG_CANARY=""                                 # set by e2e_mint_canary (Phase 7, chunk C13, specs part 4): the one canary SMTP password of the break-glass specs; the leak scans look for it too
 # the logs the canary scan reads after the run (the brief of the break-glass specs: the platform, the TLS edge, module 3 with its three workers and GoTrue); the browser run's own output is read by e2e_run_tests
@@ -730,8 +730,9 @@ e2e_not_checked() {
   - the traces of a FAILED test hold the test users' passwords and tokens (Playwright records every request and every typed value): they belong to a stack that is torn down when the run ends, and the stage reads every artifact for the
     infrastructure's secrets (the JWT secret, the service-role key, the unsubscribe secret, the modules' credentials, the database passwords) and empties the directory on a hit; it cannot read a PNG's pixels.
   - the break-glass canary (the SMTP password the specs reveal) is looked for as TEXT: in the logs of the platform, the TLS edge, module 3 and its three workers and GoTrue, in the run's own output and in every file of the
-    artifacts (the traces unpacked). It is not looked for in the pixels of a picture (the specs mask the field and switch their failure pictures off), in module 3's database (where it is stored encrypted, by design),
-    in the memory of a process, in the browser's memory or in the clipboard of a person who presses Copy; that the screen removes it from the page after 60 seconds is proved in the DOM, not in the browser's heap.
+    artifacts (the traces unpacked). It is not looked for in the pixels of a picture (the specs mask the field and switch their failure pictures off), in any ENCODED form (the base64 of an SMTP AUTH line, a
+    URL-encoded copy), in module 3's database (where it is stored encrypted, by design), in the memory of a process, in the browser's memory or in the clipboard of a person who presses Copy; that the screen
+    removes it from the page after 60 seconds is proved in the DOM, not in the browser's heap.
   - the specs run with ONE worker and no retry: a race that only two browsers at once would show is not exercised; accessibility is checked by axe-core (WCAG 2 A and AA rules, contrast included) on the screens the specs open, which is an automated
     subset of what a person with assistive technology would find.
 EOF

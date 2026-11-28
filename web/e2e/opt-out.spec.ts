@@ -2,7 +2,7 @@
 //
 //   - Settings: the opt-out box is off, its disclosure and the line about what a change applies to are on the page
 //   - a new verify job's preview says some addresses may be checked by an outside service, and says what a credit per address is
-//   - the box is turned on: the confirmation is shown, it is still on after a reload (the session is in memory, so the reload asks for the sign in again and comes back to Settings), and the API's own
+//   - the box is turned on: the confirmation is shown, it is still on after a reload (the session is the platform's cookie, so the reload keeps the user signed in and comes back to Settings), and the API's own
 //     answer (`GET /v1/settings`, read with the session of the helper that signs in as the user, NOT through the page) says `vendor_fallback_opt_out: true`
 //   - a new verify job's preview now says none of the addresses will be sent to an outside service, and the job the platform made keeps that setting; it never costs more than before
 //   - the box is turned off again (and put back by the test's last act whatever happened)
@@ -13,7 +13,7 @@ import { expect, test, type Page } from '@playwright/test'
 import type { Job } from '../src/api/types.ts'
 import { t } from '../src/copy/index.ts'
 import { endJob, getSettings, putSettings } from './support/cross-api.ts'
-import { checkScreen, fillSignIn, h1, openScreen, signIn } from './support/cross-ui.ts'
+import { checkScreen, h1, openScreen, signIn } from './support/cross-ui.ts'
 import { fixturePath } from './support/data.ts'
 import { ready } from './support/users.ts'
 
@@ -96,10 +96,10 @@ test.describe('the vendor opt-out', () => {
         await checkScreen(page, 'opt-settings-on')
       })
 
-      await test.step('after a reload (and the sign in it asks for) the box is still on', async () => {
+      await test.step('after a reload (which keeps the user signed in: no sign in is asked) the box is still on', async () => {
         await page.reload()
-        await fillSignIn(page, 'a')
         await expect(h1(page, t('settings.title'))).toBeVisible()
+        await expect(page.getByLabel(t('auth.field.password'), { exact: true })).toHaveCount(0) // paired control: the sign-in page was never shown
         await expect(optOutBox(page)).toBeChecked()
       })
 

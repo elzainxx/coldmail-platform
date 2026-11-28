@@ -34,6 +34,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
-    include: ['src/**/*.test.{ts,tsx}'],
+    // the app's own tests, and the unit tests of the helpers the browser specs use (e2e/support/*.test.ts, e.g. the TOTP vectors): never the specs themselves (`*.spec.ts` is Playwright's)
+    include: ['src/**/*.test.{ts,tsx}', 'e2e/support/**/*.test.ts'],
   },
 })

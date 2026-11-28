@@ -1,5 +1,5 @@
 // The flows of the New send job screen (four steps: who sends, the list, the message, the preview with the confirm) and of the public unsubscribe pages, shared by the specs that send.
-// Same rules as flows-ui.ts: role and accessible name from the copy catalogue; the session is in memory, so a flow moves by the navigation, never by `page.goto` (except for the recipient's own pages).
+// Same rules as flows-ui.ts: role and accessible name from the copy catalogue; a flow moves by the navigation rather than by `page.goto` (a client-side route change is faster; a `page.goto` of the app keeps the session, the cookie being the platform's), except for the recipient's own pages.
 import { expect, type Page } from '@playwright/test'
 import { t } from '../../src/copy/index.ts'
 import { escapeRegExp } from './flows-data.ts'

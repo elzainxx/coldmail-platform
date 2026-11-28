@@ -1,8 +1,9 @@
 // The smoke spec: it proves the PLUMBING of the e2e scope without any screen. If this is red, no other spec means anything; if the screens change, this does not.
-//   1-3  the platform serves the app from one origin: /config.json, the headers of /, the fallback of the router, the 404 of a missing file
+//   1-3  the platform serves the app from one origin: it hands the browser no key (no /config.json, nothing asked of another origin at start), the headers of / (connect-src 'self'), the fallback of the
+//        router, the 404 of a missing file
 //   4    the API refuses a call with no token
-//   5    the chain that every real spec stands on: an invited user sets a password at GoTrue, the BROWSER signs in at GoTrue from the platform's origin (TLS, CORS and the Content-Security-Policy all
-//        let it), and the API answers 200 to the token GoTrue issued (the platform's JWT secret and issuer are GoTrue's)
+//   5    the chain that every real spec stands on: an invited user's password is set through the platform, the BROWSER signs in at the platform's own /session/login (the refresh token is an httpOnly
+//        cookie the page cannot read, the access token is in the body), the API answers 200 to that access token, and the two cookie routes refuse a call without the CSRF header
 //   6-9  the two helpers the screens' specs will call (axe, the copy deny-list), each with its PAIRED CONTROL: a helper that cannot fail proves nothing
 //   10   the screenshot helper writes a picture where the stage reads it
 // No assertion message here carries a token, a key or a password (the stage refuses a run whose output holds one): statuses and booleans only.
@@ -11,22 +12,28 @@ import { expect, test } from '@playwright/test'
 import { expectNoA11yViolations } from './support/axe.ts'
 import { expectNoInternalWords, internalWords } from './support/copy.ts'
 import { expectedCsp, parseCsp } from './support/csp.ts'
-import { anonKey, appUrl, authOrigin, authUrl } from './support/env.ts'
+import { appUrl } from './support/env.ts'
 import { shot } from './support/shots.ts'
 import { bearer, ready, user } from './support/users.ts'
 
 const PLAIN_PAGE = '<!doctype html><html lang="en"><head><title>Plumbing</title></head><body><main><h1>Plumbing</h1><p>Zebra quokka pangolin.</p></main></body></html>'
 
 test.describe('the platform serves the app from one origin', () => {
-  test('/config.json answers with exactly the public Supabase address and the anon key of the run', async ({ request }) => {
-    const res = await request.get('/config.json')
-    expect(res.status()).toBe(200)
-    expect(res.headers()['content-type']).toContain('application/json')
-    expect(res.headers()['cache-control']).toContain('no-store')
-    const body = (await res.json()) as { supabase_url?: unknown; anon_key?: unknown }
-    expect(body.supabase_url === authUrl(), 'supabase_url is the address GoTrue is reached at').toBe(true)
-    expect(body.anon_key === anonKey(), 'anon_key is the anon key of this run').toBe(true)
-    expect(Object.keys(body).sort(), 'config.json holds the two public values and nothing else').toEqual(['anon_key', 'supabase_url'])
+  test('the browser is given no key: the app asks for no /config.json, and everything it asks for at start is the platform\'s own origin, the first call being POST /session/refresh', async ({ page }) => {
+    const asked: Array<{ method: string; url: URL }> = []
+    page.on('request', (r) => asked.push({ method: r.method(), url: new URL(r.url()) }))
+    await page.goto('/')
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible() // the sign-in page: nobody is signed in in a fresh browser
+    const origin = new URL(appUrl()).origin
+    expect(asked.length, 'the page asked for things (the control of what follows)').toBeGreaterThan(3)
+    expect(asked.every((a) => a.url.origin === origin || a.url.protocol === 'data:'), 'every request of the start is to the platform\'s own origin').toBe(true)
+    expect(asked.some((a) => a.url.pathname === '/config.json'), 'the app asks for no config document').toBe(false)
+    const first = asked.find((a) => a.url.pathname.startsWith('/session/') || a.url.pathname.startsWith('/v1/'))
+    expect(`${first?.method} ${first?.url.pathname}`, 'the first call of the app is the question "is anybody signed in?"').toBe('POST /session/refresh')
+    // paired control: the platform no longer serves a document with the sign-in service's address or a key (a 404, or the app's own page: never JSON holding either)
+    const res = await page.request.get('/config.json')
+    const text = res.status() === 200 ? await res.text() : ''
+    expect(/supabase_url|anon_key/.test(text), '/config.json holds neither the sign-in service\'s address nor a key').toBe(false)
   })
 
   test('/ carries the strict Content-Security-Policy and is never cached', async ({ request }) => {
@@ -34,7 +41,9 @@ test.describe('the platform serves the app from one origin', () => {
     expect(res.status()).toBe(200)
     expect(res.headers()['content-type']).toContain('text/html')
     expect(res.headers()['cache-control']).toContain('no-store')
-    expect(parseCsp(res.headers()['content-security-policy'])).toEqual(parseCsp(expectedCsp(authOrigin())))
+    expect(parseCsp(res.headers()['content-security-policy'])).toEqual(parseCsp(expectedCsp()))
+    // connect-src names the page's own origin and nothing else: the browser can reach no other service (the sign-in service is the platform's to call)
+    expect(parseCsp(res.headers()['content-security-policy'])['connect-src']).toEqual(["'self'"])
   })
 
   test('an app route that is no file falls back to the app, and a missing file is a 404', async ({ request }) => {
@@ -42,7 +51,7 @@ test.describe('the platform serves the app from one origin', () => {
     expect(route.status()).toBe(200)
     expect(route.headers()['content-type']).toContain('text/html')
     expect(route.headers()['cache-control']).toContain('no-store')
-    expect(parseCsp(route.headers()['content-security-policy'])).toEqual(parseCsp(expectedCsp(authOrigin())))
+    expect(parseCsp(route.headers()['content-security-policy'])).toEqual(parseCsp(expectedCsp()))
     expect((await request.get('/assets/no-such-file.js')).status()).toBe(404)
   })
 
@@ -55,33 +64,59 @@ test.describe('the platform serves the app from one origin', () => {
 })
 
 test.describe('the sign-in chain', () => {
-  test('an invited user signs in at GoTrue from the browser and the API accepts the token', async ({ page, request }) => {
-    // the invite is accepted WITHOUT a screen and the password set with the invite's own tokens (users.ts); then everything below is the BROWSER's
+  test('an invited user signs in at the platform\'s /session/login from the browser, the refresh token is an httpOnly cookie, and the API accepts the access token', async ({ page, request }) => {
+    // the invite is accepted WITHOUT a screen and the password set with the invite's own tokens, through the platform (users.ts); then everything below is the BROWSER's
     const a = user('a')
     const session = await ready(request, 'a')
     await page.goto('/')
     const seen = await page.evaluate(
-      async ({ auth, anon, email, password }) => {
-        // a cross-origin fetch from the platform's origin to GoTrue's: the TLS edge, GoTrue's CORS answer (apikey is an allowed header) and the page's connect-src all have to let it through
-        const grant = await fetch(`${auth}/token?grant_type=password`, {
-          method: 'POST',
-          headers: { apikey: anon, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
-        })
-        const body = (await grant.json()) as { access_token?: string; token_type?: string }
-        // and the platform's own API from the same page, with the token GoTrue just issued (same origin: connect-src 'self')
+      async ({ email, password }) => {
+        // a same-origin fetch: the page's connect-src is 'self', so this is the only place a page of the app can sign in at
+        const grant = await fetch('/session/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }), credentials: 'same-origin' })
+        const body = (await grant.json()) as { access_token?: string; aal?: string; factors?: unknown; refresh_token?: unknown }
+        // and the platform's own API from the same page, with the access token the platform just issued
         const api = body.access_token === undefined ? undefined : await fetch('/v1/jobs', { headers: { Authorization: `Bearer ${body.access_token}` } })
-        return { grantStatus: grant.status, hasToken: typeof body.access_token === 'string' && body.access_token !== '', tokenType: body.token_type, apiStatus: api?.status }
+        return {
+          grantStatus: grant.status,
+          hasToken: typeof body.access_token === 'string' && body.access_token !== '',
+          aal: body.aal,
+          hasFactors: Array.isArray(body.factors),
+          bodyHoldsRefreshToken: 'refresh_token' in body,
+          apiStatus: api?.status,
+          pageSeesCookie: document.cookie.includes('coldmail_rt'),
+        }
       },
-      { auth: authUrl(), anon: anonKey(), email: a.email, password: a.password },
+      { email: a.email, password: a.password },
     )
-    expect(seen.grantStatus, 'the browser\'s password sign in at GoTrue').toBe(200)
+    expect(seen.grantStatus, 'the browser\'s password sign in at the platform').toBe(200)
     expect(seen.hasToken).toBe(true)
-    expect(seen.tokenType).toBe('bearer')
-    expect(seen.apiStatus, 'the browser\'s call of the platform\'s API with that token').toBe(200)
-    // and the token a spec gets without a screen is accepted the same way
+    expect(seen.aal, 'a password alone is aal1').toBe('aal1')
+    expect(seen.hasFactors).toBe(true)
+    expect(seen.bodyHoldsRefreshToken, 'the refresh token is never in a body').toBe(false)
+    expect(seen.apiStatus, 'the browser\'s call of the platform\'s API with that access token').toBe(200)
+    expect(seen.pageSeesCookie, 'the page cannot read the refresh cookie').toBe(false)
+    // the cookie exists, in the browser's jar, and is the one decision 2 describes
+    const cookie = (await page.context().cookies()).find((c) => c.name === '__Host-coldmail_rt')
+    expect(cookie !== undefined, 'the refresh cookie is set').toBe(true)
+    expect(cookie?.httpOnly, 'the refresh cookie is httpOnly').toBe(true)
+    expect(cookie?.secure, 'the refresh cookie is Secure').toBe(true)
+    expect(cookie?.sameSite, 'the refresh cookie is SameSite=Strict').toBe('Strict')
+    expect(cookie?.path, 'the refresh cookie is for the whole site').toBe('/')
+    // and the access token a spec gets without a screen is accepted the same way
     const res = await request.get('/v1/jobs', { headers: bearer(session) })
-    expect(res.status(), 'GET /v1/jobs with the token GoTrue issued').toBe(200)
+    expect(res.status(), 'GET /v1/jobs with the access token the platform issued').toBe(200)
+  })
+
+  test('the two cookie routes refuse a call without the CSRF header (403), and with it and no cookie say nobody is signed in (401)', async ({ request }) => {
+    for (const path of ['/session/refresh', '/session/logout']) {
+      const without = await request.post(path)
+      expect(without.status(), `POST ${path} without X-Platform-Csrf`).toBe(403)
+      expect(((await without.json()) as { error?: { code?: unknown } }).error?.code).toBe('csrf_refused')
+    }
+    // paired control: the header is the only thing the first answer was about
+    const withHeader = await request.post('/session/refresh', { headers: { 'X-Platform-Csrf': '1' } })
+    expect(withHeader.status(), 'POST /session/refresh with the header and no cookie').toBe(401)
+    expect(((await withHeader.json()) as { error?: { code?: unknown } }).error?.code).toBe('no_session')
   })
 })
 

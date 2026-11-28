@@ -11,7 +11,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Job } from '../src/api/types.ts'
 import { endJob } from './support/cross-api.ts'
-import { checkScreen, fillSignIn, openScreen, runId, signIn, walkSendJob } from './support/cross-ui.ts'
+import { checkScreen, openScreen, runId, signIn, walkSendJob } from './support/cross-ui.ts'
 import { csvFile, recipients, sendCsv } from './support/data.ts'
 import { shot } from './support/shots.ts'
 import { bearer, ready } from './support/users.ts'
@@ -181,12 +181,23 @@ test.describe('the sandboxed preview', () => {
       const savedJob = ((await saved.json()) as { job: Job }).job
       expect(savedJob.content?.html.includes('<script>'), 'the platform saved the template as it was written').toBe(true)
 
-      // open the saved job again, in a page that has not seen the message: the scripts of the document are counted before the job is shown
+      // open the saved job again, in a page that has not seen the message: the scripts of the document are counted before the job is shown.
+      // A load of the address keeps the user signed in (the platform's cookie), so the app would show the job at once; to count BEFORE it is shown, the app's first question (POST /session/refresh)
+      // is held back until the count is taken and the observer is watching, then let through: the job is then shown by the same route as before (a screen of the app, after the first answer).
+      let release: () => void = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      await page.route('**/session/refresh', async (route) => {
+        await held
+        await route.continue()
+      })
       await page.goto(`/new/send?job=${draftId}`)
       const baseline = await appDocument(page)
       const observer = observe(page)
-      await fillSignIn(page, 'a')
+      release()
       await expect(page.getByTestId('sample-1')).toBeVisible({ timeout: 60_000 })
+      await page.unroute('**/session/refresh')
       observer.reset()
       const titleBefore = await page.title()
       expect(titleBefore.includes('pwned'), 'the title of the page before anything is clicked').toBe(false)

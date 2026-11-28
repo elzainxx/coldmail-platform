@@ -467,6 +467,32 @@ test('a send chained to a verification: each message at the sink is that recipie
     expect(await sinkCount(request, blank), 'the row without a first name still has nothing').toBe(0)
     expect(await sinkCount(request, invalid), 'the invalid address still has nothing').toBe(0)
   })
+
+  // Owner ruling of Phase 7 (decision 7): removing an entry is a plain action whatever its source, so an address that UNSUBSCRIBED is removed like any other: the same confirmation,
+  // no sentence about how it got on the list or who answers for mailing it, and the entry is gone afterwards (the platform keeps its own history row, which is not a page's business).
+  await test.step('as the user: removing an address that unsubscribed is a plain action, with no warning about it, and the entry is gone', async () => {
+    const address = must(unsubscribed[0]).address
+    await goTo(page, 'dashboard')
+    await goTo(page, 'suppressions')
+    await page.getByLabel(t('suppressions.search.label'), { exact: true }).fill(address)
+    const row = page.getByTestId(/^suppression-row-/).filter({ hasText: address })
+    await expect(row).toHaveCount(1)
+    await expect(row).toContainText(t('suppressions.source.unsubscribe')) // control: it is the entry that unsubscribed
+    await row.getByRole('button', { name: t('suppressions.remove.buttonFor', { email: address }), exact: true }).click()
+    const dialog = page.getByRole('alertdialog', { name: t('suppressions.remove.title', { email: address }) })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText(t('suppressions.remove.body'), { exact: true })).toBeVisible() // the one plain confirmation of every removal
+    const dialogText = await dialog.innerText()
+    const pageText = await page.locator('body').innerText()
+    const warning = /responsible|unsubscribed from your messages|asked you to stop|only remove them|remove anyway|allow mailing/i
+    expect(warning.test(dialogText), 'the dialog carries no warning about how the address got on the list').toBe(false)
+    expect(warning.test(pageText), 'nor does the page').toBe(false)
+    await settled(page, 'send-suppressions-remove-unsubscribed')
+    await dialog.getByRole('button', { name: t('suppressions.remove.confirm'), exact: true }).click()
+    await expect(page.getByText(t('suppressions.remove.done', { email: address }))).toBeVisible()
+    await expect(row).toHaveCount(0)
+    expect(await suppressionListed(address), 'the API does not list it any more').toBe(false)
+  })
 })
 
 test('a send from a file: the palette and the toolbar write the template; the row that lacks a value is counted, named and not sent; a blank value with a fallback is sent with it', async ({ page, request }) => {

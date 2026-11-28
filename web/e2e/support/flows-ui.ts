@@ -2,7 +2,8 @@
 // rows of a results table, create a verify job from a CSV, wait for a job's status, download the results. Every control is found by ROLE and ACCESSIBLE NAME taken from the copy catalogue (`t()`), never by a
 // CSS class; the only test ids are the ones the spec lists (job-row-<id>, job-status-<id>, balance-<module>, sample-<n>, preview-frame, results-row-<ordinal>, suppression-row-<n>).
 //
-// THE SESSION IS IN MEMORY (decision 2): `page.goto(...)` or a reload of a signed-in page signs the user out. After `signIn`, a flow MOVES BY THE NAVIGATION (`goTo`), which is a client-side route change.
+// THE SESSION IS THE PLATFORM'S COOKIE (Phase 7, decision 2; the access token is in memory): `page.goto(...)` or a reload of a signed-in page KEEPS the user signed in (the app asks the platform for a new access
+// token before it shows anything). `signIn` is for a page that is NOT signed in (a fresh test context has no cookie). A flow still MOVES BY THE NAVIGATION (`goTo`), a client-side route change, because it is faster.
 //
 // Nothing here prints a password, a token or an invite link; an assertion message states what is checked, never a value.
 import { mkdirSync, readFileSync } from 'node:fs'
@@ -40,7 +41,7 @@ const NAV: Record<NavTarget, { link: CopyKey; title: CopyKey }> = {
   suppressions: { link: 'common.nav.suppressions', title: 'suppressions.title' },
 }
 
-/** The main navigation, followed by a click (a route change: the in-memory session survives, a `page.goto` would end it). */
+/** The main navigation, followed by a click (a client-side route change: no page load, no call to the platform's session routes). */
 export async function goTo(page: Page, target: NavTarget): Promise<void> {
   const { link, title } = NAV[target]
   await page.getByRole('navigation', { name: t('common.nav.label') }).getByRole('link', { name: t(link), exact: true }).click()
