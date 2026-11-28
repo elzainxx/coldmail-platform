@@ -1,0 +1,18 @@
+--- a/internal/session/csrf.go
++++ b/internal/session/csrf.go
+@@ -33,15 +33,6 @@
+ 			return "sec_fetch_site", false
+ 		}
+ 	}
+-	if v := r.Header.Values("Origin"); len(v) > 0 {
+-		if len(v) != 1 {
+-			return "origin", false
+-		}
+-		got, ok := canonicalOrigin(v[0])
+-		if !ok || got != s.originOf(r) {
+-			return "origin", false
+-		}
+-	}
+ 	return "", true
+ }
+ 

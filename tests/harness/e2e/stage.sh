@@ -87,6 +87,20 @@ e2e_fail() {
   die "$*"
 }
 
+# e2e_jobs_state: when the browser specs failed, WHERE the jobs stand: counts and statuses only (no address, no user, no content), from the platform's jobs and module 1's own tables, and the last events of a job that
+# is still running or cancelling at module 1. A job that never ends (the first runner runs of Phase 7 left a verification job "cancelling") says nothing in a log of requests; this does.
+e2e_jobs_state() {
+  echo "  ---- where the jobs stand at the end (counts and statuses only) ----"
+  local q
+  for q in \
+    "SELECT 'platform.jobs ' || module_id || ' ' || status || ' ' || count(*) FROM platform.jobs GROUP BY module_id, status ORDER BY 1" \
+    "SELECT 'verify.work_items ' || status || ' ' || count(*) FROM verify.work_items GROUP BY status ORDER BY 1" \
+    "SELECT 'verify.jobs ' || id || ' cancelled=' || (cancelled_at IS NOT NULL) || ' created=' || created_at FROM verify.jobs ORDER BY created_at DESC LIMIT 8" \
+    "SELECT 'event ' || e.job_id || ' ' || e.kind || ' ' || coalesce(e.from_status,'') || '>' || coalesce(e.to_status,'') || ' ' || e.created_at FROM platform.job_events e WHERE e.job_id IN (SELECT id FROM platform.jobs WHERE module_id = 'm1' AND status IN ('running','cancelling','completing')) ORDER BY e.created_at DESC LIMIT 24"; do
+    psql_su "$q" 2>&1 | cut -c1-300 | sed 's/^/     | /' || true
+  done
+}
+
 # e2e_json_get <member>: stdin is a JSON document, prints the member (a dotted path reaches into objects: user.id) when it is a string and nothing otherwise (the document is never echoed: it may hold a token)
 e2e_json_get() {
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const v=process.argv[1].split(".").reduce((o,k)=>o[k],JSON.parse(s));process.stdout.write(typeof v==="string"?v:"")}catch{}})' "$1"
@@ -624,6 +638,7 @@ e2e_run_tests() {
   sed 's/^/  | /' "$WORK/e2e-run.log" | tail -"$keep"
   [ "$rc" = 0 ] || [ -n "$(find "$WORK/e2e-artifacts" -type f 2>/dev/null | head -1)" ] || die "the browser run failed (exit $rc) before it wrote a single artifact (the output above says why: the browser did not start, or the config did not load)"
   e2e_scan_artifacts
+  if [ "$rc" != 0 ]; then e2e_jobs_state; fi
   [ "$rc" = 0 ] || e2e_fail e2e-platform "the browser specs failed (exit $rc): what failed is above; the platform's log follows, the traces and screenshots are in the e2e-artifacts artifact"
   node "$E2E_STAGE_DIR/check-report.mjs" "$WORK/e2e-artifacts/results.json" "$E2E_MIN_TESTS" "$listed" || die "the browser run's own report does not prove the run (it is not the counts the list promised, or a test did not run)"
   e2e_require_shots

@@ -1,0 +1,14 @@
+# Phase 7, the cookie routes (/session/refresh and /session/logout) have three CSRF walls, each judged ALONE (Docs/phase-7-spec.md, decision 3): the custom header, Sec-Fetch-Site and Origin. The fault removes the
+# ORIGIN wall from csrfWall (internal/session/csrf.go): a request whose Origin is another site, a look-alike host, the wrong scheme or port, `null`, an empty value, or two values passes, because the other two walls
+# are satisfied by the test's request. The test that breaks each wall alone must say that the request was served (the refresh rotated the cookie, the logout ended the session and reached GoTrue) instead of refused
+# with 403 csrf_refused, and only for the [origin] cases (the other two walls are not touched, so their cases stay green: that is what "alone" means). The control side is the real repository.
+# Needs Go only: no database, no module. The patch removes one block of one function.
+GATE=session-csrf-origin
+TARGET=platform
+SETUP=
+STEP=go test TestCSRF_EachWallRefusesAloneAndAnyOneIsEnough (each CSRF wall tested alone, both cookie routes)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestCSRF_EachWallRefusesAloneAndAnyOneIsEnough$' ./internal/session/
+MESSAGE=--- FAIL: TestCSRF_EachWallRefusesAloneAndAnyOneIsEnough
+MESSAGE=[origin] another site = 204 , want 403 csrf_refused
+MESSAGE=[origin] a host that ends like ours = 204 , want 403 csrf_refused
+MESSAGE=[origin] another site reached GoTrue

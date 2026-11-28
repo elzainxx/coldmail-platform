@@ -1,0 +1,20 @@
+--- a/internal/admin/content.go
++++ b/internal/admin/content.go
+@@ -105,12 +105,12 @@
+ 		return s.fail(err)
+ 	}
+ 	details["job_id"] = jobID
+-	if err := s.WriteAuditIn(ctx, tx, adminID, Audit{
+-		Type: EntryContentView, Action: action, TargetType: "job", TargetID: jobID, TargetUserID: owner, Reason: MonitoringReason, Details: details,
+-	}); err != nil {
+-		return err // ErrAuditUnavailable (or ErrNotAdmin): the caller rolls back and read never runs
++	if err := read(owner); err != nil {
++		return err
+ 	}
+-	return read(owner)
++	return s.WriteAuditIn(ctx, tx, adminID, Audit{
++		Type: EntryContentView, Action: action, TargetType: "job", TargetID: jobID, TargetUserID: owner, Reason: MonitoringReason, Details: details,
++	})
+ }
+ 
+ // The cursor of a page of items is the ordinal of the last item of the page before.

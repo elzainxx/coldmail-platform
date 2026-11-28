@@ -1,0 +1,12 @@
+# Phase 7, read-only impersonation is held in the STORE layer (Docs/phase-7-spec.md, decision 12): every exported method of the job store that writes begins with `if err := actor.RequireWritable(ctx); err != nil
+# { return ..., err }`, so a request made under an administrator's read-only view of a user can never move money or a job, whichever route reaches the store. The fault removes the guard (and the import it alone used)
+# from Store.Confirm, the method that reserves the user's credits and confirms the job. The AST classification test of internal/jobs reads the syntax tree, finds a method its table classes as a write that does not
+# begin with the guard, and must name it. (The behavioural test of the same file would also go red; this leg runs the classification, which needs no database and no panic.) The control side is the real repository.
+# Needs Go only: no database, no module. The patch edits the import block and the head of Confirm, so it applies only to a HEAD whose confirm.go carries both.
+GATE=impersonation-write-guard
+TARGET=platform
+SETUP=
+STEP=go test TestGuard_EveryExportedContextMethodOfTheJobStoreIsClassifiedAndEveryWriteBeginsWithTheGuard (the AST classification of the job store)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestGuard_EveryExportedContextMethodOfTheJobStoreIsClassifiedAndEveryWriteBeginsWithTheGuard$' ./internal/jobs/
+MESSAGE=--- FAIL: TestGuard_EveryExportedContextMethodOfTheJobStoreIsClassifiedAndEveryWriteBeginsWithTheGuard
+MESSAGE=Store.Confirm is a write and does not begin with

@@ -1,0 +1,14 @@
+--- a/internal/adminapi/auth.go
++++ b/internal/adminapi/auth.go
+@@ -103,11 +103,6 @@
+ 			a.fail(w, r, err)
+ 			return
+ 		}
+-		if claims.AAL != aal2 {
+-			a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNoMFA, "method", r.Method, "path", r.URL.Path)
+-			httpapi.WriteError(w, r, http.StatusForbidden, codeMFARequired, messages[codeMFARequired])
+-			return
+-		}
+ 		p := principal{AdminID: adm.ID, DisplayName: adm.DisplayName, AuthUserID: t.AuthUserID, Claims: claims}
+ 		next(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)), p)
+ 	})

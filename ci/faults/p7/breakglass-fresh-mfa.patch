@@ -1,0 +1,14 @@
+--- a/internal/breakglass/breakglass.go
++++ b/internal/breakglass/breakglass.go
+@@ -217,11 +217,6 @@
+ 	if in.AdminID == "" {
+ 		return nil, admin.ErrNotAdmin
+ 	}
+-	// 2. fresh MFA
+-	if err := s.checkFresh(in.TOTPAt); err != nil {
+-		s.refused(ctx, "mfa_stale")
+-		return nil, err
+-	}
+ 	// 3. the reason
+ 	reason, err := admin.CleanReason(in.Reason)
+ 	if err != nil {

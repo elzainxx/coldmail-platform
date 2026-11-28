@@ -1,0 +1,14 @@
+# Phase 7, the content views (Docs/phase-7-spec.md, decision 11): what an administrator reads of a USER'S CONTENT (a job's addresses, its template, one rendered message) is audited FIRST. The audit row is the first
+# statement that can touch content, in the same transaction; the only statement before it is the owner lookup (a job's owner is metadata), and when the database refuses the row nothing is read. The fault moves the
+# audit write of contentViewIn (internal/admin/content.go, the one function the three views share) AFTER the read: the content is read, then the row is written. The harness test records every statement the pool runs
+# and must say that something ran between the administrator's check and the audit insert (the content read), for the first view it drives. A real Postgres is needed (a database leg, like p1/grants-declared); it
+# runs in the runner's fault-proofs dispatch and cannot be run on a machine without Docker. The control side is the real repository, where the test (with its control calls and its refused-audit calls) is green.
+# The patch rewrites the end of contentViewIn, so it applies only to a HEAD whose content.go carries it.
+GATE=admin-audit-first
+TARGET=platform
+SETUP=
+STEP=go test TestAdminContent_TheAuditRowIsTheFirstStatementThatCanTouchContentAndWhenItFailsNoContentIsReadOrReturned (database integration test, real Postgres)
+CMD=H_PG_ADMIN_DSN="$FAULT_ADMIN_DSN" bash tests/harness/run-db-tests.sh '^TestAdminContent_TheAuditRowIsTheFirstStatementThatCanTouchContentAndWhenItFailsNoContentIsReadOrReturned$'
+MESSAGE=--- FAIL: TestAdminContent_TheAuditRowIsTheFirstStatementThatCanTouchContentAndWhenItFailsNoContentIsReadOrReturned
+MESSAGE=between the administrator's check and the audit insert there ran
+MESSAGE=want only the owner lookup (a job's owner is metadata)

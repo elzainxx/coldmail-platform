@@ -1,0 +1,14 @@
+# Phase 7, the break-glass (an administrator reading a connected mailbox's SMTP credentials) asks for a code entered a moment ago: gate 2 of Service.Reveal refuses a token whose latest TOTP verification is older
+# than the window, absent, or from the future beyond the clock skew (ErrMFAStale, 403 `mfa_stale`), before the reason, the confirmation, module 3 or the audit row are touched. The fault removes the call of that gate
+# from Reveal (internal/breakglass/breakglass.go): a stale or missing verification is not refused any more and the credential is revealed. The gate test of the package drives each refusal and must say that the
+# request WAS NOT refused, for the three stale-MFA cases, and only for those (the reason, confirmation and audit cases of the same test stay green). The control side is the real repository, where the test and its
+# clean-request control are green.
+# Needs Go only: no database, no module. The patch removes one block of one function (the method checkFresh stays, unused).
+GATE=breakglass-fresh-mfa
+TARGET=platform
+SETUP=
+STEP=go test TestReveal_EachGateRefusesWithItsOwnErrorAndTheModuleIsNeverAskedToReveal (the gates of Service.Reveal, each with its own refusal)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestReveal_EachGateRefusesWithItsOwnErrorAndTheModuleIsNeverAskedToReveal$' ./internal/breakglass/
+MESSAGE=--- FAIL: TestReveal_EachGateRefusesWithItsOwnErrorAndTheModuleIsNeverAskedToReveal/stale_MFA:_older_than_the_window
+MESSAGE=--- FAIL: TestReveal_EachGateRefusesWithItsOwnErrorAndTheModuleIsNeverAskedToReveal/stale_MFA:_a_token_with_no_TOTP_entry_at_all
+MESSAGE=the request was not refused: rev=true err=<nil>

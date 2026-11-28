@@ -304,7 +304,7 @@ test.describe('pause, resume and cancel', () => {
             keepQuestion = undefined
           }
 
-          const ended = await waitForStatus(request, session, run.id, ['cancelled', 'succeeded'], 900_000) // the longest list (100,000 rows) is read back page by page by the engine: the first runner run of Phase 7 saw it still cancelling after five minutes
+          const ended = await waitForStatus(request, session, run.id, ['cancelled', 'succeeded'], 420_000) // the longest list (100,000 rows) is read back page by page by the engine: the first runner run of Phase 7 saw it still cancelling after five minutes
           await expectJobStatus(page, run.id, ended.status, 120_000)
 
           // ---- true of every try: no control is left, one result for every row, the books are exactly what was charged and the reserve is back ----
@@ -321,6 +321,7 @@ test.describe('pause, resume and cancel', () => {
           expect(before.modules.m1.available - after.modules.m1.available, 'the balance fell by what the charged rows cost, and by nothing else').toBe(charged)
           expect(run.confirm.reserved - charged >= cancelled.length * run.preview.unit_cost, 'the credits that came back cover every cancelled row').toBe(true)
 
+          console.log(`[ctl-m1] ${size} rows: seen running ${sawRunning}, ended ${ended.status}, ${cancelled.length} cancelled of ${results.length} results`) // what each try came to: the run's report carries it
           if (cancelled.length === 0 || !sawRunning || ended.status !== 'cancelled') {
             tried.push(`${size}: ended ${ended.status} with ${cancelled.length} row(s) cancelled, seen running: ${sawRunning}`)
             return // module 1 had settled the whole list before the cancel reached it: a good, finished job; the next list is longer

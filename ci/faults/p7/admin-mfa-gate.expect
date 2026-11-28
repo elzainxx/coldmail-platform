@@ -1,0 +1,13 @@
+# Phase 7, the admin API's second wall: an administrator whose token is not at assurance level aal2 (the second factor was not verified in this session) is refused with 403 `mfa_required` on EVERY route.
+# The fault removes the refusal from the authentication middleware (internal/adminapi/auth.go): an administrator on aal1, or with no `aal` claim at all, passes straight to the handler. The sweep over the
+# whole route table must say so, naming the caller and the answer it wanted. (The handler is then reached with a store that has no database, so the sweep also panics on a nil pool a few routes later: that is a
+# consequence of the fault, not its reason; the messages below are printed first, by the first route.) The control side is the real repository, where the sweep and its aal2 control are green.
+# Needs Go only: no database, no module. The patch removes one block of one function, so it applies only to a HEAD whose auth.go carries that block (check-fault-patches keeps it applying).
+GATE=admin-mfa-gate
+TARGET=platform
+SETUP=
+STEP=go test TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFactor (the sweep over every admin route)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFactor$' ./internal/adminapi/
+MESSAGE=--- FAIL: TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFactor
+MESSAGE=as an administrator at aal1: got 200 "", want 403 "mfa_required"
+MESSAGE=as an administrator whose token has no aal claim: got 200 "", want 403 "mfa_required"
