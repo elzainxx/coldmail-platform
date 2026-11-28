@@ -358,7 +358,8 @@ test.describe("the module operations of the admin console", () => {
       }
       expect(row.admin !== null && row.admin_configured, `module ${row.module} reports its own summary: its operator key is in the platform`).toBe(true)
       await expect(card.getByText(t('admin.modules.health.operatorKey.set'), { exact: true })).toBeVisible()
-      await expect(card.getByText(t('admin.modules.health.summary.title'), { exact: true })).toBeVisible()
+      // one paragraph holds this line and "Taken at <time>", so the line is matched as a part of it
+      await expect(card.getByText(t('admin.modules.health.summary.title'), { exact: false })).toBeVisible()
       for (const word of [t('admin.modules.health.dispatch.label'), t('admin.modules.health.queue.label'), t('admin.modules.health.boxes.label'), t('admin.modules.health.accounts.label')]) {
         await expect(card.getByRole('term').filter({ hasText: new RegExp(`^${word}$`) }), `the summary of module ${row.module} has "${word}"`).toBeVisible()
       }

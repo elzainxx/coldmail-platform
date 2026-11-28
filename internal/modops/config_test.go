@@ -196,6 +196,32 @@ func TestConfig_ASecretNamedDialIsStillComparedForReal(t *testing.T) {
 	}
 }
 
+func TestConfig_ADialOfTypeArrayOfStringIsListed(t *testing.T) {
+	// the real modules name their list dials `array<string>`: a type with angle brackets must not make the whole list a failure (the first runner run of the console)
+	f := newFakeModule(t, "m2")
+	_, ops := opsFor(t, f)
+	f.setFail("GET /v1/admin/config", func(w http.ResponseWriter) {
+		writeFake(w, 200, map[string]any{"items": []map[string]any{
+			{"key": "a_list", "value": []string{"a"}, "default_value": []string{}, "value_type": "array<string>", "description": "x"},
+			{"key": "a_dial", "value": 1, "default_value": 1, "value_type": "integer", "description": "x"},
+		}})
+	})
+	es, err := ops.Config(bg)
+	if err != nil || len(es) != 2 || es[0].ValueType != "array<string>" {
+		t.Fatalf("the list = %+v, %v", es, err)
+	}
+	// the control: a type that is a sentence, or a script, is still refused
+	for _, bad := range []string{"array<string", "<script>", "array<string><x>", "an integer", "Integer", ""} {
+		bad := bad
+		f.setFail("GET /v1/admin/config", func(w http.ResponseWriter) {
+			writeFake(w, 200, map[string]any{"items": []map[string]any{{"key": "a_dial", "value": 1, "default_value": 1, "value_type": bad}}})
+		})
+		if _, err := ops.Config(bg); !errors.Is(err, ErrFailed) {
+			t.Errorf("the type %q was accepted: %v", bad, err)
+		}
+	}
+}
+
 func TestConfig_TheListRefusesADuplicateOrAMalformedKey(t *testing.T) {
 	f := newFakeModule(t, "m2")
 	_, ops := opsFor(t, f)

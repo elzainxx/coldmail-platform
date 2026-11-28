@@ -246,7 +246,7 @@ test.describe('pause, resume and cancel', () => {
   })
 
   test('a verification job has no Pause (module 1 cannot pause a running job), says so, and can be cancelled', async ({ page, request }) => {
-    test.setTimeout(720_000)
+    test.setTimeout(1_500_000)
     const session = await ready(request, 'a')
     const c = controls(page)
     const made: string[] = []
@@ -302,7 +302,7 @@ test.describe('pause, resume and cancel', () => {
             keepQuestion = undefined
           }
 
-          const ended = await waitForStatus(request, session, run.id, ['cancelled', 'succeeded'], 300_000)
+          const ended = await waitForStatus(request, session, run.id, ['cancelled', 'succeeded'], 900_000) // the longest list (100,000 rows) is read back page by page by the engine: the first runner run of Phase 7 saw it still cancelling after five minutes
           await expectJobStatus(page, run.id, ended.status, 120_000)
 
           // ---- true of every try: no control is left, one result for every row, the books are exactly what was charged and the reserve is back ----

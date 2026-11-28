@@ -172,7 +172,7 @@ export function createSessionClient(fetchImpl?: typeof fetch): SessionClient {
   // The fetch is looked up at the moment of the call, so a test that stubs the global one after this module loaded is heard.
   const doFetch = (input: string, init: RequestInit) => (fetchImpl ?? globalThis.fetch)(input, init)
 
-  async function call(path: string, opts: { body?: unknown; bearer?: string; csrf?: boolean } = {}): Promise<{ status: number; body: unknown }> {
+  async function call(path: string, opts: { body?: unknown; bearer?: string; csrf?: boolean; keepalive?: boolean } = {}): Promise<{ status: number; body: unknown }> {
     const headers: Record<string, string> = { Accept: 'application/json' }
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
     if (opts.bearer !== undefined) headers['Authorization'] = `Bearer ${opts.bearer}`
@@ -184,6 +184,9 @@ export function createSessionClient(fetchImpl?: typeof fetch): SessionClient {
         headers,
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
         cache: 'no-store',
+        // A sign out must reach the platform even when the page goes away or navigates in the same moment (the user closes the tab, a link is followed, a reload): without this the browser cancels the
+        // request, the platform never clears the cookie and revokes nothing, and the next visit signs the person straight back in. `keepalive` lets the request outlive the page; the answer is still applied.
+        ...(opts.keepalive === true ? { keepalive: true } : {}),
         // the page's own origin only: the browser attaches the httpOnly refresh cookie to /session/refresh and /session/logout and never lets this code see it
         credentials: 'same-origin',
       })
@@ -221,7 +224,7 @@ export function createSessionClient(fetchImpl?: typeof fetch): SessionClient {
       return grantFrom(await call('/session/refresh', { csrf: true }))
     },
     async logout() {
-      await call('/session/logout', { csrf: true })
+      await call('/session/logout', { csrf: true, keepalive: true })
     },
     async forgot(email) {
       try {

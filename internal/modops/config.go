@@ -44,7 +44,7 @@ type wireConfig struct {
 }
 
 func (o *Ops) entry(w wireConfig) (ConfigEntry, *Error) {
-	if !ValidKey(w.Key) || !identifier.MatchString(w.ValueType) || len(w.Value) > maxConfigValueBytes || len(w.Default) > maxConfigValueBytes {
+	if !ValidKey(w.Key) || !valueType.MatchString(w.ValueType) || len(w.Value) > maxConfigValueBytes || len(w.Default) > maxConfigValueBytes {
 		return ConfigEntry{}, newError(o.module, ReasonFailed)
 	}
 	e := ConfigEntry{Key: w.Key, Value: compact(w.Value), Default: compact(w.Default), ValueType: w.ValueType, UpdatedAt: stamp(w.UpdatedAt)}

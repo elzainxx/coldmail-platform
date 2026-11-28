@@ -170,11 +170,45 @@ export function rawTextProblems(text: string): string[] {
 }
 
 /**
- * The text a person reads or hears on an ADMIN screen is clean: none of the operator's deny-list (whole words) and none of the raw patterns. The sandboxed frame of a user's own HTML is not read
- * (`readablePage` skips frames): it is the user's content, not the app's. A failure names the words and the patterns, never the page.
+ * What a person reads or hears on the page (the walk of copy.ts `readablePage`: visible text, the title, the speakable attributes, no script, style or frame) WITHOUT the regions in `except`. The regions are
+ * the places a USER'S OWN CONTENT is shown (a message's subject and text part): the platform wrote none of that text, so a link with a long token in it, or a word that looks like a stack frame, is the
+ * user's and not the screen's. Everything outside them is read as strictly as before.
  */
-export async function expectAdminTextClean(page: Page, what: string): Promise<void> {
-  const text = await readablePage(page)
+async function readableTextExcept(page: Page, except: Locator[]): Promise<string> {
+  const handles = await Promise.all(except.map((l) => l.elementHandle()))
+  try {
+    return await page.evaluate((skipped) => {
+      const out: string[] = [document.title]
+      const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'IFRAME'])
+      const walk = (node: Node): void => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          const text = node.textContent?.trim()
+          if (text) out.push(text)
+          return
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return
+        const el = node as Element
+        if (skip.has(el.tagName) || (skipped as Element[]).includes(el)) return
+        for (const a of ['aria-label', 'title', 'alt', 'placeholder']) {
+          const v = el.getAttribute(a)
+          if (v) out.push(v)
+        }
+        for (const child of Array.from(el.childNodes)) walk(child)
+      }
+      walk(document.body)
+      return out.join('\n')
+    }, handles)
+  } finally {
+    await Promise.all(handles.map((h) => h.dispose()))
+  }
+}
+
+/**
+ * The text a person reads or hears on an ADMIN screen is clean: none of the operator's deny-list (whole words) and none of the raw patterns. The sandboxed frame of a user's own HTML is not read
+ * (`readablePage` skips frames): it is the user's content, not the app's. `except`: regions that show a user's own content (see readableTextExcept) are left out of both checks, and the rest of the page is judged as always. A failure names the words and the patterns, never the page.
+ */
+export async function expectAdminTextClean(page: Page, what: string, options: { except?: Locator[] } = {}): Promise<void> {
+  const text = options.except !== undefined && options.except.length > 0 ? await readableTextExcept(page, options.except) : await readablePage(page)
   if (text.trim() === '') throw new Error(`${what}: the page holds no readable text: the copy check proved nothing`)
   const found = findInternalWords(text, adminDenyWords()).map((f) => f.word)
   expect(found, `${what}: words of the operator's deny-list reach the page`).toEqual([])

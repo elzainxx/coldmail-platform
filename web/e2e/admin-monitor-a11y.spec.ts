@@ -11,7 +11,7 @@
 //
 // A screen that fails does not stop the tour: every failure is reported at the end, by screen. The sandboxed frame of a user's own HTML is left out of axe (its content is the user's, not the app's); the page never
 // is. ONE SERIAL SPEC, ONE WINDOW (one TOTP code). NOTHING HERE PRINTS A TOKEN, A SECRET OR AN ADDRESS: failures name screens, rules and counts.
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { t } from '../src/copy/index.ts'
 import { adminToken } from './support/admin.ts'
 import {
@@ -117,6 +117,8 @@ interface Judge {
   names?: boolean
   /** a screen of the USER app (the banner sits on it): judged by the user app's whole deny-list */
   user?: boolean
+  /** the places the screen shows a user's own content (a message): left out of the clean-text check, which stays strict everywhere else */
+  except?: Locator[]
 }
 
 /** One screen: a picture, axe, the clean text, the names of its controls. A failure is recorded and the tour goes on. */
@@ -132,7 +134,7 @@ async function audit(page: Page, failures: string[], theme: Theme, label: string
         await expectNoInternalWords(page)
         expect(rawTextProblems(await readablePage(page)), 'raw text (JSON, a stack, a secret) reaches the page').toEqual([])
       } else {
-        await expectAdminTextClean(page, label)
+        await expectAdminTextClean(page, label, judge.except === undefined ? {} : { except: judge.except })
       }
       if (judge.names === true) await expectEveryControlNamed(page)
     } catch (e) {
@@ -162,12 +164,14 @@ async function tour(page: Page, s: Setup, theme: Theme): Promise<void> {
   await expect(table.getByRole('row')).toHaveCount(s.addresses.length + 1)
   await page.getByRole('button', { name: t('admin.monitor.template.show'), exact: true }).click()
   await expect(page.getByTestId('preview-frame')).toBeVisible()
-  await audit(page, failures, theme, 'a job page with its content open', 'admin-job-content', { frames: true, names: true })
+  // the subject and the text part of a message are the USER'S words (and a rendered message holds the recipient's own unsubscribe link, a long token): they are not the screen's text
+  const messageBody = (scope: Page | Locator): Locator => scope.getByRole('heading', { name: t('admin.monitor.message.subject'), exact: true }).locator('xpath=../..')
+  await audit(page, failures, theme, 'a job page with its content open', 'admin-job-content', { frames: true, names: true, except: [messageBody(page)] })
 
   await table.getByRole('row').nth(1).getByRole('button', { name: /^Show message for line \d+$/ }).click()
   const dialog = page.getByRole('dialog', { name: /^Message for line \d+$/ })
   await expect(dialog.getByTestId('preview-frame')).toBeVisible()
-  await audit(page, failures, theme, 'one message in its dialog', 'admin-job-message', { frames: true })
+  await audit(page, failures, theme, 'one message in its dialog', 'admin-job-message', { frames: true, except: [messageBody(dialog)] })
   await dialog.getByRole('button', { name: t('common.dialog.close'), exact: true }).click()
   await expect(dialog).toBeHidden()
 
@@ -338,5 +342,16 @@ test.describe('the checks of this file can fail', () => {
 
     await page.setContent(PAGE('<p>The word <i>cursor</i> is in a frame</p><iframe srcdoc="<p>payload {&quot;x&quot;:1}</p>"></iframe>'))
     await expect(expectAdminTextClean(page, 'a page whose frame holds the words')).rejects.toThrow(/deny-list/) // the page's own `cursor` is read; the frame's content is not
+
+    // the content region of a message is the user's: a long token (an unsubscribe link) and the words of an ordinary sentence in it are not the screen's text; raw text OUTSIDE it still is
+    const token = 'https://app.test/u/' + 'A1b2C3d4'.repeat(6)
+    const content = (): Locator => page.locator('#content')
+    await page.setContent(PAGE(`<div id="content"><p>Hello, unsubscribe here: ${token}. The payload is at 10:30.</p></div><p>Plain words of the app.</p>`))
+    await expectAdminTextClean(page, 'a page whose content region holds a long link', { except: [content()] })
+    await expect(expectAdminTextClean(page, 'the same page with no region left out'), 'CONTROL: without the exemption the long link is reported').rejects.toThrow(/raw text|deny-list/)
+    await page.setContent(PAGE(`<div id="content"><p>Hello ${token}</p></div><p>Details: {"reason":"x"}</p>`))
+    await expect(expectAdminTextClean(page, 'a page with raw JSON outside the content region', { except: [content()] })).rejects.toThrow(/raw text/)
+    await page.setContent(PAGE(`<div id="content"><p>Hello</p></div><p>The payload of the request was refused.</p>`))
+    await expect(expectAdminTextClean(page, 'a page with an internal word outside the content region', { except: [content()] })).rejects.toThrow(/deny-list/)
   })
 })

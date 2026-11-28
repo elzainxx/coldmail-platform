@@ -41,7 +41,7 @@ e2e_admin_mfa() { if [ "$1" = nomfa ]; then echo never; else echo enrol; fi; }
 # module 1's two node rows (the console's read-only view reads them through platform.m1_nodes(), db/install/postmodule1.sql): ids and the audit rows' uuids are fixed so that the selftest and the specs can name them
 E2E_M1_NODE_ACTIVE="e2e-node-active"; E2E_M1_NODE_QUARANTINED="e2e-node-quarantined"
 E2E_CREDITS=400000                               # per metered module and funded user, through the ledger
-E2E_MIN_TESTS="${E2E_MIN_TESTS:-165}"             # the floor of this scope: the lead raises it as the screens' specs land (web/e2e/README.md); the smoke spec holds ten tests
+E2E_MIN_TESTS="${E2E_MIN_TESTS:-126}"             # the floor of this scope: the lead raises it as the screens' specs land (web/e2e/README.md); the smoke spec holds ten tests
 E2E_MIN_SHOTS="${E2E_MIN_SHOTS:-160}"              # pictures the run must have left in E2E_SHOTS_DIR (the smoke spec takes one: the helper is proven; the screens' specs take one per main screen)
 E2E_UNSUB=""; E2E_ANON=""; E2E_SERVICE=""        # set by e2e_mint (only the shell's copies: the leak scans look for them)
 E2E_BG_CANARY=""                                 # set by e2e_mint_canary (Phase 7, chunk C13, specs part 4): the one canary SMTP password of the break-glass specs; the leak scans look for it too

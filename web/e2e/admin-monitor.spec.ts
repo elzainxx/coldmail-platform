@@ -10,7 +10,7 @@
 //                          the page's text; showing again is a second recorded view
 //   5  THE TEMPLATE        after "Show message template" the subject as the spec sent it, the text part, the merge field; the HTML is only in an iframe with `sandbox=""` and a script in it did not run
 //   6  ACTING FOR A USER   Resume, Pause and Cancel from the job page, each with a reason: the page shows the new status, the OWNER's own jobs screen shows the same one, the `job.*` row names the admin and
-//                          the reason, a reason-less attempt shows the inline error and sends NOTHING, and a stale page's Cancel of a job already cancelled shows the conflict's sentence and changes nothing
+//                          the reason, a reason-less attempt shows the inline error and sends NOTHING, and a stale page's Resume of a job that is no longer paused shows the conflict's sentence and changes nothing (its Cancel of a cancelled job is an idempotent success, shown as cancelled)
 //   7  AUDIT FIRST         an admin whose login is disabled in the middle of a session gets no content on the next click (the platform answers 401 and the app ends the session) and no row is written
 //   8  CROSS-USER          a plain user's session: the admin pages are "Page not found" and ask the admin API nothing; every /v1/admin/jobs... URL is 403 `forbidden` with the plain user's Bearer (the owner's
 //                          too) and with the disabled administrator's valid aal2 token, which writes no audit row either
@@ -463,7 +463,7 @@ async function actWithReason(page: Page, action: 'pause' | 'resume' | 'cancel', 
   await expect(page.getByRole('status').filter({ hasText: t(`admin.monitor.act.${action}.done`) })).toBeVisible()
 }
 
-test('6  acting for the user: Resume, Pause and Cancel from the job page, each with a reason; the owner\'s own screen follows; a stale page\'s Cancel of a cancelled job shows the conflict', async () => {
+test('6  acting for the user: Resume, Pause and Cancel from the job page, each with a reason; the owner\'s own screen follows; a stale page\'s Resume is refused, its Cancel of a cancelled job is a success', async () => {
   test.setTimeout(420_000)
   const { admin, ownerWindow, api, owner, jobId, ownerId, mark } = S()
   const page = admin.page
@@ -476,7 +476,7 @@ test('6  acting for the user: Resume, Pause and Cancel from the job page, each w
   await expectJobStatus(ownerPage, jobId, 'paused', 30_000)
 
   // a SECOND tab of the admin, loaded now and then held still: it keeps showing the job as it is now (paused, with its Cancel button), however the job moves afterwards. It is the "other administrator"
-  // whose page is out of date, and the way to meet the conflict of a Cancel of a job that is already cancelled.
+  // whose page is out of date, and the way to meet what the platform says to a move that no longer fits the job: a refusal (Resume of a job that is not paused) and an idempotent success (Cancel of a cancelled job).
   const stale = await admin.context.newPage()
   await openAdminPath(stale, 'a', jobPath(jobId), h1(stale, t('admin.monitor.job.title')))
   await expect(stale.getByTestId(`admin-job-status-${jobId}`)).toHaveText(jobStatusText('paused'))
@@ -535,23 +535,35 @@ test('6  acting for the user: Resume, Pause and Cancel from the job page, each w
     await expect(actionButton(page, 'cancel')).toHaveCount(0)
   })
 
-  await test.step('the stale tab: its Cancel button is still there; pressing it for a job that is already cancelled shows the conflict sentence, closes nothing and changes nothing', async () => {
-    const markConflict = await auditMark(api)
+  await test.step('the stale tab: its Resume of a job that is no longer paused is REFUSED (409 conflict, in the catalogue\'s words, nothing changed); its Cancel of a job that is already cancelled is an idempotent success', async () => {
+    const markStale = await auditMark(api)
     await expect(stale.getByTestId(`admin-job-status-${jobId}`), 'the held-still tab still shows the job paused').toHaveText(jobStatusText('paused'))
-    await actionButton(stale, 'cancel').click()
-    const dialog = stale.getByRole('dialog', { name: t('admin.monitor.act.cancel.title') })
-    await reasonField(dialog).fill(`e2e conflict ${RUN}`)
-    await dialog.getByRole('button', { name: t('admin.monitor.act.cancel.confirm'), exact: true }).click()
-    const alert = dialog.getByRole('alert')
+
+    // the move the job's store really refuses for a job that is not paused: Resume (resumeMove: "not_paused"), the same word for the owner's own resume
+    await actionButton(stale, 'resume').click()
+    const refused = stale.getByRole('dialog', { name: t('admin.monitor.act.resume.title') })
+    await reasonField(refused).fill(`e2e conflict ${RUN}`)
+    await refused.getByRole('button', { name: t('admin.monitor.act.resume.confirm'), exact: true }).click()
+    const alert = refused.getByRole('alert')
     await expect(alert, 'the dialog shows the platform\'s refusal in words').toBeVisible()
-    const lines = conflictLines()
-    const text = await alert.innerText()
-    expect(lines.some((line) => text.includes(line)), 'the refusal is one of the catalogue\'s sentences for a move the job cannot make').toBe(true)
-    await expect(dialog, 'the dialog stays open').toBeVisible()
-    await expectNoAudit(api, { action: 'job.cancel', reasonContains: `e2e conflict ${RUN}`, after: markConflict })
+    await expect(alert).toContainText(t('error.conflict.not_paused'))
+    expect(conflictLines().some((line) => line === t('error.conflict.not_paused')), 'and it is one of the catalogue\'s sentences for a refused move').toBe(true)
+    await expect(refused, 'the dialog stays open').toBeVisible()
+    await expectNoAudit(api, { action: 'job.resume', reasonContains: `e2e conflict ${RUN}`, after: markStale })
     expect((await getJob(api, owner, jobId)).status, 'the job is as it was').toBe('cancelled')
-    await dialog.getByRole('button', { name: t('admin.monitor.reason.back'), exact: true }).click()
-    await expect(dialog).toBeHidden()
+    await refused.getByRole('button', { name: t('admin.monitor.reason.back'), exact: true }).click()
+    await expect(refused).toBeHidden()
+
+    // a cancel of a job that is already cancelled is the same move on the same end state: the platform answers 200 with the job as it is (the page then shows it as cancelled), and the move is audited with the
+    // same status on both sides, as a pause of a job already paused is
+    await expect(stale.getByTestId(`admin-job-status-${jobId}`), 'the held-still tab still shows the job paused').toHaveText(jobStatusText('paused'))
+    await actWithReason(stale, 'cancel', `e2e again ${RUN}`)
+    await expect(stale.getByTestId(`admin-job-status-${jobId}`), 'the page shows the job as the platform answered: cancelled').toHaveText(jobStatusText('cancelled'))
+    await expect(stale.getByText(t('admin.monitor.act.none'), { exact: true })).toBeVisible()
+    expect((await getJob(api, owner, jobId)).status, 'the job is cancelled, as it was').toBe('cancelled')
+    const again = await expectAudit(api, { action: 'job.cancel', admin: 'a', targetUser: ownerId, targetId: jobId, reasonContains: `e2e again ${RUN}`, after: markStale })
+    expect(again, 'one row for the repeated cancel').toHaveLength(1)
+    expect([again[0]?.details['from_status'], again[0]?.details['to_status']], 'it says the job was cancelled and is cancelled').toEqual(['cancelled', 'cancelled'])
     await stale.close()
   })
 

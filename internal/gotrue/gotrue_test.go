@@ -321,11 +321,15 @@ func TestSvgOf(t *testing.T) {
 		"data:image/svg+xml;utf-8," + svg:                              svg,
 		"data:image/svg+xml;charset=utf-8," + svg:                      svg,
 		"data:image/svg+xml;utf-8,%3Csvg%20a%3D%221%22%3E%3C%2Fsvg%3E": `<svg a="1"></svg>`,
-		svg:                          svg,
-		"data:image/png;base64,AAAA": "",
-		"data:image/svg+xml;utf-8,<script>x</script>": "",
-		"data:text/html,<svg>":                        "",
-		"":                                            "",
+		svg: svg,
+		"data:image/svg+xml;utf-8,<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + svg:                                   svg,
+		"data:image/svg+xml;utf-8,<?xml version=\"1.0\"?><!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"x\">" + svg: svg,
+		"<?xml version=\"1.0\"?><html></html>":                                                                          "",
+		"<svg xmlns=\"http://www.w3.org/2000/svg\">":                                                                    "",
+		"data:image/png;base64,AAAA":                                                                                    "",
+		"data:image/svg+xml;utf-8,<script>x</script>":                                                                   "",
+		"data:text/html,<svg>":                                                                                          "",
+		"":                                                                                                              "",
 	} {
 		if got := svgOf(in); got != want {
 			t.Errorf("svgOf(%.40q) = %q, want %q", in, got, want)

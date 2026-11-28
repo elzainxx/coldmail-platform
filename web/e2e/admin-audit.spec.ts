@@ -177,6 +177,9 @@ function apiFilterOf(f: Applied): AuditFilter {
   return out
 }
 
+/** The six filters, as the address bar names them. */
+const FILTER_PARAMS = ['admin_id', 'user_id', 'action', 'entry_type', 'from', 'to'] as const
+
 /** Fills the whole filter form (what is not in `f` is emptied), applies it, and returns when the table has loaded what the platform answered to that very query. */
 async function apply(page: Page, f: Applied): Promise<void> {
   const form = filterForm(page)
@@ -202,9 +205,12 @@ async function apply(page: Page, f: Applied): Promise<void> {
       q('cursor') === ''
     )
   }
-  const answered = page.waitForResponse(asked)
-  await form.getByRole('button', { name: t('admin.audit.filter.apply'), exact: true }).click()
-  await answered
+  const applyButton = form.getByRole('button', { name: t('admin.audit.filter.apply'), exact: true })
+  // The page asks the platform again only when the APPLIED filter (the address bar's) changes: applying the filter that is already applied is no request, so there is no answer to wait for.
+  const applied = new URL(page.url()).searchParams
+  const unchanged = FILTER_PARAMS.every((name) => (applied.get(name) ?? '') === (want[name] ?? ''))
+  if (unchanged) await applyButton.click()
+  else await Promise.all([page.waitForResponse(asked), applyButton.click()])
   await expect(auditTable(page), 'the table has loaded the filtered log').not.toHaveAttribute('aria-busy', 'true')
 }
 
@@ -310,7 +316,8 @@ test('2  the filters by administrator, by user (an address, exactly), by action,
     expect(rows.length, 'user s has the rows of the seed').toBeGreaterThanOrEqual(4)
     const shown = auditRowsOf(page)
     for (let i = 0; i < (await shown.count()); i++) await expect(shown.nth(i)).toContainText(sUser.email)
-    // the same by the user's id
+    // the same by the user's id (from the whole log first: an address is looked up and ends as this very filter, and a filter that is already applied asks nothing)
+    await apply(page, {})
     await apply(page, { user_id: sUser.id })
     await expectSameAsApi(page, api, { user_id: sUser.id }, 'user s by id', total)
   })

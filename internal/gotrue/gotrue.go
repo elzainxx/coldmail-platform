@@ -587,7 +587,14 @@ func svgOf(qr string) string {
 		}
 	}
 	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "<svg") || len(s) > 256<<10 {
+	// An SVG document may open with an XML declaration or a doctype (the first run against the real GoTrue found its picture empty for that reason): the picture is what starts at <svg, and only
+	// when that is all the prolog was. A document that is anything else is still left out.
+	if strings.HasPrefix(s, "<?xml") || strings.HasPrefix(s, "<!DOCTYPE") || strings.HasPrefix(s, "<!doctype") {
+		if i := strings.Index(s, "<svg"); i > 0 {
+			s = s[i:]
+		}
+	}
+	if !strings.HasPrefix(s, "<svg") || !strings.Contains(s, "</svg>") || len(s) > 256<<10 {
 		return ""
 	}
 	return s

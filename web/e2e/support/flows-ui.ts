@@ -71,8 +71,12 @@ export async function openAs(page: Page, request: APIRequestContext, tag: Exclud
 
 /** The Sign out button of the top bar; waits for the sign-in page. */
 export async function signOut(page: Page): Promise<void> {
+  // The app wipes its memory and shows the sign-in page at once; the platform's answer (the cookie cleared, the session revoked) comes a moment later. A spec that looks at the cookie, or that
+  // signs in again, must not run ahead of it: wait for the answer of POST /session/logout as well.
+  const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/session/logout')
   await page.getByRole('button', { name: t('common.signOut'), exact: true }).click()
   await expect(h1(page, t('auth.signIn.title'))).toBeVisible()
+  await answered
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------

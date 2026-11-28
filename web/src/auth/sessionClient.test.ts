@@ -62,6 +62,13 @@ describe('what it sends', () => {
     expect(s.headers['Authorization']).toBeUndefined()
     expect(s.init.body).toBeUndefined()
     expect(s.init.credentials).toBe('same-origin')
+    expect(s.init.keepalive, 'a sign out must survive the page going away: the browser would cancel it otherwise and the cookie would stay').toBe(true)
+  })
+
+  it('paired control: only the logout is keepalive (the other routes are tied to the page that asked)', async () => {
+    const { client, fetchImpl } = stub(new Response(JSON.stringify({ access_token: 'a.b.c', expires_in: 3600, aal: 'aal1', factors: [] }), { status: 200 }))
+    await client.refresh()
+    expect(sent(fetchImpl).init.keepalive).toBeUndefined()
   })
 
   it('paired control: the routes that are not cookie routes carry NO csrf header (it is the cookie routes\' wall, not a general one), and the Bearer routes carry the token', async () => {

@@ -126,6 +126,10 @@ func invalid(m modclient.Module, field, why string) *Error {
 // a quote, a sentence) is dropped whole, so a module cannot get its own text into an answer through the details.
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
+// valueType is what a dial's type may look like: a word (`integer`, `string`, `json`) or a word of a word (`array<string>`: module 2 and 3 name their list dials so). The first run against the real
+// modules found every dial list refused for it (an identifier has no angle brackets).
+var valueType = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}(<[a-z][a-z0-9_]{0,31}>)?$`)
+
 // whyWords are the issue words the modules use in details[].issue (their own fixed vocabulary, additive-only); any other word becomes "invalid".
 var whyWords = map[string]bool{
 	"required": true, "out_of_range": true, "malformed": true, "not_found": true, "conflict": true, "duplicate": true, "forbidden_value": true, "ordering": true, "invalid": true,
