@@ -78,6 +78,12 @@ e2e_fail() {
   local svc="$1"; shift
   echo "  ---- the log of $svc (the last 80 lines; the stage is [$STAGE]) ----"
   DC logs --no-color --tail=80 "$svc" 2>&1 | sed 's/^/     | /'
+  # The last 80 lines of a busy platform are all requests: the lines that say WHY (the engine, the loops, a module that could not be asked) are the ones that are not requests. They hold no secret (the platform logs
+  # none) and no address; the last 60 of them, from the whole run.
+  if [ "$svc" = e2e-platform ]; then
+    echo "  ---- ... and the last 60 lines of $svc that are not a request (the whole run) ----"
+    DC logs --no-color "$svc" 2>&1 | grep -v '"msg":"http_request"' | tail -60 | cut -c1-600 | sed 's/^/     | /' || true
+  fi
   die "$*"
 }
 

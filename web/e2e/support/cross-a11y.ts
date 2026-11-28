@@ -45,7 +45,8 @@ export async function expectEveryControlNamed(page: Page): Promise<void> {
       if (el.tagName !== 'INPUT') return false
       const type = (el.getAttribute('type') ?? 'text').toLowerCase()
       // Playwright gives a password input the role textbox too
-      return ['text', 'email', 'tel', 'url', 'password'].includes(type) && !el.hasAttribute('list')
+      // Chromium also gives the date and time inputs the role textbox (the module 3 form of the admin console has one)
+      return ['text', 'email', 'tel', 'url', 'password', 'date', 'datetime-local', 'time', 'month', 'week'].includes(type) && !el.hasAttribute('list')
     }
     const counts: VisibleCounts = {
       checkbox: controls.filter((el) => el.matches('input[type=checkbox]')).length,

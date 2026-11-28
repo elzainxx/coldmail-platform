@@ -154,6 +154,8 @@ test.describe('the keyboard', () => {
 
     // the skip link, activated from the keyboard, puts the focus on the main content
     await page.reload()
+    // the app asks the platform whether anybody is signed in before it draws a page (the session cookie keeps a reload signed in): the keyboard starts when the page is there
+    await expect(page.getByRole('heading', { level: 1, name: t('auth.signIn.title'), exact: true })).toBeVisible()
     await page.keyboard.press('Tab')
     expect((await focusStop(page)).name).toBe(t('common.skipToContent'))
     await page.keyboard.press('Enter')

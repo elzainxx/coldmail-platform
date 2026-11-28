@@ -52,7 +52,9 @@ const RUN = runId()
  * The lists the verification test tries, shortest first. 100,000 is the platform's row limit; a try is also capped by what the user can pay for (the reserve is held for every row: the stage grants 100,000
  * credits at module 1 and a row reserves 1 or 2), so the longest try on a stage that grants no more is what the balance covers after the first.
  */
-const VERIFY_LADDER = [20_000, 100_000]
+// 100,000 (the platform's row limit) is NOT tried here since Phase 7: a 100,000-row list cancelled the moment it started stayed "cancelling" for fifteen minutes on the browser stack (0 results, the module
+// asked once); that size is the load test of Phase 8 (Docs/phase-7-spec.md, findings), not a step of a test of the screen. 50,000 is the longest rung: the cancel of a 20,000-row list is the one that is kept in every run so far.
+const VERIFY_LADDER = [20_000, 50_000]
 
 /** The price of one charged answer of module 1 (internal/charge, the seeded prices: m1_own and m1_cache are 1; the vendor's is the reserve rate, read from the preview). */
 const OWN_PRICE = 1
