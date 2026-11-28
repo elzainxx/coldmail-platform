@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -582,7 +583,9 @@ func TestAdmin_ReadOnlyContextChangesNothingInAnyStoreAndAnyOtherContextDoes(t *
 
 	// the cases are the guarded methods of the three packages, by the syntax tree
 	guarded := map[string]bool{}
-	for pkg, dir := range map[string]string{"jobs": "../../internal/jobs", "suppress": "../../internal/suppress", "usersettings": "../../internal/usersettings"} {
+	// the sources are found through the repository root the harness mounts (HARNESS_REPO_ROOT): the full harness runs the tests from a directory where "../../internal" does not exist (the first full run on this head)
+	root := requireEnv(t, envRepoRoot)
+	for pkg, dir := range map[string]string{"jobs": filepath.Join(root, "internal", "jobs"), "suppress": filepath.Join(root, "internal", "suppress"), "usersettings": filepath.Join(root, "internal", "usersettings")} {
 		ms, err := guardcheck.Scan(dir, []string{"Store"}, true)
 		if err != nil {
 			t.Fatal(err)

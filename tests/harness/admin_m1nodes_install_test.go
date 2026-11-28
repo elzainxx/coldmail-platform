@@ -566,6 +566,11 @@ func TestM1LiveNodes_CallingTheFunctionWritesNothing(t *testing.T) {
 		t.Fatalf("module 1's node tables changed by the call: digest %s -> %s", before, after)
 	}
 
+	// tx2 holds its five nodes UNCOMMITTED: the digest control below seeds the same ids again, and its INSERT would wait for tx2 for ever (the first full run on this head waited 180 s): end tx2 first
+	if err := tx2.Rollback(e.ctx); err != nil {
+		t.Fatalf("rolling back the transaction that read the seeded nodes: %v", err)
+	}
+
 	// the control: a write is seen
 	tx3 := e.rw()
 	e.exec(tx3, "a write of the test's own", "CREATE TEMP TABLE m1n_write (x int)", "INSERT INTO m1n_write VALUES (1)")
