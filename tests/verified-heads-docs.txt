@@ -12,3 +12,4 @@ Docs/phase-4-spec.md
 Docs/phase-5-spec.md
 Docs/phase-6-spec.md
 Docs/phase-7-spec.md
+Docs/phase-8-spec.md
