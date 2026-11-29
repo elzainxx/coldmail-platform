@@ -130,6 +130,7 @@ type loadFairRow struct {
 	Label           string
 	Backlog         int
 	Rate            float64
+	Lead            float64 // seconds from the job's confirm to the module's first result of the run (already part of Bound)
 	Observed, Bound float64
 }
 
@@ -144,7 +145,7 @@ func loadFairProblems(rows []loadFairRow) []string {
 			continue
 		}
 		if r.Observed > r.Bound {
-			out = append(out, fmt.Sprintf("%s took %.0f s from its confirm to its end, the bound derived from this run (all the module's %d rows confirmed with it at %.1f rows/s, plus the slack) is %.0f s", r.Label, r.Observed, r.Backlog, r.Rate, r.Bound))
+			out = append(out, fmt.Sprintf("%s took %.0f s from its confirm to its end, the bound derived from this run (all the module's %d rows confirmed with it at %.1f rows/s, plus the %.0f s before the module's first result, plus the slack) is %.0f s", r.Label, r.Observed, r.Backlog, r.Rate, r.Lead, r.Bound))
 		}
 	}
 	return out

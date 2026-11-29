@@ -156,10 +156,16 @@ func cmdLoadReport(args []string) error {
 			return d.scrub(err)
 		}
 		backlog := int(n)
-		r := loadFairRow{Label: f.Label, Backlog: backlog, Rate: rate[f.Module], Observed: secs(f.Confirmed, f.Finished)}
-		r.Bound = loadFairBound(backlog, r.Rate, float64(slack))
+		// the module's rate is measured from its first result to its last, but the job's time is measured from ITS CONFIRM: the time before the module had a first result in the run (the platform's hand-over of
+		// the rows: one call per row to module 2, the whole list to module 1) belongs to every job's time and is added to the bound as it was seen
+		lead := 0.0
+		if a := aggs[f.Module]; a != nil && a.first != nil {
+			lead = maxf(0, a.first.Sub(*f.Confirmed).Seconds())
+		}
+		r := loadFairRow{Label: f.Label, Backlog: backlog, Rate: rate[f.Module], Observed: secs(f.Confirmed, f.Finished), Lead: lead}
+		r.Bound = loadFairBound(backlog, r.Rate, float64(slack)) + lead
 		fair = append(fair, r)
-		fact("load_fair", "label", r.Label, "module", f.Module, "backlog_rows", r.Backlog, "module_rate_per_s", round1(r.Rate), "slack_s", slack, "bound_s", round1(r.Bound), "took_s", round1(r.Observed),
+		fact("load_fair", "label", r.Label, "module", f.Module, "backlog_rows", r.Backlog, "module_rate_per_s", round1(r.Rate), "lead_s", round1(lead), "slack_s", slack, "bound_s", round1(r.Bound), "took_s", round1(r.Observed),
 			"fraction_of_bound", round1(r.Observed/maxf(r.Bound, 1)))
 	}
 	if !judge {
