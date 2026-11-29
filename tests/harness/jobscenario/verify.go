@@ -65,7 +65,7 @@ func cmdVerify(args []string) error {
 	fs := flags("verify")
 	var job, path string
 	fs.StringVar(&job, "job", "", "the finished job")
-	fs.StringVar(&path, "path", pathNormal, "a send job's path: normal, pause (paused while running, then resumed) or cancel (cancelled while running)")
+	fs.StringVar(&path, "path", pathNormal, "the path the job took: normal (confirmed at once), scheduled (confirmed with a start time), and, for a send job, pause (paused while running, then resumed) or cancel (cancelled while running)")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func cmdVerify(args []string) error {
 		return failf(exitUsage, "--job is required")
 	}
 	if _, ok := sendPaths[path]; !ok {
-		return failf(exitUsage, "--path is normal, pause or cancel (got %q)", path)
+		return failf(exitUsage, "--path is normal, scheduled, pause or cancel (got %q)", path)
 	}
 	ctx, cancel := ctxFor(10 * time.Minute)
 	defer cancel()
@@ -89,8 +89,8 @@ func cmdVerify(args []string) error {
 	if h.Module != "m1" {
 		return verifySend(ctx, d, h, path) // modules 2 and 3: the senders' invariants, with the sink (send_verify.go)
 	}
-	if path != pathNormal {
-		return failf(exitUsage, "--path %s is a path of a send job; job %s is a module 1 job", path, job)
+	if path != pathNormal && path != pathScheduled {
+		return failf(exitUsage, "--path %s is a path of a send job; job %s is a module 1 job (its paths are normal and scheduled)", path, job)
 	}
 	var v verdict
 
@@ -173,7 +173,7 @@ func cmdVerify(args []string) error {
 	if err != nil {
 		return err
 	}
-	v.check("events_legal_and_once_each", eventsLegalAndOnceEach(evs, allowed, h.Status))
+	v.check("events_legal_and_once_each", eventsFollowPath(evs, allowed, h.Status, sendPaths[path].hops)) // the exact legal path the caller named: normal or scheduled
 
 	// the proof is not empty: it holds charges (a double charge needs one to be seen), and the module answered every pending row
 	var charged, freeModule, unmapped int

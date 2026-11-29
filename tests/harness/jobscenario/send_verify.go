@@ -46,12 +46,13 @@ var sendVerifyOKs = []string{
 	"control_checks_detect_corruption",
 }
 
-// The paths a send job takes in the stage: normal (created, previewed, confirmed, started, completed, succeeded), pause (paused by its user while it ran, then resumed) and cancel (cancelled by its user
+// The paths a job takes in the stage: normal (created, previewed, confirmed, started, completed, succeeded), scheduled (confirmed with a start time: previewed, scheduled, started by the engine at its time, completed, succeeded; also module 1's), pause (paused by its user while it ran, then resumed) and cancel (cancelled by its user
 // while it ran: the items in flight finish, the rest is cancelled by the module, and the job ends cancelled).
 const (
-	pathNormal = "normal"
-	pathPause  = "pause"
-	pathCancel = "cancel"
+	pathNormal    = "normal"
+	pathScheduled = "scheduled"
+	pathPause     = "pause"
+	pathCancel    = "cancel"
 )
 
 type sendPath struct {
@@ -60,9 +61,10 @@ type sendPath struct {
 }
 
 var sendPaths = map[string]sendPath{
-	pathNormal: {hops: normalPath, end: "succeeded"},
-	pathPause:  {hops: []string{"draft>previewed", "previewed>confirmed", "confirmed>running", "running>paused", "paused>running", "running>completing", "completing>succeeded"}, end: "succeeded"},
-	pathCancel: {hops: []string{"draft>previewed", "previewed>confirmed", "confirmed>running", "running>cancelling", "cancelling>completing", "completing>cancelled"}, end: "cancelled"},
+	pathNormal:    {hops: normalPath, end: "succeeded"},
+	pathScheduled: {hops: scheduledPath, end: "succeeded"},
+	pathPause:     {hops: []string{"draft>previewed", "previewed>confirmed", "confirmed>running", "running>paused", "paused>running", "running>completing", "completing>succeeded"}, end: "succeeded"},
+	pathCancel:    {hops: []string{"draft>previewed", "previewed>confirmed", "confirmed>running", "running>cancelling", "cancelling>completing", "completing>cancelled"}, end: "cancelled"},
 }
 
 // sendItem is one item of the module's campaign report as the checks read it: the platform's job item id, the module's state and reason, whether the state is final, and what the charge table decides.

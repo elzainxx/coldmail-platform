@@ -357,6 +357,10 @@ func reportEqualsLedger(report []m1.Row, charges []chargeInfo) []string {
 // takes the same path (a transaction a kill interrupts leaves no event), which is what makes "started twice" visible.
 var normalPath = []string{"draft>previewed", "previewed>confirmed", "confirmed>running", "running>completing", "completing>succeeded"}
 
+// The path of a job that was SCHEDULED (confirmed with a start time: `setup --scheduled-in`): the confirm is previewed>scheduled and the engine starts it at its time, scheduled>running. Every other hop is the normal one. A job takes
+// exactly one of the two: a scheduled job that took the confirmed path (or the reverse) is a job the platform moved wrongly, so verify is told which one the job is (`--path scheduled`) and never derives it from the events it judges.
+var scheduledPath = []string{"draft>previewed", "previewed>scheduled", "scheduled>running", "running>completing", "completing>succeeded"}
+
 // eventsLegalAndOnceEach: every transition is a row of platform.job_transitions taken by an actor the row allows, the chain is unbroken from draft, no hop appears twice, the path is the normal one,
 // and the last hop ends where the job is.
 func eventsLegalAndOnceEach(evs []event, allowed map[string][]string, status string) []string {

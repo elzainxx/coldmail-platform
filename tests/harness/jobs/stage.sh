@@ -704,17 +704,17 @@ jobs_m1j_vendor_stub() {
 
 # jobs_j7_verify <label> <job>: the invariants of a finished job, every one printed and every one held, exactly as jobs_verify makes them, but kept apart from the evidence of J1-J4 (their counts are asserted by
 # jobs_summary against fixed numbers): each name of JOBS_VERIFY_OKS exactly once and no other OK line
-jobs_j7_verify() {
-  local label="$1" job="$2" name c total
-  jobs_scn verify --job "$job"
-  jobs_need "$label: verify of job $job"
+jobs_j7_verify() {   # jobs_j7_verify <label> <job> [normal|scheduled]: the path the job took (default normal: confirmed at once); a job confirmed with a start time takes the scheduled one, and verify is TOLD which
+  local label="$1" job="$2" path="${3:-normal}" name c total
+  jobs_scn verify --job "$job" --path "$path"
+  jobs_need "$label: verify of job $job (path $path)"
   for name in "${JOBS_VERIFY_OKS[@]}"; do
     c="$(printf '%s\n' "$JOBS_OUT" | grep -cx "OK $name" || true)"
     [ "$c" = 1 ] || die "$label: the scenario program printed 'OK $name' $c time(s), want exactly once: the check did not run (or ran twice)"
   done
   total="$(printf '%s\n' "$JOBS_OUT" | grep -c '^OK ' || true)"
   [ "$total" = "${#JOBS_VERIFY_OKS[@]}" ] || die "$label: the scenario program printed $total OK line(s), want exactly ${#JOBS_VERIFY_OKS[@]}"
-  echo "  $label: job $job holds ${#JOBS_VERIFY_OKS[@]} of ${#JOBS_VERIFY_OKS[@]} invariants"
+  echo "  $label: job $job holds ${#JOBS_VERIFY_OKS[@]} of ${#JOBS_VERIFY_OKS[@]} invariants (path $path)"
 }
 
 jobs_j7() {
@@ -1157,7 +1157,7 @@ jobs_j9_round() {
   fi
   if [ -n "$sched" ]; then
     jobs_wait_terminal "$sched" 600
-    jobs_j7_verify "J9 $round (the job that was due while halted)" "$sched"
+    jobs_j7_verify "J9 $round (the job that was due while halted)" "$sched" scheduled   # confirmed 70 s ahead: its path is the SCHEDULED one, and verify is told so
   fi
 }
 

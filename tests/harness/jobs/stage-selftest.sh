@@ -653,7 +653,7 @@ jobs_up() { echo "up $1 [${2:-}]" >> "$WORK/j9-trace.log"; }
 jobs_m1j_vendor() { echo "m1j $1" >> "$WORK/j9-trace.log"; }
 jobs_cid() { echo "cid-$1"; }
 jobs_wait_terminal() { echo "terminal $1" >> "$WORK/j9-trace.log"; }
-jobs_j7_verify() { echo "verify $1 | $2" >> "$WORK/j9-trace.log"; }
+jobs_j7_verify() { echo "verify $1 | $2 | ${3:-normal}" >> "$WORK/j9-trace.log"; }
 sleep() { echo "sleep $*" >> "$WORK/j9-trace.log"; }
 docker() { echo "docker $*" >> "$WORK/j9-trace.log"; }
 DC() { echo "DC $*" >> "$WORK/j9-trace.log"; return 0; }
@@ -712,6 +712,20 @@ verdict "jobs_j9: ... the restart round stops and starts module 1, SIGKILLs the 
 verdict "jobs_j9: ... a dial is changed BY HAND once (set to serving) and the platform is given 40 s to put it back" 0 "one-hand-edit" "$([ "$(grep -c -- 'module-dial --module m1 --set serving' "$scn")" = 1 ] && grep -q -- 'module-dial --module m1 --expect accept_and_defer --wait 40' "$scn" && echo one-hand-edit || echo WRONG)" 0
 verdict "jobs_j9: ... the scheduled job is created before the main job, 70 s ahead, and checked (still scheduled, nothing at module 1) only after it was due" 0 "scheduled-held" "$(s="$(grep -n -- 'setup .*--scheduled-in 70' "$scn" | cut -d: -f1)"; m="$(grep -n -- 'setup .*--rows 5000 ' "$scn" | tail -1 | cut -d: -f1)"; c="$(grep -n -- 'state --job .* --expect status=scheduled,started=0,stamped=0,module_jobs=0,events_running=0' "$scn" | cut -d: -f1)"; [ -n "$s" ] && [ -n "$m" ] && [ -n "$c" ] && [ "$s" -lt "$m" ] && [ "$m" -lt "$c" ] && echo scheduled-held || echo "scheduled $s main $m check $c")" 0
 verdict "jobs_j9: ... every job the stage ran is waited for and verified (the three jobs, the draft and the scheduled one: five verifies of the same invariants)" 0 "five-verifies" "$([ "$(grep -c '^verify J9 ' "$T/j9/j9-trace.log")" = 5 ] && [ "$(grep -c '^terminal ' "$T/j9/j9-trace.log")" = 5 ] && echo five-verifies || echo WRONG)" 0
+verdict "jobs_j9: ... the job scheduled 70 s ahead is verified on the SCHEDULED path (previewed>scheduled>running) and every other job of the stage on the normal one: one of the first, four of the second" 0 "paths" "$(t="$T/j9/j9-trace.log"; [ "$(grep -c '^verify J9 .* | scheduled$' "$t")" = 1 ] && grep '^verify J9 .*due while halted' "$t" | grep -q '| scheduled$' && [ "$(grep -c '^verify J9 .* | normal$' "$t")" = 4 ] && echo paths || { grep '^verify ' "$t" | tr '\n' ';'; })" 0
+# jobs_j7_verify itself (the real function, over a stand-in for the scenario program): it tells verify the path of the job: normal when none is given, scheduled when asked
+vp() { ( set -u; W="$T/vp"; rm -rf "$W"; mkdir -p "$W"; WORK="$W"; export WORK; . "$T/env.sh"; . "$HERE/stage.sh"
+    : > "$W/vp-scn.log"
+    jobs_scn() { echo "$*" >> "$W/vp-scn.log"; JOBS_RC=0; JOBS_ERR=""; JOBS_OUT="$(printf 'OK %s\n' "${JOBS_VERIFY_OKS[@]}")"; return 0; }
+    jobs_need() { return 0; }
+    jobs_j7_verify "label" 00000000-0000-4000-8000-000000000001 "$@" 2>&1
+    echo "SCN: $(cat "$W/vp-scn.log")" ) 2>&1; }
+out="$(vp)"; rc=$?
+verdict "jobs_j7_verify: with no path it tells verify the job is on the normal one" 0 "SCN: verify --job 00000000-0000-4000-8000-000000000001 --path normal" "$out" "$rc"
+out="$(vp scheduled)"; rc=$?
+verdict "jobs_j7_verify: told 'scheduled' it tells verify the job is on the scheduled path (and never the normal one)" 0 "SCN: verify --job 00000000-0000-4000-8000-000000000001 --path scheduled" "$out" "$rc" "--path normal"
+verdict "jobs_j7_verify: ... and says so in its own line" 0 "invariants (path scheduled)" "$out" "$rc"
+verdict "jobs_verify (J1 to J4's): still calls verify with no path of its own (the default is the normal path: the confirmed jobs of J1 to J4 are judged as before)" 0 "unchanged" "$(b="$(. "$HERE/stage.sh" >/dev/null 2>&1; declare -f jobs_verify)"; printf '%s\n' "$b" | grep -q 'jobs_scn verify --job "\$job";' && ! printf '%s\n' "$b" | grep -q -- '--path' && echo unchanged || echo changed)" 0
 for at in "switch-wait" "module-dial --module m1 --expect accept_and_defer" "halt-quiet" "halt-state" "halt-hold" "halt-grow" "refused:platform_halted"; do
   out="$(J9_FAIL_AT="$at" j9run)"; rc=$?
   verdict "jobs_j9: a scenario command that fails ($at) stops the stage with its reason, and the stage does not go on to release" 0 "the scenario program exited 1: stand-in failure" "$out" "$rc" "RC-OF-J9: 0"
@@ -803,7 +817,7 @@ verdict "consistency: the scenario program's container is given every JOBS_ vari
 verdict "consistency: the secrets of the instances and of the scenario program are the same two variables" 0 "same-secrets" "$([ "$(grep -c '\${H_JOBS_JWT_SECRET:?}' "$COMPOSE")" = 3 ] && [ "$(grep -c '\${H_JOBS_M1_KEY_SECRET:?}' "$COMPOSE")" = 3 ] && echo same-secrets || echo WRONG)" 0
 verdict "consistency: the scenario program names no fault-point variable (a Go file under tests/ that does must carry the armed build tag)" 0 "none" "$(grep -il 'platform_faultpoint' "$HERE"/../jobscenario/*.go | head -1 | grep -q . && echo "names it" || echo none)" 0
 verdict "consistency: every Go file of the scenario program carries the build tag harness on its first line" 0 "tagged" "$(bad=""; for f in "$HERE"/../jobscenario/*.go; do [ "$(head -1 "$f")" = '//go:build harness' ] || bad="$bad $(basename "$f")"; done; [ -z "$bad" ] && echo tagged || echo "not tagged:$bad")" 0
-verdict "consistency: the scenario program's only test file is switches_test.go, which the go workflow runs and the harness floor does not count (the full run compiles ./tests/harness alone)" 0 "go-workflow-only" "$(only="$(ls "$HERE"/../jobscenario/*_test.go 2>/dev/null | xargs -n1 basename | tr '\n' ' ')"; if [ "$only" = 'switches_test.go ' ] && grep -qF -- '-o "$WORK/out/harness.test" ./tests/harness &&' "$ROOT/tests/harness/run.sh" && grep -qF -- 'go test -race -count=1 -tags harness ./tests/harness/jobscenario/' "$ROOT/.github/workflows/go.yml"; then echo go-workflow-only; else echo "test files: $only"; fi)" 0
+verdict "consistency: the scenario program's only test files are switches_test.go and verify_test.go, which the go workflow runs and the harness floor does not count (the full run compiles ./tests/harness alone)" 0 "go-workflow-only" "$(only="$(ls "$HERE"/../jobscenario/*_test.go 2>/dev/null | xargs -n1 basename | tr '\n' ' ')"; if [ "$only" = 'switches_test.go verify_test.go ' ] && grep -qF -- '-o "$WORK/out/harness.test" ./tests/harness &&' "$ROOT/tests/harness/run.sh" && grep -qF -- 'go test -race -count=1 -tags harness ./tests/harness/jobscenario/' "$ROOT/.github/workflows/go.yml"; then echo go-workflow-only; else echo "test files: $only"; fi)" 0
 verdict "consistency: run.sh allows the scope jobs" 0 "scope-allowed-ok" "$(grep -q 'case "\$SCOPE" in full|m1node|m2worker|gotrue|jobs) ;;' "$RUNSH" && echo scope-allowed-ok || echo "SCOPE-NOT-ALLOWED-FAIL")" 0
 verdict "consistency: run.sh sources the stage and ends the scope through jobs_scope_run" 0 "wired" "$(grep -q '^\. "\$HERE/jobs/stage.sh"' "$RUNSH" && grep -q '^\[ "\$SCOPE" = jobs \] && jobs_scope_run' "$RUNSH" && echo wired || echo missing)" 0
 verdict "consistency: the scope builds only the four migration images, module 1, the fixture DNS, the vendor stand-in and the two instances" 0 "scoped" "$(grep -q 'jobs)     BUILD_ONLY="migrate-platform migrate-m1 migrate-m2 migrate-m3 m1j jobsdns zbstub jobs-a jobs-b";;' "$RUNSH" && echo scoped || echo missing)" 0
