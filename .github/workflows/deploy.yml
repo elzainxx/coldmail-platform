@@ -1,0 +1,87 @@
+# The production bundle, brought up from nothing and smoke-tested (Phase 8, chunk C1; Docs/phase-8-spec.md). It builds every image of deploy/docker-compose.yml from source with NO cache
+# (deploy/build.sh: the platform and module 1 from the platform's recipes, modules 2 and 3 from their own Dockerfiles, all at the commits of tools/modules.lock), then runs deploy/ci/smoke.sh, which:
+#   * makes deploy/.env and deploy/secrets with the bundle's own init-secrets.sh, runs the bundle's own setup.sh, and starts the bundle with `docker compose up -d --no-build --wait`;
+#   * adds only what the cloud provides (deploy/ci/docker-compose.ci.yml: the platform's digest-pinned Postgres and GoTrue, and the harness's mail sink) and the site `localhost`, for which Caddy makes
+#     its own certificate authority, so the unmodified Caddyfile and the unmodified compose file are what run, in production mode with the rate limits high and not off;
+#   * goes through the public door ONLY (https://localhost): sign-in, a verification job to completion, a send job through module 2 to the sink whose message carries one working unsubscribe link, the
+#     link followed and the suppression seen, the headers (one HSTS, the platform's own Referrer-Policy kept), the request id from the edge in the platform's log, no secret in any service's log;
+#   * checks from outside that only Caddy publishes a port, and only 80 and 443;
+#   * prints a short excerpt of every answer (never a token or a password), prints the log of every service on failure and always ends with `docker compose down -v`.
+# NOT PROVED HERE (the smoke test says so at its end): a real certificate authority (Let's Encrypt), a real Supabase project, a real sending provider, a browser, an administrator's second factor, module 3
+# and the verifier node (deploy/m1-node: a tunnel and a port 25 cannot be opened on a runner). Docker is down on the owner's machine: this workflow, on a GitHub runner, is the only evidence that the bundle works.
+#
+# WHEN IT RUNS (~25 to 35 minutes): on dispatch, on a `phase-*` tag push (a tag push ignores path filters, so tagging a head puts a run on that exact SHA), and on a push that touches deploy/ (the bundle, its
+# CI files, its backup scripts), this file, or one of the files the build and the smoke test read from elsewhere: the platform Dockerfile, the pins, the fetch script, module 1's recipe, the sink and the token
+# minter of the harness. A newer run on the same ref cancels the older one. No pull request starts it (it reads the optional deploy keys of the module repositories).
+name: deploy
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'phase-*'
+    paths:
+      - 'deploy/**'
+      - '.github/workflows/deploy.yml'
+      - 'Dockerfile*'
+      - 'tools/modules.lock'
+      - 'tools/fetch-modules.sh'
+      - 'tests/harness/m1/Dockerfile'
+      - 'tests/harness/sink/**'
+      - 'tests/harness/e2e/jwt.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # as the harness: a module whose key is set is cloned over SSH with it, any other anonymously over https (the module repositories are public)
+      DEPLOY_KEY_COLDMAIL_VERIFY: ${{ secrets.DEPLOY_KEY_COLDMAIL_VERIFY }}
+      DEPLOY_KEY_COLDMAIL_SEND_MANAGED: ${{ secrets.DEPLOY_KEY_COLDMAIL_SEND_MANAGED }}
+      DEPLOY_KEY_COLDMAIL_SEND_BYO: ${{ secrets.DEPLOY_KEY_COLDMAIL_SEND_BYO }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Toolchain (printed so a run says what it ran on)
+        run: |
+          docker version --format 'docker {{.Server.Version}}'
+          docker compose version
+          openssl version
+          node --version
+          python3 --version
+          jq --version
+          curl --version | head -1
+
+      - name: The bundle's own gate and its selftest (the files, read by hand-written rules; no Docker needed)
+        shell: bash
+        run: |
+          bash scripts/check-deploy-bundle-selftest.sh
+          bash scripts/check-deploy-bundle.sh
+
+      - name: Build every image from source, no cache (deploy/build.sh); the log is the one the step wrote
+        shell: bash
+        run: BUILD_NO_CACHE=1 bash deploy/build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: The images that were built are the ones the bundle names
+        shell: bash
+        run: |
+          set -u
+          for img in coldmail-platform coldmail-m1 coldmail-m2 coldmail-m2-worker coldmail-m3 coldmail-m3-worker coldmail-setup-m2 coldmail-setup-m3; do
+            docker image inspect "$img" --format "{{.Id}}  $img" || { echo "MISSING IMAGE: $img"; exit 1; }
+          done
+          [ -s deploy/.build/build-info.txt ] || { echo "deploy/.build/build-info.txt is missing or empty"; exit 1; }
+          cat deploy/.build/build-info.txt
+
+      - name: Bring the bundle up from nothing and smoke-test it through the public door (deploy/ci/smoke.sh; always ends with docker compose down -v)
+        shell: bash
+        run: bash deploy/ci/smoke.sh 2>&1 | tee "$RUNNER_TEMP/smoke.log"

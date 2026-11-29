@@ -1,0 +1,124 @@
+# The CI override of the production bundle (Phase 8, chunk C1): what the `deploy` workflow ADDS to deploy/docker-compose.yml to bring the bundle up from nothing on a runner. It adds ONLY what the cloud
+# provides in production, and changes nothing of the bundle (there is no `platform:`, `caddy:` or module block here: the bundle is tested as it is shipped, with the variables of a per-run deploy/.env):
+#
+#   postgres   the database (production: the Supabase project). The digest-pinned `supabase/postgres` image every other workflow of the platform runs on (Docs/install.md, rule 17), with its own roles
+#              and its `auth` schema; the setup steps connect to it as the non-superuser `postgres`, exactly as against a project. The superuser `supabase_admin` is used by deploy/ci/smoke.sh only to make the
+#              test's own rows (a customer's `public.users` row and a ledger grant), the way the e2e stage of the harness does.
+#   gotrue     the sign-in service (production: Supabase Auth). The digest-pinned `supabase/gotrue` of the harness, with a per-run signing secret; it sends no mail and confirms an account at once.
+#   sink       the mail server the sending module hands a message to (production: the customer's real provider). The harness's controllable SMTP sink (tests/harness/sink): it takes STARTTLS and any
+#              login, keeps every message it accepts and lets the smoke test read them back over its private control API.
+#
+# Everything is on the bundle's `egress` network (an ordinary outbound-only network that publishes nothing: the database and the sign-in service are reached over it, as they are over the internet in
+# production). NO service here publishes a port, and the smoke test proves it from the host. Run it with:
+#   COMPOSE_FILE=docker-compose.yml:ci/docker-compose.ci.yml docker compose ...        (deploy/ci/smoke.sh does this)
+# The variables CI_* are minted per run by smoke.sh (mode 600, masked in the log) and exist nowhere else. Paths here are relative to deploy/, the directory of the first compose file.
+#
+# NOT TESTED HERE: a real Let's Encrypt certificate (the site is `localhost`, for which Caddy makes its own certificate authority: the unmodified Caddyfile is what runs), a real Supabase project (its
+# pooler, its gateway, its dashboard settings), a real sending provider.
+
+services:
+  postgres:
+    image: supabase/postgres:17.12.0.000@sha256:8630950b489ecc70563300180287a98c192a4a48f5ae00b4febdaeea1abe85de
+    restart: "no"
+    environment:
+      POSTGRES_PASSWORD: ${CI_DB_PASSWORD:?set by deploy/ci/smoke.sh}
+    # the image runs its init scripts (roles, the auth schema, extensions) on first start and only then listens on TCP: allow it a generous window
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h localhost -d postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 90
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - egress
+
+  gotrue:
+    image: supabase/gotrue:v2.198.0@sha256:ba8c0c82c574756c835c696df2a2c698020cc408a42034013d3712e34de7964d
+    restart: "no"
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      API_EXTERNAL_URL: http://gotrue:9999
+      GOTRUE_SITE_URL: https://localhost
+      GOTRUE_DB_DRIVER: postgres
+      # the role the image creates for GoTrue; smoke.sh gives it its password before this service starts
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${CI_GOTRUE_DB_PASSWORD:?set by deploy/ci/smoke.sh}@postgres:5432/postgres
+      DB_NAMESPACE: auth
+      GOTRUE_JWT_SECRET: ${CI_JWT_SECRET:?set by deploy/ci/smoke.sh}
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: "3600"
+      # the issuer the platform is configured with (PLATFORM_JWT_ISSUER of the run's .env)
+      GOTRUE_JWT_ISSUER: http://gotrue:9999/auth/v1
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_DISABLE_SIGNUP: "false"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_SMTP_HOST: ""
+      GOTRUE_SMTP_ADMIN_EMAIL: ci@example.test
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_SMS_AUTOCONFIRM: "false"
+      GOTRUE_SAML_ENABLED: "false"
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: "1000"
+      GOTRUE_RATE_LIMIT_SIGN_IN_SIGN_UPS: "1000"
+      GOTRUE_RATE_LIMIT_VERIFY: "1000"
+      GOTRUE_RATE_LIMIT_TOKEN_REFRESH: "1000"
+      GOTRUE_LOG_LEVEL: info
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:9999/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+      start_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - egress
+
+  sink:
+    build:
+      context: ../tests/harness/sink
+      dockerfile: Dockerfile
+    restart: "no"
+    # the key is mode 600 and belongs to the runner's user (smoke.sh makes it per run): the container runs as that user to read it
+    user: "${CI_UID:?set by deploy/ci/smoke.sh}:${CI_GID:?set by deploy/ci/smoke.sh}"
+    environment:
+      SINK_SMTP_ADDR: ":1025"
+      SINK_HTTP_ADDR: ":8025"
+      SINK_CERT: /certs/sink.crt
+      SINK_KEY: /certs/sink.key
+      SINK_HOSTNAME: sink
+      SINK_REPLY_DELAY_MS: "8"
+    volumes:
+      - ${CI_SINK_CERT_DIR:?set by deploy/ci/smoke.sh}:/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8025/readyz || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - egress

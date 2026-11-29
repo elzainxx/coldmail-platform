@@ -1,0 +1,27 @@
+#!/usr/sbin/nft -f
+# The INBOUND rules of the verifier-node host (Phase 8, chunk C1). The module's own file (coldmail-verify/verifier-node/egress/verifier_egress.nft) is the OUTBOUND half: port 25 only to public
+# addresses. This file is the inbound half and says three things:
+#   1. the node's API port (tcp 3000, published by Docker on the tunnel address) is reachable only from the WireGuard interface wg0: Docker publishes through DNAT, which ufw and a plain input chain do not
+#      see, so the rule is in the forward chain and reads the ORIGINAL destination port;
+#   2. the tunnel's own UDP port (51820) accepts only the VPS's public address;
+#   3. nothing else is opened by this file (SSH, ICMP and the rest are the host's own firewall: write them there, and keep this file's table separate so that loading it never flushes them).
+#
+# Replace <CONTROL_PUBLIC_ADDRESS> with the VPS's public address (a single address), then:
+#   nft -c -f deploy/m1-node/node-firewall.nft        check the syntax, change nothing
+#   nft -f deploy/m1-node/node-firewall.nft           load it (persist it through your distro's nftables.service)
+#   nft list ruleset | grep -A12 coldmail_node        read it back
+# Prove it with the two checks of README.md ("The node's API port is private").
+table inet coldmail_node {
+  chain input {
+    type filter hook input priority -10; policy accept;
+    # the tunnel: only the VPS may talk to the tunnel's port
+    udp dport 51820 ip saddr != <CONTROL_PUBLIC_ADDRESS> counter drop
+    # a packet for the API port that is not from the tunnel (the node's own address, a process on the host)
+    tcp dport 3000 iifname != "wg0" iifname != "lo" counter drop
+  }
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    # a published port of a container, wherever the packet came from: only the tunnel may reach 3000 (ct original proto-dst is the port the sender used, before Docker's DNAT)
+    ct status dnat ct original proto-dst 3000 iifname != "wg0" counter drop
+  }
+}

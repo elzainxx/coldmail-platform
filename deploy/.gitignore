@@ -1,0 +1,7 @@
+# Everything that is generated on the VPS (or on the CI runner) and must never be committed: the filled-in environment file, every key and certificate, and the sources the build fetched.
+# `.env.example` is the template and is tracked.
+.env
+.env.*
+!.env.example
+secrets/
+.build/

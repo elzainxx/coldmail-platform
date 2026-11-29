@@ -1,0 +1,582 @@
+# The production bundle for ONE Linux VPS (Phase 8, chunk C1): the platform, the three modules and their two workers, and the one public edge (Caddy), all built on the VPS from source
+# at the commits of tools/modules.lock (deploy/build.sh), with Supabase cloud as the database and the login service. Nothing in this file is a real value: every setting is a variable of
+# deploy/.env.example, and `scripts/check-deploy-bundle.sh` (a gate) fails when this file and that one drift apart or when a rule below is broken.
+#
+# THE RULES THIS FILE KEEPS (each one is checked by the gate):
+#   * Only Caddy publishes a host port (80 and 443). No module, no worker and not the platform ever does.
+#   * Three networks. `edge` carries Caddy and the platform and nothing else; its subnet is fixed (EDGE_SUBNET) because the platform must be told which address is its proxy (PLATFORM_TRUSTED_PROXIES: the
+#     platform refuses to start in production without it, and every per-address limit would otherwise count Caddy as one client). `internal` is `internal: true` (no route to the outside): it is where the
+#     platform talks to the modules and where each worker talks to its control. `egress` is an ordinary outbound-only network: it publishes nothing, Caddy is never on it, and it exists because a service
+#     that has no route to the outside cannot reach a DATABASE THAT LIVES IN THE CLOUD (the platform and the three modules), the DNS resolvers module 1 asks, or the mail servers the two workers send
+#     through. A module is never on `edge`.
+#   * The platform's metrics listener (PLATFORM_METRICS_ADDR, :9100) is on the platform's own network namespace and so is reachable from `edge` and `internal` by name: nothing publishes it and Caddy has no
+#     route to it (the Caddyfile has no upstream but platform:8080 and answers /metrics with a 404 of its own). Whatever scrapes it joins the `internal` network (Docs/operations-metrics.md).
+#   * Every runtime service has a restart policy, a healthcheck (the readiness route each one has), depends_on with `condition: service_healthy`, a stop_grace_period that is longer than the
+#     time it needs to drain on SIGTERM (the number is in the comment beside it, and in deploy/README.md), `init: true`, the one log-rotation anchor below, a read-only root file system,
+#     no-new-privileges, every capability dropped and a memory limit.
+#   * Every image is either built here (`build:`; no `image:` line, so that the tag of a build is never a moving name: deploy/build.sh also tags each build with its commit) or pinned by a
+#     @sha256 digest. The one third-party image of the runtime is Caddy.
+#
+# COMPOSE FILE LAYOUT. Block style only, one key per line, no merge keys: the gate reads this file with awk, and a reader should not have to resolve an anchor to know what a service is allowed to do.
+# The one anchor is the logging one, which every service names.
+#
+# FIRST START: deploy/README.md. Short form: deploy/build.sh, deploy/init-secrets.sh, edit deploy/.env, deploy/setup.sh, `docker compose up -d --no-build --wait`.
+name: coldmail
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-platform-build: &platform-build
+  context: ..
+  dockerfile: Dockerfile
+
+x-m1-build: &m1-build
+  # Module 1 ships no Dockerfile for its control plane: the platform supplies one (tests/harness/m1/Dockerfile, the recipe the harness builds the same pinned source with). The module is not modified.
+  context: ./.build/modules/coldmail-verify
+  dockerfile: ../../../../tests/harness/m1/Dockerfile
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:?set EDGE_SUBNET in deploy/.env}
+  internal:
+    internal: true
+  egress: {}
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}
+
+services:
+  # ── the one public edge ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  # Automatic HTTPS for PLATFORM_DOMAIN (Let's Encrypt over the HTTP-01 challenge on :80, then :443). It proxies the platform and nothing else (deploy/Caddyfile says which paths). It runs as the image's
+  # own user (root inside the container) with every capability dropped except the one that binds a port below 1024; its certificates live in the caddy_data volume.
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    mem_limit: 256m
+    stop_grace_period: 30s   # drain 10s: the Caddyfile's grace_period (how long Caddy lets open connections finish before it closes them)
+    logging: *logging
+    environment:
+      PLATFORM_DOMAIN: ${PLATFORM_DOMAIN:?set PLATFORM_DOMAIN in deploy/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+      CADDY_TRUSTED_PROXIES: ${CADDY_TRUSTED_PROXIES:-192.0.2.1/32}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    depends_on:
+      platform:
+        condition: service_healthy
+    networks:
+      - edge
+
+  # ── the platform ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  # The one service users and administrators reach. Built from the repository root (the Dockerfile there holds the Go service, its migrator and the built web app). It calls Supabase over `egress`, the
+  # modules over `internal` and is called by Caddy over `edge`. The platform's database login is platform_app (never the migrating role); the migrating role's password is in no variable of this service.
+  # NOT SET HERE ON PURPOSE: PLATFORM_SHUTDOWN_TIMEOUT_SEC (its default, 30 seconds, is what stop_grace_period below is sized for: change one, change the other), PLATFORM_INSTANCE_ID (the container's host
+  # name is already distinct), and every dial that has a default that needs no change and is not one of the Phase 7 and 8 dials listed (commented out) in deploy/.env.example (Docs/config-reference.md).
+  # THE PRODUCTION POSTURE (internal/config/security.go): the platform REFUSES to start with PLATFORM_ENV=production unless PLATFORM_JWT_ISSUER, a token key source (PLATFORM_JWT_SECRET or PLATFORM_JWKS_URL: one
+  # of the two, which a compose file cannot say with `:?`, so deploy/setup.sh checks it before it touches the database), PLATFORM_PUBLIC_BASE_URL and PLATFORM_TRUSTED_PROXIES are set, and with
+  # PLATFORM_RATE_LIMIT_ENABLED=false. The first, the third and the fourth are required variables below.
+  # THE CLIENT ADDRESS: Caddy puts the client's address in X-Forwarded-For and a fresh id in X-Request-Id; the platform believes both only from an address in PLATFORM_TRUSTED_PROXIES, which is the whole
+  # `edge` network (EDGE_SUBNET: it holds Caddy and the platform and nothing else). So the per-address limits (sign-in, refresh, the unsubscribe page) count the real client, never Caddy.
+  platform:
+    build: *platform-build
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 768m
+    stop_grace_period: 60s   # drain 30s: PLATFORM_SHUTDOWN_TIMEOUT_SEC (default 30, internal/config), then the engine and the loops stop and the leader gives its database lock back
+    logging: *logging
+    environment:
+      PLATFORM_DATABASE_URL: postgres://platform_app${DB_USER_SUFFIX:-}:${PLATFORM_APP_PASSWORD:?set PLATFORM_APP_PASSWORD in deploy/.env}@${DB_HOST:?set DB_HOST in deploy/.env}:${DB_PORT:-5432}/${DB_NAME:-postgres}?sslmode=${DB_SSLMODE:-require}
+      PLATFORM_HTTP_ADDR: ":8080"
+      PLATFORM_ENV: production
+      PLATFORM_LOG_LEVEL: ${PLATFORM_LOG_LEVEL:-info}
+      PLATFORM_LOG_FORMAT: ${PLATFORM_LOG_FORMAT:-}
+      PLATFORM_VERSION: ${PLATFORM_VERSION:-}
+      PLATFORM_HSTS: ${PLATFORM_HSTS:-}
+      PLATFORM_PUBLIC_BASE_URL: https://${PLATFORM_DOMAIN:?set PLATFORM_DOMAIN in deploy/.env}
+      PLATFORM_TRUSTED_PROXIES: ${EDGE_SUBNET:?set EDGE_SUBNET in deploy/.env}
+      PLATFORM_METRICS_ADDR: ":9100"
+      PLATFORM_BACKUP_MARKER_FILE: /backup/last_success
+      PLATFORM_WEB_DIR: /srv/web
+      PLATFORM_GOTRUE_URL: ${PLATFORM_GOTRUE_URL:?set PLATFORM_GOTRUE_URL in deploy/.env}
+      PLATFORM_PUBLIC_SUPABASE_ANON_KEY: ${PLATFORM_PUBLIC_SUPABASE_ANON_KEY:?set PLATFORM_PUBLIC_SUPABASE_ANON_KEY in deploy/.env}
+      PLATFORM_GOTRUE_SERVICE_KEY: ${PLATFORM_GOTRUE_SERVICE_KEY:-}
+      PLATFORM_JWKS_URL: ${PLATFORM_JWKS_URL:-}
+      PLATFORM_JWT_SECRET: ${PLATFORM_JWT_SECRET:-}
+      PLATFORM_JWT_ISSUER: ${PLATFORM_JWT_ISSUER:?set PLATFORM_JWT_ISSUER in deploy/.env}
+      PLATFORM_UNSUBSCRIBE_SECRET: ${PLATFORM_UNSUBSCRIBE_SECRET:?set PLATFORM_UNSUBSCRIBE_SECRET in deploy/.env}
+      PLATFORM_M1_URL: http://m1:8080
+      PLATFORM_M1_KEY_SECRET: ${PLATFORM_M1_KEY_SECRET:?set PLATFORM_M1_KEY_SECRET in deploy/.env}
+      PLATFORM_M1_KEY_VERSION: ${PLATFORM_M1_KEY_VERSION:-}
+      PLATFORM_M2_URL: http://m2:8080
+      PLATFORM_M2_SERVICE_TOKEN: ${PLATFORM_M2_SERVICE_TOKEN:?set PLATFORM_M2_SERVICE_TOKEN in deploy/.env}
+      PLATFORM_M2_ADMIN_TOKEN: ${PLATFORM_M2_ADMIN_TOKEN:?set PLATFORM_M2_ADMIN_TOKEN in deploy/.env}
+      PLATFORM_M3_URL: http://m3:8080
+      PLATFORM_M3_SERVICE_TOKEN: ${PLATFORM_M3_SERVICE_TOKEN:?set PLATFORM_M3_SERVICE_TOKEN in deploy/.env}
+      PLATFORM_M3_ADMIN_TOKEN: ${PLATFORM_M3_ADMIN_TOKEN:?set PLATFORM_M3_ADMIN_TOKEN in deploy/.env}
+      # module 1's operator key (its SHA-256 is TM_OPERATOR_KEY_HASHES of m1 below): without the pair the panic switch cannot pause module 1 and the console's module 1 screens are off
+      PLATFORM_M1_OPERATOR_KEY: ${PLATFORM_M1_OPERATOR_KEY:?set PLATFORM_M1_OPERATOR_KEY in deploy/.env}
+      # the alerts: empty URL = alerts are only logged (Docs/alerts.md); the secret signs them and needs the URL
+      PLATFORM_ALERT_WEBHOOK_URL: ${PLATFORM_ALERT_WEBHOOK_URL:-}
+      PLATFORM_ALERT_WEBHOOK_SECRET: ${PLATFORM_ALERT_WEBHOOK_SECRET:-}
+      # THE DIALS OF PHASES 7 AND 8, passed on blank (a blank value is the dial's default, Docs/config-reference.md); each is a commented line of deploy/.env.example with its default
+      PLATFORM_ADMIN_MFA_FRESH_SECONDS: ${PLATFORM_ADMIN_MFA_FRESH_SECONDS:-}
+      PLATFORM_ADMIN_SESSION_HOURS: ${PLATFORM_ADMIN_SESSION_HOURS:-}
+      PLATFORM_ADMIN_ENROL_CODE_MINUTES: ${PLATFORM_ADMIN_ENROL_CODE_MINUTES:-}
+      PLATFORM_ADMIN_ENROL_ATTEMPTS: ${PLATFORM_ADMIN_ENROL_ATTEMPTS:-}
+      PLATFORM_SWITCH_RECONCILE_SECONDS: ${PLATFORM_SWITCH_RECONCILE_SECONDS:-}
+      PLATFORM_SWITCH_CONVERGE_ALERT_SECONDS: ${PLATFORM_SWITCH_CONVERGE_ALERT_SECONDS:-}
+      PLATFORM_CANCEL_TARGET_SECONDS: ${PLATFORM_CANCEL_TARGET_SECONDS:-}
+      PLATFORM_BREAKGLASS_ALERT_AFTER_MINUTES: ${PLATFORM_BREAKGLASS_ALERT_AFTER_MINUTES:-}
+      PLATFORM_BREAKGLASS_PROBE_SECONDS: ${PLATFORM_BREAKGLASS_PROBE_SECONDS:-}
+      PLATFORM_WATCH_INTERVAL_SECONDS: ${PLATFORM_WATCH_INTERVAL_SECONDS:-}
+      PLATFORM_ALERT_DEDUPE_MINUTES: ${PLATFORM_ALERT_DEDUPE_MINUTES:-}
+      PLATFORM_ALERT_TIMEOUT_SECONDS: ${PLATFORM_ALERT_TIMEOUT_SECONDS:-}
+      PLATFORM_ALERT_MODULE_DOWN_PROBES: ${PLATFORM_ALERT_MODULE_DOWN_PROBES:-}
+      PLATFORM_ALERT_M3_SYNC_MINUTES: ${PLATFORM_ALERT_M3_SYNC_MINUTES:-}
+      PLATFORM_ALERT_NO_LEADER_SECONDS: ${PLATFORM_ALERT_NO_LEADER_SECONDS:-}
+      PLATFORM_ALERT_DISK_PERCENT: ${PLATFORM_ALERT_DISK_PERCENT:-}
+      PLATFORM_ALERT_DB_CONN_PERCENT: ${PLATFORM_ALERT_DB_CONN_PERCENT:-}
+      PLATFORM_DRIFT_CHECK_MINUTES: ${PLATFORM_DRIFT_CHECK_MINUTES:-}
+      PLATFORM_DISK_PATH: ${PLATFORM_DISK_PATH:-}
+      PLATFORM_RATE_LOGIN_PER_MINUTE_IP: ${PLATFORM_RATE_LOGIN_PER_MINUTE_IP:-}
+      PLATFORM_RATE_LOGIN_PER_MINUTE_ACCOUNT: ${PLATFORM_RATE_LOGIN_PER_MINUTE_ACCOUNT:-}
+      PLATFORM_RATE_REFRESH_PER_MINUTE_IP: ${PLATFORM_RATE_REFRESH_PER_MINUTE_IP:-}
+      PLATFORM_RATE_SESSION_PER_MINUTE_IP: ${PLATFORM_RATE_SESSION_PER_MINUTE_IP:-}
+      PLATFORM_RATE_API_PER_MINUTE_USER: ${PLATFORM_RATE_API_PER_MINUTE_USER:-}
+      PLATFORM_RATE_API_ANON_PER_MINUTE_IP: ${PLATFORM_RATE_API_ANON_PER_MINUTE_IP:-}
+      PLATFORM_RATE_ADMIN_PER_MINUTE: ${PLATFORM_RATE_ADMIN_PER_MINUTE:-}
+      PLATFORM_MAX_CONCURRENT_UPLOADS: ${PLATFORM_MAX_CONCURRENT_UPLOADS:-}
+    # The backup directory of the host, read-only, so that the platform can report the age of the last good backup (the marker `last_success` that deploy/backup/dump.sh writes there). The DIRECTORY is
+    # mounted, not the file: the marker is replaced by a rename, which a mounted single file would never see. The platform's user is uid 10003 and the backup directory is mode 700: deploy/README.md
+    # ("The backup marker") says how the two meet. A missing marker is a metric that says so (coldmail_backup_marker_present 0), never a made-up age.
+    volumes:
+      - ${BACKUP_DIR:-/var/backups/coldmail}:/backup:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/readyz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    depends_on:
+      m1:
+        condition: service_healthy
+      m2:
+        condition: service_healthy
+      m3:
+        condition: service_healthy
+    networks:
+      - edge
+      - internal
+      - egress
+
+  # ── module 1: verification (control plane) ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  # Its verifier NODE (the part that opens port 25) is NOT in this file: it runs on a separate host and is reached over WireGuard (deploy/m1-node/). Until a node is configured module 1 answers with the
+  # cheap layers only (TM_SMTP_MODE=disabled). Its readiness (/readyz) is all-or-nothing on TM_QUEUE_ADDR_KEY (Docs/install.md). The vendor fallback (ZeroBounce) ships off: the four M1_* settings below are its
+  # switches and the platform has no setting for it (Docs/install.md, "Module 1's vendor fallback").
+  # Module 1 needs outbound DNS (it asks for the MX records of every domain it verifies) and the database, hence `egress`.
+  m1:
+    build: *m1-build
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 768m
+    stop_grace_period: 30s   # drain 5s: control-plane/cmd/control-plane/main.go gives the HTTP server 5 seconds on SIGINT and SIGTERM (work items it holds are leased and are picked up again)
+    logging: *logging
+    environment:
+      TM_ENV: production
+      TM_LISTEN_ADDR: ":8080"
+      TM_DATABASE_URL: postgres://verify_app${DB_USER_SUFFIX:-}:${M1_APP_PASSWORD:?set M1_APP_PASSWORD in deploy/.env}@${DB_HOST:?set DB_HOST in deploy/.env}:${DB_PORT:-5432}/${DB_NAME:-postgres}?sslmode=${DB_SSLMODE:-require}
+      TM_PEPPER: ${M1_PEPPER:?set M1_PEPPER in deploy/.env}
+      TM_QUEUE_ADDR_KEY: ${M1_QUEUE_ADDR_KEY:?set M1_QUEUE_ADDR_KEY in deploy/.env}
+      TM_SUPABASE_KEY: ${M1_SUPABASE_KEY:?set M1_SUPABASE_KEY in deploy/.env}
+      TM_OPERATOR_KEY_HASHES: ${M1_OPERATOR_KEY_HASH:?set M1_OPERATOR_KEY_HASH in deploy/.env}
+      TM_SMTP_MODE: ${M1_SMTP_MODE:-disabled}
+      TM_NODE_ID: ${M1_NODE_ID:-}
+      TM_NODE_BASE_URL: ${M1_NODE_BASE_URL:-}
+      TM_NODE_ENABLED: ${M1_NODE_ENABLED:-false}
+      TM_NODE_PUBLIC_EGRESS_IP: ${M1_NODE_PUBLIC_EGRESS_IP:-}
+      TM_NODE_TOKENS: ${M1_NODE_TOKENS:-}
+      TM_WARMUP_DAILY_CAP: ${M1_WARMUP_DAILY_CAP:-50}
+      TM_WATCHER_CADENCE_SECONDS: ${M1_WATCHER_CADENCE_SECONDS:-45}
+      TM_FALLBACK_MODE: ${M1_FALLBACK_MODE:-off}
+      TM_EXTERNAL_DPA_CONFIRMED: ${M1_EXTERNAL_DPA_CONFIRMED:-false}
+      TM_EXTERNAL_DAILY_SPEND_CAP: ${M1_EXTERNAL_DAILY_SPEND_CAP:-0}
+      ZEROBOUNCE_API_KEY: ${M1_ZEROBOUNCE_API_KEY:-}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/readyz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    networks:
+      - internal
+      - egress
+
+  # ── module 2: managed sending (control and worker) ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  # The control is the only holder of the database login and of the master key that wraps every stored SMTP credential (deploy/secrets/m2/kms-master.key: BACK IT UP, losing it makes every stored
+  # credential unrecoverable). The worker has neither: it holds one mTLS leaf, its own token and the SMTP credential of the job in front of it, in memory. Exactly one control is ever active (a
+  # database advisory lock): never scale m2 above 1.
+  m2:
+    build:
+      context: ./.build/modules/coldmail-send-managed
+      dockerfile: services/control/Dockerfile
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    stop_grace_period: 120s   # drain 30s: the module's shutdown_drain_timeout_sec (seeded 30, a database row) plus a 10 s listener shutdown; the module's own systemd unit says 120. Raise this with that row
+    logging: *logging
+    environment:
+      DATABASE_URL: postgres://send_managed_app${DB_USER_SUFFIX:-}:${M2_APP_PASSWORD:?set M2_APP_PASSWORD in deploy/.env}@${DB_HOST:?set DB_HOST in deploy/.env}:${DB_PORT:-5432}/${DB_NAME:-postgres}?sslmode=${DB_SSLMODE:-require}
+      CONTROL_SINGLETON_ACQUIRE_TIMEOUT_SEC: "60"
+      CONTROL_HEALTH_ADDR: ":8080"
+      CONTROL_WORKERLINK_ADDR: ":8443"
+      CONTROL_WORKERLINK_STREAM_ADDR: ":8444"
+      KMS_DEV_KEY_FILE: /secrets/kms/master.key
+      MTLS_SERVER_CERT: /secrets/mtls/control.crt
+      MTLS_SERVER_KEY: /secrets/mtls/control.key
+      MTLS_CA_CERT: /secrets/mtls/ca.crt
+      CREDENTIAL_KEY_ID: cred-dek-v1
+      PLATFORM_TOKEN_HASHES: ${M2_PLATFORM_TOKEN_HASH:?set M2_PLATFORM_TOKEN_HASH in deploy/.env}
+      ADMIN_API_KEY_HASHES: ${M2_ADMIN_KEY_HASH:?set M2_ADMIN_KEY_HASH in deploy/.env}
+    volumes:
+      - ./secrets/m2/kms-master.key:/secrets/kms/master.key:ro
+      - ./secrets/m2/control.crt:/secrets/mtls/control.crt:ro
+      - ./secrets/m2/control.key:/secrets/mtls/control.key:ro
+      - ./secrets/m2/ca.crt:/secrets/mtls/ca.crt:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/readyz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    networks:
+      - internal
+      - egress
+
+  m2-worker:
+    build:
+      context: ./.build/modules/coldmail-send-managed
+      dockerfile: services/worker/Dockerfile
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    stop_grace_period: 60s   # drain 0s: the worker exits at once on SIGTERM (services/worker/src/index.js: a send in flight is picked up again by the control); 60 is this bundle's margin, not a number of the module
+    logging: *logging
+    environment:
+      CONTROL_HOST: m2
+      CONTROL_STREAM_PORT: "8444"
+      CONTROL_SERVER_NAME: control
+      WORKER_ID: ${M2_WORKER_ID:?set M2_WORKER_ID in deploy/.env}
+      WORKER_TOKEN: ${M2_WORKER_TOKEN:?set M2_WORKER_TOKEN in deploy/.env}
+      WORKER_HEARTBEAT_INTERVAL_SEC: "10"
+      WORKER_SMTP_TIMEOUT_MS: "30000"
+      MTLS_CLIENT_CERT: /secrets/mtls/worker.crt
+      MTLS_CLIENT_KEY: /secrets/mtls/worker.key
+      MTLS_CA_CERT: /secrets/mtls/ca.crt
+    volumes:
+      - ./secrets/m2/worker.crt:/secrets/mtls/worker.crt:ro
+      - ./secrets/m2/worker.key:/secrets/mtls/worker.key:ro
+      - ./secrets/m2/ca.crt:/secrets/mtls/ca.crt:ro
+    # The worker has no HTTP port. What makes it useful is an established mTLS stream to its control, so the check asks the kernel for exactly that: a TCP connection in state 01 (ESTABLISHED)
+    # whose remote port is the control's stream port (8444, written in hex because /proc/net/tcp does). It proves the connection, not the registration: a refused token shows in the control's log.
+    healthcheck:
+      test: ["CMD-SHELL", "p=$$(printf '%04X' \"$$CONTROL_STREAM_PORT\"); grep -qE \":$$p 01 \" /proc/net/tcp /proc/net/tcp6"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    depends_on:
+      m2:
+        condition: service_healthy
+    networks:
+      - internal
+      - egress
+
+  # ── module 3: bring-your-own-mailbox sending (control and worker) ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  # Same shape as module 2, with its own database login, master key, certificate authority and tokens. Its credential break-glass route (ADMIN_BREAK_GLASS) is deliberately NOT set: it is off in
+  # production (Docs/phase-8-spec.md decision 5). Its SMTP host allowlist (smtp_host_allow_cidrs) stays empty.
+  m3:
+    build:
+      context: ./.build/modules/coldmail-send-byo
+      dockerfile: services/control/Dockerfile
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    stop_grace_period: 120s   # drain 30s: the module's shutdown_drain_timeout_sec (seeded 30, a database row) plus a 10 s listener shutdown; the module's own systemd unit says 120. Raise this with that row
+    logging: *logging
+    environment:
+      DATABASE_URL: postgres://send_byo_app${DB_USER_SUFFIX:-}:${M3_APP_PASSWORD:?set M3_APP_PASSWORD in deploy/.env}@${DB_HOST:?set DB_HOST in deploy/.env}:${DB_PORT:-5432}/${DB_NAME:-postgres}?sslmode=${DB_SSLMODE:-require}
+      CONTROL_SINGLETON_ACQUIRE_TIMEOUT_SEC: "60"
+      CONTROL_HEALTH_ADDR: ":8080"
+      CONTROL_WORKERLINK_ADDR: ":8443"
+      CONTROL_WORKERLINK_STREAM_ADDR: ":8444"
+      KMS_DEV_KEY_FILE: /secrets/kms/master.key
+      MTLS_SERVER_CERT: /secrets/mtls/control.crt
+      MTLS_SERVER_KEY: /secrets/mtls/control.key
+      MTLS_CA_CERT: /secrets/mtls/ca.crt
+      CREDENTIAL_KEY_ID: cred-dek-v1
+      PLATFORM_TOKEN_HASHES: ${M3_PLATFORM_TOKEN_HASH:?set M3_PLATFORM_TOKEN_HASH in deploy/.env}
+      ADMIN_API_KEY_HASHES: ${M3_ADMIN_KEY_HASH:?set M3_ADMIN_KEY_HASH in deploy/.env}
+    volumes:
+      - ./secrets/m3/kms-master.key:/secrets/kms/master.key:ro
+      - ./secrets/m3/control.crt:/secrets/mtls/control.crt:ro
+      - ./secrets/m3/control.key:/secrets/mtls/control.key:ro
+      - ./secrets/m3/ca.crt:/secrets/mtls/ca.crt:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/readyz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    networks:
+      - internal
+      - egress
+
+  m3-worker:
+    build:
+      context: ./.build/modules/coldmail-send-byo
+      dockerfile: services/worker/Dockerfile
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    stop_grace_period: 60s   # drain 0s: the worker exits at once on SIGTERM (services/worker/src/index.js: a send in flight is picked up again by the control); 60 is this bundle's margin, not a number of the module
+    logging: *logging
+    environment:
+      CONTROL_HOST: m3
+      CONTROL_STREAM_PORT: "8444"
+      CONTROL_SERVER_NAME: control
+      WORKER_ID: ${M3_WORKER_ID:?set M3_WORKER_ID in deploy/.env}
+      WORKER_TOKEN: ${M3_WORKER_TOKEN:?set M3_WORKER_TOKEN in deploy/.env}
+      WORKER_HEARTBEAT_INTERVAL_SEC: "10"
+      WORKER_SMTP_TIMEOUT_MS: "30000"
+      MTLS_CLIENT_CERT: /secrets/mtls/worker.crt
+      MTLS_CLIENT_KEY: /secrets/mtls/worker.key
+      MTLS_CA_CERT: /secrets/mtls/ca.crt
+    volumes:
+      - ./secrets/m3/worker.crt:/secrets/mtls/worker.crt:ro
+      - ./secrets/m3/worker.key:/secrets/mtls/worker.key:ro
+      - ./secrets/m3/ca.crt:/secrets/mtls/ca.crt:ro
+    healthcheck:
+      test: ["CMD-SHELL", "p=$$(printf '%04X' \"$$CONTROL_STREAM_PORT\"); grep -qE \":$$p 01 \" /proc/net/tcp /proc/net/tcp6"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    depends_on:
+      m3:
+        condition: service_healthy
+    networks:
+      - internal
+      - egress
+
+  # ── one-shot setup steps (profile `setup`: never started by `up`; deploy/setup.sh runs them in order, by name) ───────────────────────────────────────────────────────────────────────────────
+  # They hold the MIGRATING database identity (the role `postgres` of the Supabase project, the only privileged credential of the bundle) in DB_MIGRATE_PASSWORD, which no runtime service sees:
+  # keep it out of deploy/.env after the first start (deploy/README.md). They have no healthcheck and no stop period of their own: each runs to its end and is removed (`run --rm`).
+  setup-psql:
+    profiles:
+      - setup
+    image: postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    restart: "no"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *logging
+    entrypoint:
+      - psql
+    environment:
+      PGHOST: ${DB_HOST:?set DB_HOST in deploy/.env}
+      PGPORT: ${DB_PORT:-5432}
+      PGDATABASE: ${DB_NAME:-postgres}
+      PGUSER: postgres${DB_USER_SUFFIX:-}
+      PGPASSWORD: ${DB_MIGRATE_PASSWORD:-}
+      PGSSLMODE: ${DB_SSLMODE:-require}
+      M1_APP_PASSWORD: ${M1_APP_PASSWORD:-}
+      M2_WORKER_ID: ${M2_WORKER_ID:-}
+      M2_WORKER_TOKEN_HASH: ${M2_WORKER_TOKEN_HASH:-}
+      M3_WORKER_ID: ${M3_WORKER_ID:-}
+      M3_WORKER_TOKEN_HASH: ${M3_WORKER_TOKEN_HASH:-}
+    volumes:
+      - ../db/install:/sql:ro
+      - ./sql:/deploy-sql:ro
+    networks:
+      - egress
+
+  setup-platform:
+    profiles:
+      - setup
+    build: *platform-build
+    restart: "no"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *logging
+    entrypoint:
+      - /usr/local/bin/platform-migrate
+    command:
+      - up-and-set-password
+    environment:
+      PLATFORM_MIGRATE_DATABASE_URL: postgres://postgres${DB_USER_SUFFIX:-}:${DB_MIGRATE_PASSWORD:-}@${DB_HOST:?set DB_HOST in deploy/.env}:${DB_PORT:-5432}/${DB_NAME:-postgres}?sslmode=${DB_SSLMODE:-require}
+      PLATFORM_MIGRATIONS_DIR: /db/migrations
+      PLATFORM_APP_PASSWORD: ${PLATFORM_APP_PASSWORD:-}
+    volumes:
+      - ../db:/db:ro
+    networks:
+      - egress
+
+  setup-m1:
+    profiles:
+      - setup
+    build: *m1-build
+    restart: "no"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *logging
+    entrypoint:
+      - /usr/local/bin/migrate
+    command:
+      - up
+    environment:
+      TM_MIGRATE_DATABASE_URL: postgres://postgres${DB_USER_SUFFIX:-}:${DB_MIGRATE_PASSWORD:-}@${DB_HOST:?set DB_HOST in deploy/.env}:${DB_PORT:-5432}/${DB_NAME:-postgres}?sslmode=${DB_SSLMODE:-require}
+      TM_MIGRATIONS_DIR: /migrations
+    networks:
+      - egress
+
+  setup-m2:
+    profiles:
+      - setup
+    build:
+      context: ./.build/modules/coldmail-send-managed
+      dockerfile: tools/send-managed-migrate/Dockerfile
+    restart: "no"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *logging
+    command:
+      - up-and-set-password
+    environment:
+      MIGRATE_DATABASE_URL: postgres://postgres${DB_USER_SUFFIX:-}:${DB_MIGRATE_PASSWORD:-}@${DB_HOST:?set DB_HOST in deploy/.env}:${DB_PORT:-5432}/${DB_NAME:-postgres}?sslmode=${DB_SSLMODE:-require}
+      MIGRATIONS_DIR: /db/migrations
+      PREFLIGHT_SQL: /db/preflight/check_platform_tables.sql
+      SEND_MANAGED_MODULE_PASSWORD: ${M2_APP_PASSWORD:-}
+    volumes:
+      - ./.build/modules/coldmail-send-managed/db:/db:ro
+    networks:
+      - egress
+
+  setup-m3:
+    profiles:
+      - setup
+    build:
+      context: ./.build/modules/coldmail-send-byo
+      dockerfile: tools/send-byo-migrate/Dockerfile
+    restart: "no"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *logging
+    command:
+      - up-and-set-password
+    environment:
+      MIGRATE_DATABASE_URL: postgres://postgres${DB_USER_SUFFIX:-}:${DB_MIGRATE_PASSWORD:-}@${DB_HOST:?set DB_HOST in deploy/.env}:${DB_PORT:-5432}/${DB_NAME:-postgres}?sslmode=${DB_SSLMODE:-require}
+      MIGRATIONS_DIR: /db/migrations
+      PREFLIGHT_SQL: /db/preflight/check_platform_tables.sql
+      SEND_BYO_MODULE_PASSWORD: ${M3_APP_PASSWORD:-}
+    volumes:
+      - ./.build/modules/coldmail-send-byo/db:/db:ro
+    networks:
+      - egress

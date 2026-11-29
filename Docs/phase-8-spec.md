@@ -51,6 +51,25 @@ Roadmap: [`coldmail-platform-build-plan.md`](coldmail-platform-build-plan.md). P
 - **A2/A3 test gaps found by the runner.** The sweep over the admin routes no longer saw the removal of the assurance (`aal2`) check, because a token without a live session is refused first; two cases (aal1 and no-claim tokens whose session IS live) were added so the fault is seen again, and the three fault patches that the new guard code rotted (`p2/install-doc`, `p7/admin-active-check`, `p7/admin-mfa-gate`) were regenerated from the committed files.
 - **Seven agents in one tree** worked: the cost was selftests that read exact lines of `tests/harness/run.sh` (three stage selftests read the lines the restore scope edited: the restore scope's switches now sit on lines and a block of their own).
 
+## Progress log (scratch-ref runs: evidence of the parts, NOT claims: a row above is CLOSED only on a verified head)
+
+| Date | What | Run |
+|---|---|---|
+| 2026-11-29 | module 1 cancel in chunks (ADR-0025): a 100,000-row cancel answered in 2.7 s, control keeps nothing | [verify ci 46219574724](https://github.com/elzainxx/coldmail-verify/actions/runs/46219574724) |
+| 2026-11-29 | module 1 claim as a MATERIALIZED CTE; the old statement loops 100,000 times | [verify ci 46227245216](https://github.com/elzainxx/coldmail-verify/actions/runs/46227245216) |
+| 2026-11-29 | module 1: no statement of a big job depends on table statistics; the old chunk statement is cancelled by a 15 s timeout, the new one is not | [verify ci 46236313497](https://github.com/elzainxx/coldmail-verify/actions/runs/46236313497) |
+| 2026-11-29 | A1 end to end: J8, a 100,000-row cancel through the whole stack, `cancelled` 54.7 s, 52.4 s, 43.9 s, 44.2 s after the request (target 60 s) on the fixed module; first baseline never ended | jobs runs 46227906817, 46233502462, 46242420577, 46245551908 |
+| 2026-11-29 | A5 module 1 operator API, the platform half against the real node stack | m1node run 46242538777 |
+| 2026-11-29 | B1 panic and kill switch: module 1 (J9, 29 assertions), module 2 and module 3 (SJ-P, counted at the sink) | jobs 46245551908, sendjobs-m2 46242458280, sendjobs-m3 46242496931 |
+| 2026-11-29 | B3 restore from backup alone: destroyed stack, fresh database, restored keys, held job resumed, credentials work, wrong key/pepper detected | restore run 46230439304 |
+| 2026-11-29 | B4 scans: govulncheck (platform and the three modules at their pins), npm audit, Trivy on every image (worker images without npm) | security run 46244325228 |
+| 2026-11-29 | database tests of A2, A3, A4, B1, B2, B3 | db-tests run 46245589407 |
+
+### Numbers worth keeping
+
+- J8 (100,000 rows, 2 vCPU runner with module 1, the platform's two instances and a drainer sharing one Postgres): the cancel call returns in about 8 s (the sweep budget), module 1's sweep moves about 5,000 to 8,000 rows per second under that contention (100,000 in a quiet database take 1.1 s), the platform records 91,000 results in one 23 s step (18 s of it the database) and the rest in a second step.
+- The fault that made it 15 minutes was in module 1, twice: a one-statement sweep that the platform's 15 s timeout rolled back every tick, and statements that joined a picked set to a table the planner believed tiny (statistics from before a bulk load): quadratic.
+
 ## Not checked (named owner or phase)
 
 (filled when the phase ends: only owner actions remain)

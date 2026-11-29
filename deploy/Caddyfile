@@ -1,0 +1,171 @@
+# The public edge (Phase 8, chunk C1): Caddy, automatic HTTPS, in front of the PLATFORM and nothing else. Mounted read-only at /etc/caddy/Caddyfile by deploy/docker-compose.yml, which also gives it the
+# three variables it reads (PLATFORM_DOMAIN, ACME_EMAIL, CADDY_TRUSTED_PROXIES; the gate checks that every {$NAME} below is an environment variable of the caddy service).
+#
+# WHAT IS PUBLIC (and everything else is a 404 from this file, without asking the platform):
+#   /v1/*            the API: the job API of the signed-in user and, under /v1/admin/*, the administrator's API (the admin console is the same origin as the app; listed on its own below)
+#   /session/*       sign-in, sign-out, refresh, password, second factor
+#   /u/*             the unsubscribe endpoint every message links to (the token is in the path: see the log filter)
+#   /healthz         liveness only (a fixed JSON answer, no state): for an external uptime monitor
+#   GET and HEAD of everything else: the web app (the platform serves the built app and its own routes from the same origin: internal/webapp). Any other method on any other path is a 404 here.
+# WHAT IS NEVER PUBLIC: /readyz (it names the state of the database), /metrics (the platform's metrics listener is a port of its own, :9100, that nothing publishes and this file has no route to: the
+# only upstream below is `platform:8080`, and the gate fails on any other reverse_proxy target), and every module.
+#
+# HEADERS (Docs/security-review.md, section 8). The platform owns every security header of its own answers (internal/secheaders: Content-Security-Policy, Referrer-Policy, X-Frame-Options,
+# X-Content-Type-Options, Strict-Transport-Security when PLATFORM_HSTS is on (the default in production), Cache-Control, Cross-Origin-*, Permissions-Policy; it removes any Access-Control-*). So this file
+# adds NOTHING to an answer that comes from the platform. It sets headers only on the answers it writes ITSELF (the 404s below, through the snippet `own_answer`), each with the `?` prefix (set only when
+# the response has no such header yet) and the platform's own value where there is one. It takes one thing from the request on its way in: it hands the platform a fresh X-Request-Id, which the platform
+# believes only from an address in PLATFORM_TRUSTED_PROXIES (the whole edge network) and which ties this access log to the platform's log lines. The port-80 redirect to https is Caddy's own automatic
+# one: it has no body and carries no policy header, and HSTS on a plain-http answer is ignored by browsers by specification.
+{
+	email {$ACME_EMAIL}
+
+	# Close open connections 10 seconds after a stop is asked for (docker-compose.yml: stop_grace_period 30s is sized for this number).
+	grace_period 10s
+
+	servers {
+		# HTTP/1.1 and HTTP/2 only: HTTP/3 would publish UDP 443, and the rule of the bundle is "only 80 and 443 over TCP".
+		protocols h1 h2
+
+		# The addresses Caddy believes when they send a forwarded-for header. The default is one documentation address that no client can have, i.e. NO proxy is trusted and a client-supplied
+		# X-Forwarded-For is thrown away and replaced by the connection's own address. Set CADDY_TRUSTED_PROXIES only if another proxy (a CDN) stands in front of this Caddy, and say exactly its ranges.
+		trusted_proxies static {$CADDY_TRUSTED_PROXIES}
+
+		timeouts {
+			read_header 10s
+			read_body 2m
+			idle 2m
+		}
+	}
+}
+
+# What every route below hands the request to: the platform, on the private network. The generous response timeout is for the one slow call (creating a job from a very long list).
+(to_platform) {
+	reverse_proxy platform:8080 {
+		# a fresh id for every request, replacing whatever the client sent (the platform logs it as request_id; the access log below carries the same value)
+		header_up X-Request-Id {http.request.uuid}
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 5m
+		}
+	}
+}
+
+# An answer this file writes itself (a 404): the only place it sets a policy header. Every line is `?`-prefixed (default only) and the values are the platform's own (internal/secheaders).
+(own_answer) {
+	header {
+		?Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		?X-Frame-Options DENY
+		?Referrer-Policy no-referrer
+		?Content-Security-Policy "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		defer
+	}
+	respond 404
+}
+
+{$PLATFORM_DOMAIN} {
+	# Plain HTTP (port 80) is served by Caddy itself and only does two things: it answers the ACME HTTP-01 challenge and it redirects everything else to https (the automatic redirect; the platform never
+	# sees a plain request, and nothing is logged for one).
+	encode zstd gzip
+
+	# THE ACCESS LOG: JSON on stdout (the container's log, rotated by the logging options of docker-compose.yml), and it never holds a secret that travels in an address.
+	#   * request>uri is rewritten by ONE expression: everything after `/u/` (the unsubscribe token) is dropped, wherever the `/u/` stands (`//u/<token>` too), and so is every query string (`?` and what
+	#     follows). `/u/<token>?x=1` is logged as `/u/`, `/v1/jobs?limit=5` as `/v1/jobs`, and a path without a query is left as it is. The expression has two alternatives; Go replaces every match of
+	#     either with group 1 (`/u/` for the first, nothing for the second).
+	#   * the request headers (Cookie, Authorization, Referer, the CSRF header) and the response headers (Set-Cookie) are removed whole: the refresh token lives in a cookie.
+	#   * request_id is the id handed to the platform (X-Request-Id above): one grep of it follows a request from this log into the platform's.
+	# The platform's own log never holds a token or a query either (its access log writes /u/[token]); the smoke test of deploy/ci/smoke.sh sends a token through this door and fails if it finds it in this log.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "(/u/)[^?]*|\?.*$" "$1"
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+	log_append request_id {http.request.uuid}
+
+	header {
+		-Server
+		-Via
+		defer
+	}
+
+	@never_public path /readyz /readyz/* /metrics /metrics/*
+	@job_create {
+		method POST
+		path /v1/jobs
+	}
+	@web method GET HEAD
+
+	route {
+		handle @never_public {
+			import own_answer
+		}
+
+		# Creating a job is the one request with a large body: a list of up to 64 MiB (the platform's own cap, Docs/jobs-api.md). Every other request body is a few kilobytes (the platform's cap is 64 KiB).
+		handle @job_create {
+			request_body {
+				max_size 65MiB
+			}
+			import to_platform
+		}
+
+		# THE ADMIN API, listed on its own although it is also under /v1/*: it is the same origin as the app by design, it is the most sensitive route of the platform, and it must stay visible in this file
+		# (a reader should never have to wonder whether it is public). It adds no header: the platform answers it with no-store and its other policies. The platform itself refuses it without an
+		# administrator's token at the second step (aal2) and a live admin session; this file does not weaken that and does not rely on it.
+		handle /v1/admin/* {
+			request_body {
+				max_size 256KiB
+			}
+			import to_platform
+		}
+
+		handle /v1/* {
+			request_body {
+				max_size 256KiB
+			}
+			import to_platform
+		}
+
+		handle /session/* {
+			request_body {
+				max_size 256KiB
+			}
+			import to_platform
+		}
+
+		# The unsubscribe endpoint (internal/unsubscribe/endpoint): a recipient has no account. Its rate limit is per client address, which the platform reads from X-Forwarded-For because Caddy's address is
+		# in PLATFORM_TRUSTED_PROXIES.
+		handle /u/* {
+			request_body {
+				max_size 4KiB
+			}
+			import to_platform
+		}
+
+		handle /healthz {
+			import to_platform
+		}
+
+		# The web app: only a GET or a HEAD is ever the app's. Everything else is a 404 from here.
+		handle {
+			handle @web {
+				import to_platform
+			}
+			handle {
+				import own_answer
+			}
+		}
+	}
+}
+
+# The health check of the container itself (docker-compose.yml): a listener on the loopback of the container, never published and not reachable from another container (it is bound to 127.0.0.1).
+# It says that Caddy is serving; whether the platform behind it is ready is the platform's own check.
+:8081 {
+	bind 127.0.0.1
+	respond /healthz 200
+}

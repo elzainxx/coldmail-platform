@@ -1,0 +1,55 @@
+# The verifier node of module 1 (the part that opens port 25), for the SEPARATE host that has an open port 25 (Phase 8, chunk C1). It is NOT part of the main bundle: it never runs on the VPS that holds the
+# database logins. The image is module 1's own `verifier-node` (a forked truemail-rack running the truemail engine 3.3.1), built here from source at the commit of tools/modules.lock; this file adds
+# only what a deployment needs and the stock file of the module does not (restart policy, health check, a log limit, the address its API port is published on, the resolver rules).
+#
+#   bash tools/fetch-modules.sh --lock tools/modules.lock deploy/m1-node/.build/modules     fetch the modules at their pins (only coldmail-verify is used here)
+#   cp deploy/m1-node/.env.example deploy/m1-node/.env   and fill it in (mode 600)
+#   cd deploy/m1-node && docker compose up -d --build --wait
+#
+# THE API PORT IS PUBLISHED ON THE TUNNEL ADDRESS ONLY (NODE_TUNNEL_ADDRESS, the node's WireGuard address): a connection to the node's public address on 3000 finds nothing listening, and the firewall file
+# (node-firewall.nft) drops a packet for it that arrives on any interface but the tunnel's. The node holds no database credential and no pepper: the only secret in this file's environment is the token
+# module 1 presents (ACCESS_TOKENS). The egress firewall of the module (verifier-node/egress/verifier_egress.nft) is installed on the HOST before the first real probe: README.md, step 5.
+name: coldmail-m1-node
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  verifier-node:
+    build:
+      context: ./.build/modules/coldmail-verify/verifier-node/truemail-rack
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    # the node answers a probe in seconds and holds no state: SIGTERM, a short grace, done
+    stop_grace_period: 20s
+    logging: *logging
+    environment:
+      VERIFIER_EMAIL: ${VERIFIER_EMAIL:?set VERIFIER_EMAIL in deploy/m1-node/.env}
+      VERIFIER_DOMAIN: ${VERIFIER_DOMAIN:?set VERIFIER_DOMAIN in deploy/m1-node/.env}
+      ACCESS_TOKENS: ${ACCESS_TOKENS:?set ACCESS_TOKENS in deploy/m1-node/.env}
+      SMTP_PORT: ${SMTP_PORT:-25}
+      RACK_ENV: production
+    ports:
+      - "${NODE_TUNNEL_ADDRESS:?set NODE_TUNNEL_ADDRESS in deploy/m1-node/.env}:3000:3000"
+    # THE RESOLVER RULES of the audit (module 1's install guide, "a clean resolver"): real name servers, NO search or domain line, no ndots above 1. `dns_search: .` is how Docker is told to write no
+    # search line; the container's host name is the container id, which has no dot.
+    dns: ${NODE_DNS:?set NODE_DNS in deploy/m1-node/.env}
+    dns_search: .
+    dns_opt:
+      - ndots:1
+    # the image has no curl or wget: the engine's own Ruby asks the stock /healthcheck route (it answers 200 and needs no token)
+    healthcheck:
+      test: ["CMD", "ruby", "-rnet/http", "-e", "exit(Net::HTTP.get_response(URI('http://127.0.0.1:3000/healthcheck')).code == '200' ? 0 : 1)"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+      start_period: 30s

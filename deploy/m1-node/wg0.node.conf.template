@@ -1,0 +1,22 @@
+# WireGuard, the NODE side (the separate host with the open port 25: module 1's verifier node lives here). Install as /etc/wireguard/wg0.conf, mode 600, after replacing every <placeholder>:
+#   install -m 600 /dev/null /etc/wireguard/wg0.conf     then write this file's text into it
+#   systemctl enable --now wg-quick@wg0
+# The private key is made on this host (`umask 077; wg genkey | tee private.key | wg pubkey > public.key`) and never leaves it; the template holds none. Use the same two tunnel addresses as the VPS
+# side's file (they are documentation addresses here: use two unused private addresses of your own). Docs: deploy/m1-node/README.md.
+#
+# What the file says, line by line:
+#   * Address is ONE address with a /32: the tunnel is not a network, only two hosts. This is the address module 1's M1_NODE_BASE_URL names (http://<this address>:3000) and the one the node's API port
+#     is published on, so the API is reachable only through the tunnel.
+#   * ListenPort is the one UDP port of this host that the internet may reach, and only from the VPS's public address (the firewall file says so). Nothing else listens on a public address.
+#   * AllowedIPs is the peer's own /32 and nothing else: this host accepts from the tunnel only packets whose source is the VPS's tunnel address, and sends into the tunnel only to it. Never 0.0.0.0/0:
+#     the node's own mail must leave through its own public address (that address is what the verifier domain's A and PTR records name).
+#   * PersistentKeepalive keeps the path open from this side too.
+[Interface]
+Address = 192.0.2.2/32
+ListenPort = 51820
+PrivateKey = <NODE_PRIVATE_KEY>
+
+[Peer]
+PublicKey = <CONTROL_PUBLIC_KEY>
+AllowedIPs = 192.0.2.1/32
+PersistentKeepalive = 25

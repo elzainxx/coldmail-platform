@@ -1,0 +1,21 @@
+# WireGuard, the VPS side (the host that runs the compose bundle: module 1's control plane lives here). Install as /etc/wireguard/wg0.conf, mode 600, after replacing every <placeholder>:
+#   install -m 600 /dev/null /etc/wireguard/wg0.conf     then write this file's text into it
+#   systemctl enable --now wg-quick@wg0
+# Make the two key pairs with `wg genkey | tee private.key | wg pubkey > public.key` (umask 077), one pair on each host. The PRIVATE key never leaves its host and is never committed: this file is a
+# template and holds none. The tunnel addresses below are documentation addresses (192.0.2.0/24): pick two unused private addresses of your own (for example from 10.0.0.0/8) and use the same two
+# on both sides. Docs: deploy/m1-node/README.md.
+#
+# What the file says, line by line:
+#   * Address is ONE address with a /32: the tunnel is not a network, only two hosts.
+#   * AllowedIPs is the peer's own /32 and nothing else: this host sends only the node's tunnel address into the tunnel, and accepts from the tunnel only packets whose source is that address.
+#     Never 0.0.0.0/0 (that would send all of this host's traffic to the node) and never a range.
+#   * PersistentKeepalive keeps the connection mapped through a NAT or a stateful firewall; this side dials out, the node side listens.
+[Interface]
+Address = 192.0.2.1/32
+PrivateKey = <CONTROL_PRIVATE_KEY>
+
+[Peer]
+PublicKey = <NODE_PUBLIC_KEY>
+Endpoint = <NODE_PUBLIC_HOST_NAME>:51820
+AllowedIPs = 192.0.2.2/32
+PersistentKeepalive = 25
