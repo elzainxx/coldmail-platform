@@ -80,10 +80,20 @@ if [ -z "$(envval DB_MIGRATE_PASSWORD)" ]; then
   export DB_MIGRATE_PASSWORD
 fi
 
+STEP_OUT="$(mktemp)" || die "could not make a temporary file"
+trap 'rm -f "$STEP_OUT"' EXIT
+# Every step's output is kept and shown by the step itself: the last 3 lines when it passed (so one log says what each step ended with), the last 40 and its exit status when it failed (so one log
+# says why). None of the steps prints a secret: the migrators print versions and counts, psql prints what the scripts echo.
 step() {  # <number> <what> <compose run arguments...>
-  local n="$1" what="$2"; shift 2
+  local n="$1" what="$2" rc=0; shift 2
   say "== step $n: $what"
-  docker compose --profile setup run --rm -T "$@" || die "step $n ($what) failed: read its message above, fix the cause and run this again (every step can be repeated)"
+  docker compose --profile setup run --rm -T "$@" > "$STEP_OUT" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    say "   step $n FAILED (exit status $rc); the last lines of what it printed:"
+    tail -n 40 "$STEP_OUT" | tr -d '\r' | sed 's/^/      | /'
+    die "step $n ($what) failed: the lines above are its own message; fix the cause and run this again (every step can be repeated)"
+  fi
+  tail -n 3 "$STEP_OUT" | tr -d '\r' | sed 's/^/      | /'
 }
 PSQL=(setup-psql -v ON_ERROR_STOP=1)
 if [ "$MODE" = all ]; then
@@ -100,10 +110,16 @@ step 7 "module 3's migrations and the password of send_byo_app" setup-m3
 if [ "$MODE" = all ]; then
   step 8 "the two workers' rows" "${PSQL[@]}" -f /deploy-sql/seed-workers.sql
 fi
-say "== the platform's migration status (every version applied, none PENDING)"
-status_out="$(docker compose --profile setup run --rm -T setup-platform status)" || die "could not read the platform's migration status"
-printf '%s\n' "$status_out"
-if printf '%s\n' "$status_out" | grep -q PENDING; then die "a migration of the platform is still PENDING"; fi
+say "== the platform's migration status (every version must read applied)"
+rc=0; docker compose --profile setup run --rm -T setup-platform status > "$STEP_OUT" 2>&1 || rc=$?
+tr -d '\r' < "$STEP_OUT" | sed 's/^/      | /'
+[ "$rc" -eq 0 ] || die "could not read the platform's migration status (exit status $rc; its output is above)"
+# the migrator ends its status with `summary: <n> applied, <m> pending`; a version that is not applied is a row that ends in the word in capitals
+summary="$(tr -d '\r' < "$STEP_OUT" | sed -n 's/^summary: \([0-9][0-9]*\) applied, \([0-9][0-9]*\) pending$/\1 \2/p' | tail -n 1)"
+[ -n "$summary" ] || die "the migrator's status ended with no 'summary: <n> applied, <m> pending' line (its output is above): the check would read nothing"
+[ "${summary#* }" = 0 ] || die "${summary#* } migration(s) of the platform are still not applied after the steps (the rows above say which)"
+[ "${summary%% *}" -ge 1 ] || die "the platform's status says no migration is applied"
+say "   ${summary%% *} platform migration(s) applied, none pending"
 say "== the database steps are done."
 if [ "$MODE" = all ]; then
   say "next: the first administrator (docker compose --profile setup run --rm setup-platform create-first-admin --auth-user-id <login id> --display-name \"<name>\"), then docker compose up -d --no-build --wait"

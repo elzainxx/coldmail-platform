@@ -131,7 +131,7 @@ say "   deploy/.env ready (mode 600); the bundle and the override read"
 # ── what the cloud provides ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 step "the database, the sign-in service and the mail sink (deploy/ci/docker-compose.ci.yml)"
 psql_su() { dc exec -T postgres psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -tAc "$1"; }
-dc build sink >/dev/null || fail "could not build the sink"
+dc build sink > "$RUN/build-sink.log" 2>&1 || { tail -30 "$RUN/build-sink.log" | sed 's/^/build sink | /'; fail "could not build the sink"; }
 dc up -d --wait --wait-timeout 300 postgres || fail "the database did not become healthy"
 printf '%s\n' '\getenv pw CI_GOTRUE_DB_PASSWORD' "ALTER ROLE supabase_auth_admin PASSWORD :'pw';" | dc exec -T -e CI_GOTRUE_DB_PASSWORD postgres psql -X -q -U supabase_admin -d postgres -v ON_ERROR_STOP=1 >/dev/null \
   || fail "could not give the sign-in service's database role its password"
@@ -140,9 +140,12 @@ say "   postgres, gotrue and sink are healthy; nothing of the three publishes a 
 
 step "deploy/setup.sh (the real one): every database step, in order"
 bash "$DEPLOY/setup.sh" --check
-bash "$DEPLOY/setup.sh" > "$RUN/setup.log" 2>&1 || { sed 's/^/setup | /' "$RUN/setup.log" | tail -40; fail "setup.sh failed"; }
-grep -E '^== (step|the platform|the database)' "$RUN/setup.log" | sed 's/^/   /'
-grep -q PENDING "$RUN/setup.log" && fail "a migration of the platform is still PENDING after setup.sh"
+bash "$DEPLOY/setup.sh" > "$RUN/setup.log" 2>&1 || { sed 's/^/setup | /' "$RUN/setup.log" | tail -80; fail "setup.sh failed (its own step output is above)"; }
+# setup.sh prints, for every step, its header and the last lines it ended with, and the platform's whole status: all of it is shown, so that one log says what every step did
+tr -d '\r' < "$RUN/setup.log" | sed 's/^/   | /'
+# the platform's status ends `summary: <n> applied, <m> pending`; setup.sh turns it into one line (this script must not grep the word PENDING: setup.sh's own header says it)
+grep -qE '^   [0-9]+ platform migration\(s\) applied, none pending$' "$RUN/setup.log" || fail "setup.sh did not end with its line '<n> platform migration(s) applied, none pending' (the log above says what it did print)"
+if tr -d '\r' < "$RUN/setup.log" | grep -qE 'summary: [0-9]+ applied, [1-9][0-9]* pending$'; then fail "the platform's status reports migrations that are not applied (the summary line above)"; fi
 
 # users of the sign-in service, made through its admin API (the service-role key is the one the platform holds for invitations)
 gt_create() {  # <email> <password variable name> -> prints the new user's id
