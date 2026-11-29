@@ -16,7 +16,7 @@ Everything needed to run the platform and its three modules on ONE Linux VPS, bu
 | `tools/` | the recipe of module 2's token tool, used by `init-secrets.sh` |
 | `backup/` | the daily encrypted dump, the key bundle, the restore, the retention and their selftests: [`backup/README.md`](backup/README.md) |
 | `m1-node/` | the bundle of the SEPARATE port-25 host that module 1's verifier node runs on, and the WireGuard tunnel to it: [`m1-node/README.md`](m1-node/README.md) |
-| `ci/` | what the `deploy` workflow adds to the bundle to bring it up from nothing on a runner: the services the cloud provides (Postgres, the sign-in service, a mail sink) and `smoke.sh` |
+| `ci/` | what the `deploy` workflow adds to the bundle to bring it up from nothing on a runner: the services the cloud provides (Postgres, the sign-in service, a mail sink), `smoke.sh`, and for the `install` workflow the owner's stand-in (`install-owner.sh`) and the end-state check (`installed.sh`) |
 
 Generated on the host and never committed (`.gitignore`): `.env`, `secrets/`, `.build/`.
 
@@ -26,21 +26,61 @@ A Linux VPS with Docker and the Compose plugin version 2, a synchronised clock, 
 
 ## The order of the first start
 
-Run everything from the checkout, at a release tag, not at a branch.
+Run everything from the checkout, at a release tag, not at a branch. **Every command below is a marked step** (the info string `bash install-step`, the convention at the top of [`Docs/install.md`](../Docs/install.md)): `scripts/doc-steps.sh` extracts the blocks from this page, in the order of their numbers, and the `install` workflow runs them on a fresh runner (see "How CI proves the bundle"). A block with `ci=skip` is one a runner cannot do, and the workflow lists it as NOT RUN with its reason.
 
-```
-BUILD_NO_CACHE=1 bash deploy/build.sh        # 1. every image, from source, at the pinned commits
-bash deploy/init-secrets.sh                  # 2. deploy/.env and deploy/secrets/ (once)
-#    back up NOW, off this machine: deploy/secrets/m2/kms-master.key, deploy/secrets/m3/kms-master.key, M1_PEPPER
-#    edit deploy/.env: what only you know (the lines init-secrets.sh lists as still empty)
-bash deploy/setup.sh --check                 # 3. says which required line is missing; changes nothing
-bash deploy/setup.sh                         # 4. the database steps (asks for the migrating password)
-cd deploy
-docker compose --profile setup run --rm setup-platform create-first-admin --auth-user-id <login id> --display-name "<name>"
-docker compose up -d --no-build --wait       # 5. start, in order: modules, platform, Caddy
-```
+1. **Build every image**, from source, at the pinned commits:
 
-Then remove `DB_MIGRATE_PASSWORD` from `deploy/.env` (nothing at runtime reads it), export the key bundle and schedule the backup. `Docs/runbook.md` section 2 is this list with the reasons and what you should see.
+   ```bash install-step id=build order=1
+   BUILD_NO_CACHE=1 bash deploy/build.sh
+   ```
+
+2. **Make `deploy/.env` and `deploy/secrets/`** (once; it refuses to run twice):
+
+   ```bash install-step id=secrets order=2
+   bash deploy/init-secrets.sh
+   ```
+
+   Back up **now**, off this machine: `deploy/secrets/m2/kms-master.key`, `deploy/secrets/m3/kms-master.key` and `M1_PEPPER` of `deploy/.env`.
+
+3. **Fill in what only you know**: the lines `init-secrets.sh` listed as still empty (the domain, the Supabase address, keys and issuer, the migrating password: `Docs/runbook.md` section 2.4 has the list).
+
+   ```bash install-step id=edit-env order=3 ci=skip reason="the owner's own values (the domain, the Supabase project's address, keys and issuer, the migrating password): the install workflow fills the same lines with deploy/ci/install-owner.sh, printed as the owner's role"
+   ${EDITOR:-vi} deploy/.env
+   ```
+
+4. **Check it**: this says which required line is missing, and changes nothing.
+
+   ```bash install-step id=check order=4
+   bash deploy/setup.sh --check
+   ```
+
+5. **The database steps**, in the one order that works (it asks for the migrating password when `DB_MIGRATE_PASSWORD` is neither in your shell nor in `deploy/.env`):
+
+   ```bash install-step id=setup order=5
+   bash deploy/setup.sh
+   ```
+
+6. **The first administrator.** Make the person's login in the Supabase dashboard (Authentication, Users), put its id in `AUTH_USER_ID` and the display name in `ADMIN_NAME` in your shell, then run the command. It prints **one enrolment code, once**: copy it from the terminal (`Docs/install.md`, "The first administrator"). `-T` keeps compose from asking for a terminal, so the step also runs where there is none.
+
+   ```bash install-step id=first-admin order=6 output=hidden
+   cd deploy
+   docker compose --profile setup run --rm -T setup-platform create-first-admin --auth-user-id "${AUTH_USER_ID}" --display-name "${ADMIN_NAME}"
+   ```
+
+7. **Start**, in order: the modules, then the platform, then Caddy:
+
+   ```bash install-step id=start order=7
+   cd deploy
+   docker compose up -d --no-build --wait
+   ```
+
+8. **Take the migrating password out of `deploy/.env`** (nothing at runtime reads it; give it to `setup.sh` in the shell when you need it again):
+
+   ```bash install-step id=drop-migrate-password order=8
+   sed -i '/^DB_MIGRATE_PASSWORD=/d' deploy/.env
+   ```
+
+Then export the key bundle and schedule the backup ([`backup/README.md`](backup/README.md)). `Docs/runbook.md` section 2 is this list with the reasons and what you should see.
 
 **What compose refuses without.** `docker compose` stops at once, naming the variable, when a required one is empty: the domain, the certificate contact, the edge subnet, the database host, every password, key, token and hash the services need, the Supabase address, public key and issuer. The platform itself refuses to start in production without a token issuer, a source of token keys (`PLATFORM_JWKS_URL` or `PLATFORM_JWT_SECRET`: one of the two, which `setup.sh --check` tests because a compose file cannot say "one of two"), its public address and the address of its proxy, and with the rate limiter off.
 
@@ -84,7 +124,14 @@ The platform sends every security header of its own answers. The Caddyfile adds 
 
 ## The backup marker
 
-The platform reports the age of the last good backup (`coldmail_backup_last_success_age_seconds`) by reading the marker `last_success` that [`backup/dump.sh`](backup/dump.sh) writes. The compose file mounts the backup directory (`BACKUP_DIR`, default `/var/backups/coldmail`) read-only at `/backup`. Two details: the directory must exist before the first start (Docker would create it owned by root), and `dump.sh` makes it mode 700 while the platform runs as the user with id **10003**. Make them meet by giving the backup user that id: `useradd --system --uid 10003 coldmail-backup`, and `chown coldmail-backup /var/backups/coldmail`. Until they meet the metric says `coldmail_backup_marker_present 0`, never a made-up age.
+The platform reports the age of the last good backup (`coldmail_backup_last_success_age_seconds`) by reading the marker `last_success` that [`backup/dump.sh`](backup/dump.sh) writes. The compose file mounts the backup directory (`BACKUP_DIR`, default `/var/backups/coldmail`) read-only at `/backup`. Two details: the directory must exist before the first start (Docker would create it owned by root), and `dump.sh` makes it mode 700 while the platform runs as the user with id **10003**. Make them meet by giving the backup user that id and the directory to it (with the directory of `BACKUP_DIR` if you changed it):
+
+```bash install-step id=backup-user order=9 ci=skip reason="makes a system user and changes the owner of a directory on the owner's own host (it needs root and a real backup directory); a runner is not that host"
+sudo useradd --system --uid 10003 coldmail-backup
+sudo chown coldmail-backup /var/backups/coldmail
+```
+
+Until they meet the metric says `coldmail_backup_marker_present 0`, never a made-up age.
 
 ## What must be backed up, off this machine
 
@@ -94,18 +141,22 @@ The platform reports the age of the last good backup (`coldmail_backup_last_succ
 
 An upgrade is a rebuild at the new lock and a start:
 
-```
-git fetch --tags && git checkout <new release tag>
+```bash install-step id=upgrade order=10 ci=skip reason="an upgrade of a running installation: it needs a newer release tag and the real backup environment (/etc/coldmail/backup.env); a fresh runner has neither (the deploy workflow brings up the first start, not an upgrade)"
+git fetch --tags && git checkout "${NEW_RELEASE_TAG}"
 bash deploy/backup/dump.sh                         # a fresh dump first (with /etc/coldmail/backup.env loaded)
 BUILD_NO_CACHE=1 bash deploy/build.sh
 bash deploy/setup.sh --upgrade                     # the migrations, in the required order
 cd deploy && docker compose up -d --no-build --wait
 ```
 
+(`NEW_RELEASE_TAG` is the tag you are upgrading to.)
+
 Compose recreates only the services whose image or settings changed. `deploy/.build/build-info.txt` lists the commits and image ids to compare with `docker compose images`. **A rollback** is the same with the previous tag: check it out, rebuild, `docker compose up -d --no-build --wait`. Images are tagged with their commit, so the previous release's images stay on the host until you remove them (remove only older ones). The database is forward-only: a migration is never undone by a rollback, and the previous code runs on the newer schema only if that release says so. A release that cannot run on the old schema says so in its notes; the way back then is a restore ([`Docs/backup-restore.md`](../Docs/backup-restore.md)). The full procedure, with what you should see at each step, is [`Docs/runbook.md`](../Docs/runbook.md) section 3.
 
 ## How CI proves the bundle
 
 The workflow [`deploy.yml`](../.github/workflows/deploy.yml) builds every image from source with no cache, brings the bundle up from nothing with the files of [`ci/`](ci/) added (a Postgres and a sign-in service standing in for Supabase, a mail sink standing in for the internet), and runs [`ci/smoke.sh`](ci/smoke.sh) through the public door only: sign-in, a verification job, a send job whose message arrives with a working unsubscribe link, the unsubscribe followed and the suppression seen, and from outside that no module port answers and only 80 and 443 are published. The gate `check-deploy-bundle` reads the files themselves on every push.
+
+That workflow calls the scripts directly; it does not prove that **this page** is right. The workflow [`install.yml`](../.github/workflows/install.yml) does: on a fresh runner it **extracts the marked steps of this page and of [`Docs/install.md`](../Docs/install.md) with `scripts/doc-steps.sh` and runs them as written** (this page's steps 1 and 2, then the owner's own values, which a stand-in of the owner's accounts supplies and the workflow prints as such, then steps 4 to 8), asserts the end state with [`ci/installed.sh`](ci/installed.sh) and prints the steps marked `ci=skip` as NOT RUN with their reasons. The gate `check-doc-steps` reads the marked blocks on every push (they parse, their order follows the page, and every script, file and migrator command they name exists).
 
 **What CI cannot prove**: a real Let's Encrypt certificate (the runner serves a certificate of its own), a real Supabase project, a real port-25 host, and a real mailbox. Those are the owner's first start and the checklist.

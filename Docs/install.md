@@ -1,6 +1,8 @@
 # Installing the platform on Supabase
 
-This is the install procedure, in the order it must be run. Every command below is the command CI runs against the digest-pinned `supabase/postgres` image (the `harness` workflow runs steps 2–4 as a real install does; `scripts/check-install-doc.sh` fails when this document names a file, command or setting that no longer exists). What CI does **not** run is stated at the end ("Not checked").
+This is the install procedure, in the order it must be run. Every command below is the command CI runs against the digest-pinned `supabase/postgres` image (the `harness` workflow runs steps 2–4 as a real install does, and the `install` workflow follows this document on a fresh runner with the commands extracted from it; `scripts/check-install-doc.sh` fails when this document names a file, command or setting that no longer exists). What CI does **not** run is stated at the end ("Not checked").
+
+**The commands in this document are marked steps.** A fenced block whose info string is `bash install-step id=<name> order=<n>` is a step: `scripts/doc-steps.sh` extracts those blocks and the `install` workflow runs them, in the order of their numbers, on a fresh runner, which is why a marked block writes what the job supplies as `${NAME}` (an angle-bracket placeholder is refused by the extractor) and why it is a command you can run from the repository root. A block marked `ci=skip reason="..."` is one a runner cannot do (the workflow prints it as NOT RUN with its reason), `output=hidden` keeps a step that prints a secret off the CI log, and the owner's dashboard clicks are prose and stay unmarked (`scripts/check-doc-steps.sh` is the gate that reads the marked blocks).
 
 The platform and the three modules share one Supabase Postgres database, each in its own schema: `platform` (the platform), `verify` (module 1), `send_managed` (module 2), `send_byo` (module 3), plus the platform's two tables in `public` (`users`, `job_items`) that modules 2 and 3 read.
 
@@ -8,12 +10,30 @@ The platform and the three modules share one Supabase Postgres database, each in
 
 Create the project and note the **database** connection string of the migrating role `postgres` (not a superuser on Supabase: that is why the steps below exist). Keep Supabase Auth's email + password sign-in on and **public sign-up off** (locked decision: users are created by an admin). The `auth.users` table must exist: `platform_0001` refuses to run without it.
 
+## Before step 2 — the tools, and what your shell holds
+
+The steps below run from the repository root, on a machine that can reach the database, with `psql` (PostgreSQL 15 or later: the files read passwords with `\getenv`), Docker with the Compose plugin version 2 and `openssl`. **The images** are built from source, at the commits of `tools/modules.lock`, by `deploy/build.sh`, the first step of the production bundle ([`deploy/README.md`](../deploy/README.md)); they hold the platform's migrator and the one-shot migrators of the three modules, so no Go or Node toolchain is needed here.
+
+```bash install-step id=build-images order=1 ci=skip reason="the images are built once per job, by step 1 of deploy/README.md, which the install workflow runs first (this is the same command; building twice would take the job twice as long); the next step fails at once when they are not there"
+bash deploy/build.sh
+```
+
+The platform's migrator is a static program inside the platform image: take it out once, into `bin/` (which git ignores), and run it from there.
+
+```bash install-step id=tools-migrator order=2
+mkdir -p bin
+docker run --rm --entrypoint cat coldmail-platform /usr/local/bin/platform-migrate > bin/platform-migrate
+chmod +x bin/platform-migrate
+```
+
+**What your shell holds.** Every marked step below reads these as `${NAME}`: set them in your shell, never in a file that is committed. `MIGRATE_DATABASE_URL` is the connection string of the migrating role `postgres` (a direct or session-mode connection, as [`migrator-reference.md`](migrator-reference.md) says). `PLATFORM_APP_PASSWORD` and `M1_APP_PASSWORD` are the passwords you choose for the runtime logins `platform_app` and `verify_app`. `DB_MIGRATE_PASSWORD` is the migrating password again, for the one-shot migrators of the modules: they read it from your shell, or from `deploy/.env` while it is still there (the README's last step takes it out), and they read the database's address, user suffix, mode and the passwords of modules 2 and 3 (`M2_APP_PASSWORD`, `M3_APP_PASSWORD`) from `deploy/.env`, which `deploy/README.md` steps 1 to 3 make (without the bundle, run each module's own migrator, which is the same program, as its install notes say). `AUTH_USER_ID` and `ADMIN_NAME` are the first administrator's login id and display name (Step 4).
+
 ## Step 2 — required role provisioning (`db/install/preprovision.sql`)
 
 Run once, as `postgres`, **before any module migrates**:
 
-```
-psql "$MIGRATE_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/install/preprovision.sql
+```bash install-step id=provision order=3
+psql "${MIGRATE_DATABASE_URL}" -v ON_ERROR_STOP=1 -f db/install/preprovision.sql
 ```
 
 Why: on PostgreSQL 16 and later the creator of a role holds only `ADMIN OPTION` on it, with neither `SET` nor `INHERIT`, so `postgres` cannot create objects as the owner roles of modules 2 and 3 and their own migrations stop with `42501` (measured on every run by the `supabase` workflow's BASELINE leg: exactly eight statements fail without this step, and none with it). The file creates `send_managed_owner` and `send_byo_owner` if missing and grants both to `postgres` `WITH INHERIT TRUE, SET TRUE`. It is idempotent and changes no module.
@@ -21,15 +41,43 @@ Why: on PostgreSQL 16 and later the creator of a role holds only `ADMIN OPTION` 
 ## Step 3 — migrations, in this order, all as `postgres`
 
 1. **Platform**: `platform-migrate up-and-set-password` (`PLATFORM_MIGRATE_DATABASE_URL`, `PLATFORM_MIGRATIONS_DIR=db/migrations`, `PLATFORM_APP_PASSWORD`); see [`migrator-reference.md`](migrator-reference.md). It creates `public.users` and `public.job_items` before any module needs them.
-2. **Module 1**: its migrations, then the runtime password out of band (`ALTER ROLE verify_app PASSWORD …`), per the module's own install notes. Then run **step 3b** below (it needs module 1's schema and nothing of modules 2 and 3, so it may run before or after their migrations).
-3. **Module 2** and **module 3**: each module's own migrator (`up-and-set-password`), with its own `MIGRATE_DATABASE_URL`. Their pre-flight (`check_platform_tables.sql`) passes only after step 3.1.
+
+   ```bash install-step id=platform-migrate order=4
+   PLATFORM_MIGRATE_DATABASE_URL="${MIGRATE_DATABASE_URL}" \
+   PLATFORM_MIGRATIONS_DIR=db/migrations \
+   PLATFORM_APP_PASSWORD="${PLATFORM_APP_PASSWORD}" \
+   bin/platform-migrate up-and-set-password
+   ```
+
+2. **Module 1**: its migrations (its own migrator, the one-shot step `setup-m1` of the bundle, built from its pinned commit), then the runtime password out of band (`ALTER ROLE verify_app PASSWORD …`, which `deploy/sql/m1-set-password.sql` does without putting the password on a command line: `psql` reads it from its environment). Then run **step 3b** below (it needs module 1's schema and nothing of modules 2 and 3, so it may run before or after their migrations). `-T` keeps compose from asking for a terminal, so these steps also run where there is none.
+
+   ```bash install-step id=m1-migrate order=5
+   cd deploy
+   docker compose --profile setup run --rm -T setup-m1
+   ```
+
+   ```bash install-step id=m1-password order=6
+   M1_APP_PASSWORD="${M1_APP_PASSWORD}" psql "${MIGRATE_DATABASE_URL}" -v ON_ERROR_STOP=1 -f deploy/sql/m1-set-password.sql
+   ```
+
+3. **Module 2** and **module 3**: each module's own migrator (`up-and-set-password`: the one-shot steps `setup-m2` and `setup-m3` of the bundle), with its own `MIGRATE_DATABASE_URL`. Their pre-flight (`check_platform_tables.sql`) passes only after step 3.1.
+
+   ```bash install-step id=m2-migrate order=7
+   cd deploy
+   docker compose --profile setup run --rm -T setup-m2
+   ```
+
+   ```bash install-step id=m3-migrate order=8
+   cd deploy
+   docker compose --profile setup run --rm -T setup-m3
+   ```
 
 ## Step 3b — after module 1's migrations: `db/install/postmodule1.sql`
 
 Run once, as `postgres`, **after module 1's migrations** (step 3.2), and before the platform serves a module 1 job:
 
-```
-psql "$MIGRATE_DATABASE_URL" -v ON_ERROR_STOP=1 -f db/install/postmodule1.sql
+```bash install-step id=postmodule1 order=9
+psql "${MIGRATE_DATABASE_URL}" -v ON_ERROR_STOP=1 -f db/install/postmodule1.sql
 ```
 
 The file creates **two** functions, for two different reasons, both with the same shape of door (a `SECURITY DEFINER` function owned by module 1's `verify_admin`, `search_path` pinned, executable by `platform_app` and nobody else): **`platform.provision_m1_caller`** registers a user's module 1 key (function 1, just below), and **`platform.m1_nodes()`** is the admin console's read-only view of module 1's nodes (function 2, after the threat model).
@@ -48,10 +96,11 @@ CI runs this step exactly as an install does: the harness (stage 4) runs it as `
 
 ## Step 4 — the first admin
 
-An admin is a Supabase login with a row in `platform.admins`, **and, since Phase 8, an authenticator the platform itself enrolled with a one-time code**. Create the login first (Supabase dashboard → Authentication → Users: give it an email and a password), then:
+An admin is a Supabase login with a row in `platform.admins`, **and, since Phase 8, an authenticator the platform itself enrolled with a one-time code**. Create the login first (Supabase dashboard → Authentication → Users: give it an email and a password), put its id in `AUTH_USER_ID` and the person's name in `ADMIN_NAME` in your shell, then run the command (its output is the one-time code of the next section: the `install` workflow hides it):
 
-```
-platform-migrate create-first-admin --auth-user-id <the login's id> --display-name "<name>"
+```bash install-step id=first-admin order=10 output=hidden
+PLATFORM_MIGRATE_DATABASE_URL="${MIGRATE_DATABASE_URL}" \
+bin/platform-migrate create-first-admin --auth-user-id "${AUTH_USER_ID}" --display-name "${ADMIN_NAME}"
 ```
 
 It creates the `public.users` row, the `platform.admins` row **and the administrator's first one-time enrolment code** in one transaction, as the privileged migrating identity, and **refuses when any admin already exists** (an administrator makes the others, in the admin console: `POST /v1/admin/admins`, which gives the new administrator their own code). It refuses an unknown login, a blank name and the all-zero system user, and it refuses a login whose platform user already exists and is **inactive** (reactivate that user first, or use a different login; the command never reactivates anyone).
@@ -119,10 +168,14 @@ Module 1 has an operator API of its own (its `Docs/operator-api.md`): the admin 
 
 1. **Make the key and its hash**, on a machine you trust, once per environment (never reuse a key between a test deployment and production):
 
-   ```
+   ```bash install-step id=operator-key order=11
    KEY="$(openssl rand -hex 32)"
    HASH="$(printf %s "$KEY" | sha256sum | cut -d' ' -f1)"
+   printf 'the hash for module 1 (TM_OPERATOR_KEY_HASHES): %s\n' "$HASH"
+   printf 'the key for the platform (PLATFORM_M1_OPERATOR_KEY) is %s characters, held in KEY and not printed\n' "${#KEY}"
    ```
+
+   The two variables live in your shell only for as long as you need them: print the key once with `printf '%s\n' "$KEY"` when you set the platform's variable (step 3), and close the shell.
 
 2. **Give module 1 the hash**: set `TM_OPERATOR_KEY_HASHES=<HASH>` in module 1's environment and restart it. A comma-separated list of up to four hashes is allowed; an entry that is not 64 hexadecimal characters stops module 1 at start, naming the entry's position and never its text. Module 1 mounts the operator API **only** when this variable names at least one hash **and** its database is open; otherwise every `/v1/admin/` path of module 1 answers its ordinary not-found, byte for byte what any unknown path answers (it does not say that an operator API exists). The operator key authenticates nothing but that subtree: a caller's key or module 1's front-door token is refused there, the operator key is refused on every caller route, and module 1 refuses to start if its front-door token and an operator hash are the same string.
 3. **Give the platform the key**: set `PLATFORM_M1_OPERATOR_KEY=<KEY>` (and `PLATFORM_M1_URL`, module 1's control address) in the platform's environment and restart it. It is a secret of the platform's server alone: it is never sent to a browser, never printed or logged, and appears in no response and in no audit row (a canary test scans for it).
@@ -266,3 +319,5 @@ Turn on point-in-time recovery in the Supabase project, schedule the daily encry
 ## Not checked
 
 CI does not run GoTrue (no login is ever performed), the pooler (Supavisor), PostgREST or a hosted project's own grants and extensions, so step 1 and step 5 are verified by the owner, not by a runner; the `supabase` workflow measures migrations only, statement by statement, and the `harness` workflow measures the running stack on the same image. The leader election is exercised by two platform instances and by killing one, not under a network partition and not behind a transaction-mode pooler. Step 3b is exercised on the pinned image as `postgres`, not on a hosted project whose `postgres` role, role memberships (who created `verify_admin`) or default privileges differ: if `verify_admin` was created by another identity than the one running the file, the file stops at its membership grant with a message that says so.
+
+**What the `install` workflow follows, and what it does not.** It runs every marked step of this document, in order, on a second fresh database of the stand-in Postgres and sign-in service of `deploy/ci/docker-compose.ci.yml` (a stand-in of the owner's Supabase project, made by `deploy/ci/install-owner.sh`, which the workflow prints as the owner's role: it is the only command it runs that is not extracted from a document), then asserts the end state with `deploy/ci/installed.sh` (every migration applied, the three modules' schemas, the two functions of step 3b, the four logins, one administrator with one unused enrolment code and no live code in any log). It does **not** run, and prints as NOT RUN with the reason: the image build of the tools section (the workflow builds once, in `deploy/README.md` step 1, and this document's steps use those images), Step 1 and Step 5 (the owner's dashboard), the settings of the dashboard (the access-token lifetime), and the recovery SQL of Step 4 (the harness runs it, `tests/harness/admin_enrol_recovery_test.go`).

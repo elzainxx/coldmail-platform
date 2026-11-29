@@ -1,0 +1,165 @@
+# A clean install, reproduced from the DOCUMENTS alone (Phase 8, chunk C3; Docs/phase-8-spec.md). The `deploy` workflow brings the production bundle up and smoke-tests it, but it calls the scripts directly:
+# it cannot tell whether the documents are right. This one follows the two documents themselves, on a fresh runner that has a checkout and Docker (and the `psql` client the document names), with the commands
+# EXTRACTED FROM THE DOCUMENTS by scripts/doc-steps.sh, so that a document cannot say one thing while CI does another:
+#
+#   PART 1  deploy/README.md, "The order of the first start": build, secrets, [the owner fills in what only the owner knows], check, setup, the first administrator, start, drop the migrating password.
+#   PART 2  Docs/install.md, on a SECOND fresh database (the first administrator can be made once per database, so each document gets its own): the tools, the provisioning file, the platform's migrations,
+#           module 1's, the step after module 1, modules 2 and 3, the first administrator, the operator key.
+#   After each part the END STATE is asserted by deploy/ci/installed.sh (migrations applied, the schemas, the administrator, no live enrolment code in any log, and for the bundle the edge, the health of
+#   every service and the one published port pair). Every step a document marks `ci=skip` is printed as NOT RUN with its reason, so the steps only the owner can do stay visible.
+#
+# THE ONLY COMMANDS NOT EXTRACTED FROM A DOCUMENT are the two steps named OWNER'S ROLE (deploy/ci/install-owner.sh): they stand in for the owner's Supabase project, its sign-in service and the values the
+# owner types into deploy/.env, and are printed as such. Part 2 follows Part 1 because the document's module steps use the images that README step 1 builds (building twice would take twice as long).
+#
+# NOT PROVED HERE (the end of every run says so): a real Supabase project and its dashboard settings, a real certificate authority, an administrator's second factor and the module health behind it, a job
+# through the public door (the deploy workflow does that), module 3's worker traffic, the verifier node, the backup scripts, an upgrade. Docker is down on the owner's machine: this workflow, on a GitHub
+# runner, is the only evidence.
+#
+# WHEN IT RUNS (~35 to 50 minutes): on dispatch, on a `phase-*` tag push (a tag push ignores path filters, so tagging a head puts a run on that exact SHA) and on a push that touches this file, the install
+# document, the bundle, the two scripts that extract and check the steps, the SQL the document runs, or one of the files the build reads from elsewhere. A newer run on the same ref cancels the older one.
+# No pull request starts it (it reads the optional deploy keys of the module repositories).
+name: install
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'phase-*'
+    paths:
+      - 'Docs/install.md'
+      - 'deploy/**'
+      - 'scripts/doc-steps*.sh'
+      - 'scripts/check-doc-steps.sh'
+      - 'db/install/**'
+      - '.github/workflows/install.yml'
+      - 'Dockerfile*'
+      - 'tools/modules.lock'
+      - 'tools/fetch-modules.sh'
+      - 'tests/harness/m1/Dockerfile'
+      - 'tests/harness/sink/**'
+      - 'tests/harness/e2e/jwt.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # as the harness and the deploy workflow: a module whose key is set is cloned over SSH with it, any other anonymously over https (the module repositories are public)
+      DEPLOY_KEY_COLDMAIL_VERIFY: ${{ secrets.DEPLOY_KEY_COLDMAIL_VERIFY }}
+      DEPLOY_KEY_COLDMAIL_SEND_MANAGED: ${{ secrets.DEPLOY_KEY_COLDMAIL_SEND_MANAGED }}
+      DEPLOY_KEY_COLDMAIL_SEND_BYO: ${{ secrets.DEPLOY_KEY_COLDMAIL_SEND_BYO }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Toolchain (printed so a run says what it ran on; psql is the client Docs/install.md asks for)
+        shell: bash
+        run: |
+          docker version --format 'docker {{.Server.Version}}'
+          docker compose version
+          openssl version
+          node --version
+          python3 --version
+          jq --version
+          curl --version | head -1
+          if ! command -v psql >/dev/null 2>&1; then sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends postgresql-client; fi
+          psql --version
+
+      - name: The extraction's own gate and its selftest (the documents' marked blocks parse and name only what exists; no Docker needed)
+        shell: bash
+        run: |
+          bash scripts/doc-steps-selftest.sh
+          bash scripts/check-doc-steps.sh
+
+      - name: The plan, extracted from the documents (what runs, in which order; what is NOT RUN and why)
+        shell: bash
+        run: |
+          bash scripts/doc-steps.sh list deploy/README.md
+          bash scripts/doc-steps.sh list Docs/install.md
+
+      # ── PART 1 — deploy/README.md ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+      - name: "PART 1a — deploy/README.md steps build and secrets (extracted from the document)"
+        shell: bash
+        run: bash scripts/doc-steps.sh run deploy/README.md --only build,secrets 2>&1 | tee "$RUNNER_TEMP/readme-1.log"
+
+      - name: "OWNER'S ROLE (not a document step) — the values only the owner knows, and the owner's accounts as stand-ins (deploy/ci/install-owner.sh bundle)"
+        shell: bash
+        run: |
+          echo "--- the owner's role is the one thing of this job that is not extracted from a document; this is the script, as it runs ---"
+          cat deploy/ci/install-owner.sh
+          echo "--- end of the script ---"
+          bash deploy/ci/install-owner.sh bundle
+
+      - name: "PART 1b — deploy/README.md steps check, setup, first-admin, start and drop-migrate-password (extracted from the document)"
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          set -a; . "$RUNNER_TEMP/install-run/owner.env"; set +a
+          bash scripts/doc-steps.sh run deploy/README.md --only check,setup,first-admin,start,drop-migrate-password 2>&1 | tee "$RUNNER_TEMP/readme-2.log"
+
+      - name: "PART 1 end state — the bundle as the document leaves it (deploy/ci/installed.sh stack)"
+        shell: bash
+        run: |
+          set -a; . "$RUNNER_TEMP/install-run/owner.env"; set +a
+          bash deploy/ci/installed.sh stack --logs "$RUNNER_TEMP/readme-1.log" "$RUNNER_TEMP/readme-2.log"
+
+      # ── PART 2 — Docs/install.md, on a second fresh database ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+      - name: "OWNER'S ROLE (not a document step) — Step 1 of Docs/install.md: a fresh Supabase project (deploy/ci/install-owner.sh database)"
+        shell: bash
+        run: |
+          echo "--- the owner's role again (not extracted from a document): the same script, its second mode ---"
+          bash deploy/ci/install-owner.sh database
+
+      - name: "PART 2 — Docs/install.md, every marked step (extracted from the document)"
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          set -a; . "$RUNNER_TEMP/install-run/owner.env"; set +a
+          bash scripts/doc-steps.sh run Docs/install.md 2>&1 | tee "$RUNNER_TEMP/install-md.log"
+
+      - name: "PART 2 end state — the database as the document leaves it (deploy/ci/installed.sh database)"
+        shell: bash
+        run: |
+          set -a; . "$RUNNER_TEMP/install-run/owner.env"; set +a
+          bash deploy/ci/installed.sh database --logs "$RUNNER_TEMP/install-md.log"
+
+      # ── what was not run, and the way down ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+      - name: NOT RUN — the steps the documents mark ci=skip, with their reasons (the owner's list)
+        if: always()
+        shell: bash
+        run: |
+          echo "== deploy/README.md"; bash scripts/doc-steps.sh list deploy/README.md --skipped || true
+          echo "== Docs/install.md"; bash scripts/doc-steps.sh list Docs/install.md --skipped || true
+          echo "== and, because no runner has them: a real Supabase project and its dashboard settings, a real certificate authority, an administrator's second factor, a job through the public door (the deploy workflow), the verifier node, the backup scripts, an upgrade"
+
+      - name: The state and the log of every service (only when the run failed)
+        if: failure()
+        shell: bash
+        run: |
+          [ -f "$RUNNER_TEMP/install-run/owner.env" ] || { echo "no owner.env: nothing was started"; exit 0; }
+          set -a; . "$RUNNER_TEMP/install-run/owner.env"; set +a
+          cd deploy
+          docker compose ps -a 2>&1 | sed 's/^/ps | /' || true
+          for svc in caddy platform m1 m2 m2-worker m3 m3-worker postgres gotrue sink; do
+            printf '\n---- %s ----\n' "$svc"
+            docker compose logs --no-color --tail 120 "$svc" 2>&1 || true
+          done
+
+      - name: Tear down (docker compose down -v; always)
+        if: always()
+        shell: bash
+        run: |
+          [ -f "$RUNNER_TEMP/install-run/owner.env" ] || { echo "no owner.env: nothing was started"; exit 0; }
+          set -a; . "$RUNNER_TEMP/install-run/owner.env"; set +a
+          cd deploy
+          docker compose down -v --remove-orphans --timeout 30 || true
+          echo "== down -v done"
