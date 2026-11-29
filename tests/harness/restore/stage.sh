@@ -16,8 +16,8 @@
 #   R0  mint      (run.sh stage 2) the age binary (built from a pinned release by `go install`), a throwaway age key pair per run, the secrets directory secrets-a (every key file of deploy/backup/keys.list, random, the
 #                 values masked), the variables docker-compose.restore.yml reads; the test binary (tags harness and restore) compiled
 #   R1  infra     module 1 with its fixture DNS, modules 2 and 3 with their workers and the sinks (the jobs and senders' stages' own functions), the toolbox (the database's own image: psql, pg_dump, pg_restore of the server's version)
-#   R2  state     a module 1 job settled, a module 2 send job settled, a module 3 account with a stored credential and a send job settled, a module 1 job still RUNNING (module 1 stopped under it and the engine with it); test 1
-#                 (the pepper probe and a real one-click unsubscribe)
+#   R2  state     a module 1 job settled, a module 2 send job settled, a module 3 account with a stored credential and a send job settled; test 1; then a module 1 job of RS_HELD_ROWS lines held RUNNING (module 1 and the platform instance stopped in one command as soon as a result is recorded, and the state READ BACK until 0 < results recorded < rows: no timer)
+#                 (test 1 is the pepper probe and a real one-click unsubscribe, run before the held job exists)
 #   R3  backup    test 2 writes the record OUTSIDE the stack; deploy/backup/dump.sh makes the set; export-keys.sh the bundle; both are copied to the drill's offsite directory and checked there
 #   R4  destroy   `docker compose down -v`; nothing of the stack is left (asserted from docker); secrets-a, the backup directory and the modules' own dev master keys are deleted; the env file's copies of the keys are
 #                 overwritten with fresh random values
@@ -32,7 +32,7 @@
 # Nothing here prints a credential: no `set -x`, no environment dump; the age private key is masked at once and lives in one file (mode 600).
 
 RS_AGE_VERSION="v1.2.1"   # filippo.io/age: built from this tag on the runner (the Go module proxy and the checksum database vouch for the source)
-RS_HELD_ROWS="${RS_HELD_ROWS:-1000}"
+RS_HELD_ROWS="${RS_HELD_ROWS:-8000}"   # at most about 10000: module 1 at the pinned commit has a slow-claim hazard near 100000 lines (the jobs scope's J8 looks at that)
 RS_TESTS=(
   TestRestoreDrill_1_Seed
   TestRestoreDrill_2_Record
@@ -176,20 +176,51 @@ restore_state() {
   [ -n "$RS_M3_USER" ] || die "R2: the module 3 job has no user in its 'created' fact: $f"
   jobs_wait_terminal "$RS_M3_JOB" 300; sj_verify "R2 module 3" "$RS_M3_JOB" normal
   echo "  settled: module 1 job $RS_M1_JOB, module 2 job $RS_M2_JOB, module 3 job $RS_M3_JOB (the account of module 3 holds a stored credential)"
-  # the job that is still running when the backup is taken: a long list, module 1 stopped under it as soon as it has recorded a result, the engine stopped after it
-  jobs_scn setup --api "$JOBS_API_A" --rows "$RS_HELD_ROWS" --bad 4 --dup 3; jobs_need "R2 the held module 1 job"
-  f="$(jobs_fact created)"; RS_HELD_JOB="$(jobs_get "$f" job)"; RS_HELD_USER="$(jobs_get "$f" user)"
-  [ -n "$RS_HELD_JOB" ] && [ -n "$RS_HELD_USER" ] || die "R2: the held job has no job or user in its 'created' fact: $f"
-  JOBS_QUIET=1 jobs_scn wait --job "$RS_HELD_JOB" --until running --min-results 1 --timeout 180 --poll-ms 50
-  [ "$JOBS_RC" = 0 ] || { cat "$WORK/jobs-scn-last.txt"; die "R2: the held job did not reach running with a result recorded: $(printf '%s' "$JOBS_ERR" | tail -2 | tr '\n' ' ')"; }
-  printf '{\n  "m1_user": "%s",\n  "m1_job": "%s",\n  "m2_user": "%s",\n  "m2_job": "%s",\n  "m3_user": "%s",\n  "m3_job": "%s",\n  "held_user": "%s",\n  "held_job": "%s"\n}\n' \
-    "$RS_M1_USER" "$RS_M1_JOB" "$RS_M2_USER" "$RS_M2_JOB" "$RS_M3_USER" "$RS_M3_JOB" "$RS_HELD_USER" "$RS_HELD_JOB" > "$RS/records/scenario.json"
-  echo "  the held job $RS_HELD_JOB ($RS_HELD_ROWS lines) is running with its first results recorded; the facts of the scenario are in $RS/records/scenario.json"
+  # the facts of the scenario so far (the held job's two are empty until it exists): test 1 reads only the module 2 user
+  rs_scenario_write
+  # test 1 BEFORE the held job exists: the probe and the unsubscribe need module 1 and the platform instance running, and nothing may run alongside a job that is being held
   rs_test '^TestRestoreDrill_1_Seed$' restore-t1.log -e "RESTORE_SECRETS_DIR=$RS/secrets-a"
-  # quiet: module 1 stops under the job (the engine finds it down and waits), then the engine itself, so that nothing writes while the backup is taken and the record is read
-  DC stop -t 20 m1j > /dev/null 2>&1 || die "R2: could not stop module 1"
-  DC stop -t 20 jobs-a > /dev/null 2>&1 || die "R2: could not stop the platform instance"
-  echo "  module 1 and the platform instance are stopped: the held job is running, with results recorded and rows still to do, and nothing writes to the database any more"
+  restore_hold
+  rs_scenario_write
+  echo "  the held job $RS_HELD_JOB is held; the facts of the scenario are in $RS/records/scenario.json"
+}
+
+# rs_scenario_write: the users and jobs the tests compare, written where the tests read them (outside every volume of the stack)
+rs_scenario_write() {
+  printf '{\n  "m1_user": "%s",\n  "m1_job": "%s",\n  "m2_user": "%s",\n  "m2_job": "%s",\n  "m3_user": "%s",\n  "m3_job": "%s",\n  "held_user": "%s",\n  "held_job": "%s"\n}\n' \
+    "$RS_M1_USER" "$RS_M1_JOB" "$RS_M2_USER" "$RS_M2_JOB" "$RS_M3_USER" "$RS_M3_JOB" "$RS_HELD_USER" "$RS_HELD_JOB" > "$RS/records/scenario.json" || die "cannot write $RS/records/scenario.json"
+}
+
+# restore_hold: a module 1 job that is RUNNING, with some of its results recorded and some not, and everything stopped so that it stays so. Deterministic: the list is long enough that module 1 cannot settle it between the
+# moment the engine has recorded its first result and the moment both are stopped (the jobs scope's J4 does the same with 1500 lines and the stop of module 1 alone; here the engine is stopped in the same command, so what
+# the platform has recorded is frozen as well), and the state is READ BACK after the stop, polling until 0 < results recorded < rows to do: there is no timer, and a hold that landed at the end is red, never a vacuous green.
+restore_hold() {
+  local f job user st i c r0 keep open
+  jobs_scn setup --api "$JOBS_API_A" --rows "$RS_HELD_ROWS" --bad 4 --dup 3; jobs_need "R2 the held module 1 job"
+  f="$(jobs_fact created)"; job="$(jobs_get "$f" job)"; user="$(jobs_get "$f" user)"
+  [ -n "$job" ] && [ -n "$user" ] || die "R2: the held job has no job or user in its 'created' fact: $f"
+  RS_HELD_JOB="$job"; RS_HELD_USER="$user"
+  JOBS_QUIET=1 jobs_scn wait --job "$job" --until running --min-results 1 --timeout 180 --poll-ms 50
+  [ "$JOBS_RC" = 0 ] || { cat "$WORK/jobs-scn-last.txt"; die "R2: the held job did not reach running with a result recorded: $(printf '%s' "$JOBS_ERR" | tail -2 | tr '\n' ' ')"; }
+  # the very next thing: module 1 AND the platform instance, in one command (compose stops them side by side), module 1 first in the log of what follows
+  DC stop -t 10 m1j jobs-a > "$WORK/restore-hold-stop.log" 2>&1 || { sed 's/^/     | /' "$WORK/restore-hold-stop.log" | tail -10; die "R2: could not stop module 1 and the platform instance"; }
+  for svc in m1j jobs-a; do
+    i=0; st=""; while [ "$i" -lt 40 ]; do st="$(docker inspect -f '{{.State.Status}}' "$(jobs_cid "$svc")" 2>/dev/null)"; [ "$st" = exited ] && break; i=$((i+1)); sleep 1; done
+    [ "$st" = exited ] || die "R2: $svc is '$st' 40 s after the stop"
+  done
+  # read back, nothing moves any more: the job is running, the platform recorded some of module 1's answers and not all, and module 1 itself still holds an unfinished job
+  i=0; c=1
+  while [ "$i" -lt 10 ]; do
+    JOBS_QUIET=1 jobs_scn state --job "$job"; jobs_need "R2: the held job's state after the stop"
+    f="$(jobs_fact state)"; r0="$(jobs_get "$f" results_module)"; keep="$(jobs_get "$f" pending)"; st="$(jobs_get "$f" status)"
+    [ "$r0" -ge 1 ] 2>/dev/null && [ "$r0" -lt "$keep" ] 2>/dev/null && { c=0; break; }
+    i=$((i+1)); sleep 1
+  done
+  [ "$c" = 0 ] || die "R2: after the stop the held job has $r0 of $keep results recorded (status '$st'): the stop did not land in the middle of the job (module 1 finished first: a longer list, RS_HELD_ROWS, now $RS_HELD_ROWS, at most about 10000). State: $(printf '%s' "$f" | cut -c1-300)"
+  [ "$st" = running ] || die "R2: the held job is '$st' after the stop, want running: $(printf '%s' "$f" | cut -c1-300)"
+  open="$(psql_su "select count(*) from verify.jobs where status in ('submitted','running') and settled_count < total_count")"
+  [ "${open:-0}" -ge 1 ] 2>/dev/null || die "R2: module 1 holds no unfinished job after the stop ($open): it settled the whole list before it was stopped, so the queue key and the leased items are not part of what the drill restores (a longer list, RS_HELD_ROWS)"
+  echo "  module 1 and the platform instance are stopped: the held job is running with $r0 of $keep results recorded, module 1 holds $open unfinished job(s), and nothing writes to the database any more"
 }
 
 # ── R3 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -212,6 +212,53 @@ verdict "restore_secret_leak: red when the age private key is in the stage's own
 out="$(leak_run few)"; rc=$?
 verdict "restore_secret_leak: red when it knows too few secrets to look for (a scan of almost nothing)" 1 "known to the leak scan" "$out" "$rc"
 
+
+# ── restore_hold: the held job is held by what is READ BACK, never by a timer ──
+hold_run() { # case: good | finished | none | completing | noopen | notexited | waitfails
+  W="$T/h-$1"; rm -rf "$W"; mkdir -p "$W/restore/records"
+  ( . "$T/env.sh"; WORK="$W"; . "$HERE/stage.sh"; RS="$W/restore"; RS_HELD_ROWS=8000; JOBS_API_A="http://jobs-a:8080"; STUB="$1"
+    sleep() { :; }
+    jobs_fact() { printf '%s\n' "$JOBS_OUT" | grep -m1 "^{\"fact\":\"$1\"" || true; }
+    jobs_get() { printf '%s' "$1" | sed -n "s/.*\"$2\":\"\{0,1\}\([^\",}]*\).*/\1/p" | head -1; }
+    jobs_need() { [ "$JOBS_RC" = 0 ] || die "$1"; }
+    jobs_cid() { echo "cid-$1"; }
+    jobs_scn() {
+      echo "SCN $1" >> "$WORK/calls.log"; JOBS_RC=0; JOBS_ERR=""; JOBS_OUT=""
+      case "$1" in
+        setup) JOBS_OUT='{"fact":"created","user":"user-held","job":"job-held","pending":7993}';;
+        wait) [ "$STUB" != waitfails ] || { JOBS_RC=1; JOBS_ERR="waited 180 s"; };;
+        state) case "$STUB" in
+                 finished)   JOBS_OUT='{"fact":"state","status":"running","results_module":7993,"pending":7993}';;
+                 none)       JOBS_OUT='{"fact":"state","status":"running","results_module":0,"pending":7993}';;
+                 completing) JOBS_OUT='{"fact":"state","status":"completing","results_module":400,"pending":7993}';;
+                 *)          JOBS_OUT='{"fact":"state","status":"running","results_module":412,"pending":7993}';;
+               esac;;
+      esac
+      return 0
+    }
+    DC() { echo "DC $*" >> "$WORK/calls.log"; return 0; }
+    docker() { case "$1" in inspect) [ "$STUB" = notexited ] && echo running || echo exited;; esac; }
+    psql_su() { [ "$STUB" = noopen ] && echo 0 || echo 3; }
+    restore_hold; echo "HOLD-DONE" ) 2>&1
+}
+out="$(hold_run good)"; rc=$?
+verdict "restore_hold: a job with some results recorded and not all is held, and the evidence line says how many" 0 "the held job is running with 412 of 7993 results recorded, module 1 holds 3 unfinished job(s)" "$out" "$rc"
+verdict "restore_hold: the order is setup, the wait for a first result, ONE stop command naming both module 1 and the platform instance, then the read-back" 0 "SCN setup SCN wait DC stop -t 10 m1j jobs-a SCN state" "$(tr '\n' ' ' < "$T/h-good/calls.log" | sed 's/ $//')" 0
+verdict "restore_hold: no timer decides: the stage has no sleep between the first result and the stop" 0 "0" "$(sed -n '/^restore_hold()/,/^}/p' "$HERE/stage.sh" | sed -n '/jobs_scn wait/,/DC stop/p' | grep -c 'sleep')" 0
+out="$(hold_run finished)"; rc=$?
+verdict "restore_hold is red when module 1 settled the whole list before the stop (results equal rows)" 1 "the stop did not land in the middle of the job" "$out" "$rc" "HOLD-DONE"
+out="$(hold_run none)"; rc=$?
+verdict "restore_hold is red when nothing was recorded" 1 "the stop did not land in the middle of the job" "$out" "$rc" "HOLD-DONE"
+out="$(hold_run completing)"; rc=$?
+verdict "restore_hold is red when the job is not running any more, whatever the counts" 1 "want running" "$out" "$rc" "HOLD-DONE"
+out="$(hold_run noopen)"; rc=$?
+verdict "restore_hold is red when module 1 itself holds no unfinished job (the queue key would prove nothing)" 1 "module 1 holds no unfinished job" "$out" "$rc" "HOLD-DONE"
+out="$(hold_run notexited)"; rc=$?
+verdict "restore_hold is red when a container is still running after the stop" 1 "40 s after the stop" "$out" "$rc" "HOLD-DONE"
+out="$(hold_run waitfails)"; rc=$?
+verdict "restore_hold is red, naming the cause, when the job never reached running with a result" 1 "did not reach running with a result recorded" "$out" "$rc" "HOLD-DONE"
+verdict "consistency: the held list is long enough that module 1 cannot finish it before the stop and short enough for the pinned module 1 (8000, at most 10000)" 0 "ok" "$( . "$T/env.sh"; WORK="$T"; . "$HERE/stage.sh"; [ "$RS_HELD_ROWS" -ge 5000 ] && [ "$RS_HELD_ROWS" -le 10000 ] && echo ok || echo "RS_HELD_ROWS=$RS_HELD_ROWS" )" 0
+verdict "consistency: test 1 runs before the held job is made and the scenario is written both before and after" 0 "scenario1 test1 hold scenario2" "$(awk '/^restore_state\(\)/ {f=1} f && /^  rs_scenario_write/ {n++; if (n==1) printf "scenario1 "; else printf "scenario2 "} f && /rs_test .\^TestRestoreDrill_1_Seed/ {printf "test1 "} f && /^  restore_hold$/ {printf "hold "} f && /^}/ {exit}' "$HERE/stage.sh" | sed 's/ $//')" 0
 # ── consistency ──
 keys_required="$(awk -F'|' '!/^#/ && NF >= 4 && $3 == "yes" {print $1}' "$ROOT/deploy/backup/keys.list" | sort | tr '\n' ' ')"
 keys_stage="$( . "$T/env.sh"; WORK="$T"; . "$HERE/stage.sh"; printf '%s\n' "${RS_KEYS[@]}" | sort | tr '\n' ' ' )"

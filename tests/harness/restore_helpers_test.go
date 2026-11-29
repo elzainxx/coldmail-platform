@@ -124,13 +124,26 @@ func rsReadJSON(t *testing.T, name string, v any) {
 	}
 }
 
-func rsScenarioOf(t *testing.T) rsScenario {
+// rsScenarioBase is the scenario as it stands before the held job exists (test 1 runs then): the users and jobs of the three settled jobs, and no held job yet.
+func rsScenarioBase(t *testing.T) rsScenario {
 	t.Helper()
 	var s rsScenario
 	rsReadJSON(t, "scenario.json", &s)
-	for name, v := range map[string]string{"m1_user": s.M1User, "m2_user": s.M2User, "m2_job": s.M2Job, "m3_user": s.M3User, "held_user": s.HeldUser, "held_job": s.HeldJob} {
+	for name, v := range map[string]string{"m1_user": s.M1User, "m2_user": s.M2User, "m2_job": s.M2Job, "m3_user": s.M3User} {
 		if v == "" {
 			t.Fatalf("scenario.json has no %s: the stage did not record what the scenario program made", name)
+		}
+	}
+	return s
+}
+
+// rsScenarioOf is the whole scenario, the held job included (every test but the first).
+func rsScenarioOf(t *testing.T) rsScenario {
+	t.Helper()
+	s := rsScenarioBase(t)
+	for name, v := range map[string]string{"held_user": s.HeldUser, "held_job": s.HeldJob} {
+		if v == "" {
+			t.Fatalf("scenario.json has no %s: the stage did not record the held job", name)
 		}
 	}
 	return s

@@ -36,7 +36,7 @@ const (
 )
 
 func TestRestoreDrill_1_Seed(t *testing.T) {
-	sc := rsScenarioOf(t)
+	sc := rsScenarioBase(t) // the held job does not exist yet: it is made after this test, so that nothing runs beside it
 	c := rsAdmin(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
