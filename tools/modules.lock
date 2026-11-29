@@ -2,5 +2,5 @@
 # One line per module: <repository> <40-hex commit id>. tools/fetch-modules.sh --lock checks each module out at its pin and fails unless HEAD equals it.
 # The parent repository (elzainxx/coldmail) pins the same three commits as submodules; tools/check-modules-lock.sh <parent-dir> compares the two when you re-pin.
 coldmail-verify d2e01fd6ae432a13aa33823d554ef88747d09e07
-coldmail-send-managed 00655333b803e8a3dddf8d69730f2c57bdf9ea59
-coldmail-send-byo 1637aec9903a7c61729f82b66ca42334fbd182b8
+coldmail-send-managed f9342d6263902f6e79c0f50b0431ad075487c34c
+coldmail-send-byo 2afb71f770df5732d524b6090ec2c1e0c34d2df5
