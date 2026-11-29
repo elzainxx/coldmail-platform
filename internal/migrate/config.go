@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The complete configuration surface of platform-migrate. Docs/migrator-reference.md lists exactly these, and a
@@ -34,6 +35,9 @@ const (
 	EnvStatementTimeoutSec = "PLATFORM_MIGRATE_STATEMENT_TIMEOUT_SEC"
 	EnvAllowDown           = "PLATFORM_MIGRATE_ALLOW_DOWN"
 	EnvAppPassword         = "PLATFORM_APP_PASSWORD"
+	// EnvEnrolCodeMinutes is read by create-first-admin alone (Phase 8): how long the first administrator's enrolment code lasts. It is the same variable, with the same default and bounds, as the platform's own
+	// (internal/config: PLATFORM_ADMIN_ENROL_CODE_MINUTES), so one setting in the environment of both.
+	EnvEnrolCodeMinutes = "PLATFORM_ADMIN_ENROL_CODE_MINUTES"
 )
 
 // Defaults and bounds. A timeout of 0 is rejected on purpose: to Postgres 0 means "no timeout".
@@ -44,6 +48,10 @@ const (
 	minTimeoutSec              = 1
 	maxLockTimeoutSec          = 3600
 	maxStatementTimeoutSec     = 86400
+	// the enrolment code's life (platform_0024 refuses more than 24 hours): internal/config's dial has the same default and bounds, pinned equal by a test there
+	DefaultEnrolCodeMinutes = 30
+	minEnrolCodeMinutes     = 1
+	maxEnrolCodeMinutes     = 1440
 )
 
 // The commands.
@@ -101,6 +109,7 @@ func Vars() []Var {
 		{EnvStatementTimeoutSec, strconv.Itoa(DefaultStatementTimeoutSec), requiredNo, false, "The SET LOCAL statement_timeout of every migration file, in seconds. Integer, 1 to 86400."},
 		{EnvAllowDown, "false", requiredNo, false, "true permits the down command; anything else refuses it. Forward-only unless set. Must be true or false."},
 		{EnvAppPassword, "", requiredPasswordCmds, true, "The platform_app login password, set by set-app-password and up-and-set-password. Never logged, never in a migration file."},
+		{EnvEnrolCodeMinutes, strconv.Itoa(DefaultEnrolCodeMinutes), requiredNo, false, "Minutes the first administrator's one-time enrolment code lasts, read by create-first-admin alone (the platform's variable of the same name does the same for the codes an administrator issues). Integer, 1 to 1440."},
 	}
 }
 
@@ -112,6 +121,7 @@ type Config struct {
 	StatementTimeoutSec int
 	AllowDown           bool
 	AppPassword         string
+	EnrolCodeTTL        time.Duration // how long the first administrator's enrolment code lasts (create-first-admin)
 }
 
 func setOrUnset(s string) string {
@@ -209,6 +219,16 @@ func LoadConfig(getenv func(string) string, command string) (Config, error) {
 		cfg.AllowDown = true
 	default:
 		problems = append(problems, EnvAllowDown+" must be true or false")
+	}
+
+	cfg.EnrolCodeTTL = time.Duration(DefaultEnrolCodeMinutes) * time.Minute
+	if raw := trimmed(EnvEnrolCodeMinutes); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < minEnrolCodeMinutes || n > maxEnrolCodeMinutes {
+			problems = append(problems, fmt.Sprintf("%s must be an integer number of minutes from %d to %d", EnvEnrolCodeMinutes, minEnrolCodeMinutes, maxEnrolCodeMinutes))
+		} else {
+			cfg.EnrolCodeTTL = time.Duration(n) * time.Minute
+		}
 	}
 
 	// The password is deliberately not trimmed: leading or trailing spaces can be part of it. Only an all-blank

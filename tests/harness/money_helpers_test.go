@@ -76,6 +76,7 @@ func newMnyEnv(t *testing.T) *mnyEnv {
 		e.exec("INSERT INTO public.users (id, auth_user_id, email) VALUES ($1, $1, $2)", u.id, u.email)
 	}
 	e.exec("INSERT INTO platform.admins (id, display_name) VALUES ($1, 'Money Admin A'), ($2, 'Money Admin B')", mnyAdminA, mnyAdminB)
+	e.exec(adminSessionSQL(mnyAdminA, mnyAdminB)) // both administrators hold a live session: the one the harness's contexts and tokens carry (admin_session_helpers_test.go)
 	// Since platform_0013 module 1's vendor unit ships UNREACHABLE and the store freezes the reachable units only. The tests of this package were written for the vendor fallback ON (three units, the dearest at 2),
 	// so the environment switches it on, once, through the one writer. The tests of the reachability rule itself (TestReachableUnits_*, and whatever tests the store against it) start from a database of their own.
 	e.exec("SELECT platform.set_unit_reachable('m1_vendor', true, 'money store tests: the vendor fallback is on')")

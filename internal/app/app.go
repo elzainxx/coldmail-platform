@@ -103,13 +103,9 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 	}
 	defer closeWeb()
 
-	// The sign-in client and the session routes (Phase 7 C1, session.go): the browser never talks to GoTrue, the platform does, server to server. The routes are mounted only when the app is served; the
+	// The sign-in client (Phase 7 C1, session.go): the browser never talks to GoTrue, the platform does, server to server (the session routes that call it are built below, once the pool exists); the
 	// client (nil without PLATFORM_GOTRUE_URL) is also what the admin API's invitation uses (`gt` is its admin.Inviter). Built here, before the pool, so that nothing is opened for a service that cannot start.
 	gt, err := gotrueClient(cfg)
-	if err != nil {
-		return err
-	}
-	sess, err := newSessionService(cfg, gt, web != nil, log)
 	if err != nil {
 		return err
 	}
@@ -131,9 +127,20 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 		return err
 	}
 
+	// The session routes (Phase 7 C1, session.go; Phase 8 A2 and A3), built here because they now need the pool: the token verifier and the admin store's enrolment half tell them who holds a token and what an
+	// administrator's second factor and session are. Mounted only when the app is served.
+	sess, err := newSessionServiceWith(cfg, gt, web != nil, log, adminSideOf(deps))
+	if err != nil {
+		return err
+	}
+
 	instance, err := entitlements.ResolveInstanceID(cfg.InstanceID)
 	if err != nil {
 		return fmt.Errorf("resolve this instance's name: %w", err)
+	}
+	// THE ALERT ENGINE and the break-glass watch (Phase 8, alerts.go): ONE notifier for the whole process, handed to everything that raises an alert through deps.Alerts.Notifier().
+	if deps.Alerts, err = newAlerts(cfg, instance, log); err != nil {
+		return err
 	}
 	ent, err := entitlements.New(entitlements.Config{
 		Pool:           pool,
@@ -197,6 +204,8 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 	if adm != nil {
 		background = append(background, adm.Sweep) // closes the impersonation windows that ran out, in every instance
 	}
+	// the alert webhook's worker (drained at the end) and the break-glass watch, in every instance
+	background = append(background, deps.Alerts.Background()...)
 	var engine loopRunner // a nil *jobengine.Engine must not become a non-nil interface
 	if eng != nil {
 		engine = eng

@@ -148,7 +148,7 @@ func bghReply(w http.ResponseWriter, status int, body string) {
 
 // token is the administrator's access token at aal2 whose latest TOTP verification was `ago` before now (ago < 0: no amr claim).
 func (s *bghStack) token(sub string, ago time.Duration) string {
-	c := s.m.Good(sub).With("aal", "aal2")
+	c := s.m.Good(sub).With("aal", "aal2", "session_id", adminTestSession)
 	if ago >= 0 {
 		c = c.With("amr", []map[string]any{{"method": "totp", "timestamp": time.Now().Add(-ago).Unix()}})
 	}

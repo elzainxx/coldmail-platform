@@ -115,6 +115,9 @@ func (e *m1lEnv) newAdmin() string {
 	if _, err := e.su.Exec(e.ctx, "INSERT INTO platform.admins (id, display_name) VALUES ($1, 'M1 live admin')", id); err != nil {
 		e.t.Fatalf("seed the administrator: %v", err)
 	}
+	if _, err := e.su.Exec(e.ctx, adminSessionSQL(id)); err != nil {
+		e.t.Fatalf("seed the administrator's session: %v", err)
+	}
 	return id
 }
 

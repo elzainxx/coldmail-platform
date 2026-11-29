@@ -17,6 +17,10 @@
 #                      that was never minted and on a container that does not become healthy
 #   jobs_j6            (J6) the whole stage run against stand-ins for the scenario program, the instance and module 1: with everything answering it prints the sixteen `J6 OK` lines in order and flips module 1
 #                      off, on, off; a scenario command that fails stops it, naming the step; the numbers it asks for are 1 and 2 credits a row exactly where the vendor is off and on
+#   jobs_j8            (J8, Phase 8 A1) the whole stage against stand-ins: it stops jobs-b, brings jobs-a up and module 1 up with its vendor fallback off, gives the scenario program the list size and NO target, prints every
+#                      `J8 OK` line once and the summary (the seconds, the database's seconds, the split, module 1's end), prints the engine's slow-step lines of THAT job only; red when ANY ONE of the eighteen `OK` lines is
+#                      missing (one case per name), printed twice or joined by a line it does not know, when the summary fact is missing, and when the scenario program fails (then the whole evidence is printed: the
+#                      job's last engine lines and module 1's tail, or, with no job id, the statement that there is none); jobs_j8_summary is red for a missing, doubled, unknown or never-kept line, the J6 and J7 way
 #   consistency        the J6 names are the calls of jobs_j6 in order; the commands the stage gives the scenario program are commands it has; the service caller's id and the platform's memory of module 1's answer are the
 #                      platform's own constants; the compose file's vendor switches are off unless the stage sets them, and the stage sets exactly those;
 #                      the kill points, with the senders' of send-stage.sh, are exactly the registry's names (and the senders' stage selftest is run and must be green); the stage's list of invariants is the scenario program's, in order, and each is checked once in verify.go; the compose file publishes no port, names every
@@ -444,6 +448,113 @@ verdict "jobs_j7_summary: a J7 line printed twice" 1 "J7 printed 'J7 OK $firstj7
 out="$(sum7 extra)"; rc=$?
 verdict "jobs_j7_summary: a J7 line the stage does not know" 1 "J7 printed $((nj7 + 1)) 'J7 OK' line(s), want exactly $nj7" "$out" "$rc"
 
+# ── jobs_j8_summary (J8): every assertion once, and nothing else ──
+sum8() { # [mode: all (default) | none | missing:<name> | twice:<name> | extra]
+  ( set -u; W="$T/su8"; rm -rf "$W"; mkdir -p "$W"; WORK="$W"; export WORK; . "$T/env.sh"; . "$HERE/stage.sh"
+    local name mode="${1:-all}"
+    case "$mode" in
+      none) ;;
+      *) : > "$W/jobs-j8.log"
+         for name in "${JOBS_J8_OKS[@]}"; do
+           case "$mode" in missing:*) [ "$name" != "${mode#missing:}" ] || continue;; esac
+           echo "J8 OK $name" >> "$W/jobs-j8.log"
+           case "$mode" in twice:*) [ "$name" != "${mode#twice:}" ] || echo "J8 OK $name" >> "$W/jobs-j8.log";; esac
+         done
+         [ "$mode" != extra ] || echo "J8 OK an_assertion_nobody_listed" >> "$W/jobs-j8.log";;
+    esac
+    jobs_j8_summary ) 2>&1
+}
+nj8="$( . "$HERE/stage.sh" >/dev/null 2>&1; echo "${#JOBS_J8_OKS[@]}" )"
+[ "$nj8" -ge 15 ] || { echo "selftest: RED — stage.sh lists only $nj8 J8 assertions: stage J8 states at least fifteen"; exit 1; }
+out="$(sum8)"; rc=$?
+verdict "jobs_j8_summary: every J8 assertion once" 0 "J8: $nj8 of $nj8 assertions held" "$out" "$rc"
+out="$(sum8 none)"; rc=$?
+verdict "jobs_j8_summary: J8 never ran (no J8 log)" 1 "no J8 line was kept" "$out" "$rc"
+for name in $( . "$HERE/stage.sh" >/dev/null 2>&1; printf '%s\n' "${JOBS_J8_OKS[@]}" ); do
+  out="$(sum8 "missing:$name")"; rc=$?
+  verdict "jobs_j8_summary: 'J8 OK $name' is missing" 1 "J8 printed 'J8 OK $name' 0 time(s)" "$out" "$rc"
+done
+firstj8="$( . "$HERE/stage.sh" >/dev/null 2>&1; printf '%s\n' "${JOBS_J8_OKS[0]}" )"
+out="$(sum8 "twice:$firstj8")"; rc=$?
+verdict "jobs_j8_summary: a J8 line printed twice" 1 "J8 printed 'J8 OK $firstj8' 2 time(s)" "$out" "$rc"
+out="$(sum8 extra)"; rc=$?
+verdict "jobs_j8_summary: a J8 line the stage does not know" 1 "J8 printed $((nj8 + 1)) 'J8 OK' line(s), want exactly $nj8" "$out" "$rc"
+
+# ── jobs_j8 (J8) and its evidence, against stand-ins for the scenario program, the instance and module 1 ──
+cat > "$T/j8-env.sh" <<'EOF'
+# stand-ins for what jobs_j8 calls: the scenario program (jobs_scn: it prints what J8_OUT says and exits J8_RC), the instance, module 1's switch and the logs. Every call is traced.
+JOBS_API_A="http://jobs-a:8080"
+: > "$WORK/j8-trace.log"; : > "$WORK/j8-scn.log"
+jobs_up() { echo "up $1" >> "$WORK/j8-trace.log"; }
+jobs_m1j_vendor() { echo "m1j $1" >> "$WORK/j8-trace.log"; }
+DC() {
+  case "$1" in
+    logs)
+      case "${@: -1}" in
+        jobs-a) printf 'jobs-a  | {"msg":"a job step took longer than the slow-step limit","job":"%s","step":"cancelling","phases":"cancel 14.9s (failed: timed out)"}\njobs-a  | {"msg":"results recorded","job":"%s"}\njobs-a  | {"msg":"a line of another job","job":"ffffffff-0000-4000-8000-0000000000ff"}\n' "$J8_JOB" "$J8_JOB";;
+        m1j)    echo "m1j     | module 1 logged a line";;
+      esac
+      return 0;;
+  esac
+  echo "stub DC $*" >> "$WORK/j8-trace.log"; return 0
+}
+jobs_scn() {
+  echo "$*" >> "$WORK/j8-scn.log"
+  JOBS_RC="${J8_RC:-0}"; JOBS_OUT="$J8_OUT"; JOBS_ERR=""
+  [ "$JOBS_RC" = 0 ] || JOBS_ERR="FAIL cancel_reached_cancelled_within_the_target: stand-in failure"
+  return "$JOBS_RC"
+}
+EOF
+j8run() { # <mode: all (default) | rc1 | rc1nojob | missing:<name> | twice:<name> | extra | nosummary> -> the output of jobs_j8 over the stand-ins, then its trace
+  ( set -u; W="$T/j8"; rm -rf "$W"; mkdir -p "$W"; WORK="$W"; export WORK; . "$T/env.sh"; . "$HERE/stage.sh"; . "$T/j8-env.sh"
+    J8_JOB="00000000-0000-4000-8000-0000000000e8"; export J8_JOB
+    local name mode="${1:-all}" out summary
+    summary='{"fact":"bigcancel","job":"'"$J8_JOB"'","rows":100000,"pending":99960,"target_s":60,"status":"cancelled","cancel_to_cancelled_s":41.2,"cancel_to_cancelled_db_s":41,"cancelling_to_completing_db_s":40.1,"completing_to_cancelled_db_s":0.9,"max_results_page_ms":210,"max_module1_status_ms":150,"module1_final":"complete complete=true submitted=99960 settled=600 cancelled=99360 pending=0 cancel_requested=true","charged":590,"verdict":"ok"}'
+    out='{"fact":"created","user":"u","job":"'"$J8_JOB"'","rows":100000}'
+    for name in "${JOBS_J8_OKS[@]}"; do
+      case "$mode" in missing:*) [ "$name" != "${mode#missing:}" ] || continue;; esac
+      out="$out"$'\n'"OK $name"
+      case "$mode" in twice:*) [ "$name" != "${mode#twice:}" ] || out="$out"$'\n'"OK $name";; esac
+    done
+    [ "$mode" != extra ] || out="$out"$'\n'"OK an_assertion_nobody_listed"
+    [ "$mode" = nosummary ] || out="$out"$'\n'"$summary"
+    case "$mode" in
+      rc1)       J8_RC=1;;
+      rc1nojob)  J8_RC=1; out='{"fact":"nothing"}';;
+    esac
+    J8_OUT="$out"; export J8_OUT J8_RC
+    ( jobs_j8; echo "RC-OF-J8: $?" ) 2>&1
+    echo "TRACE: $(tr '\n' '|' < "$W/j8-trace.log")"
+    echo "SCN: $(tr '\n' '|' < "$W/j8-scn.log")"
+    echo "J8LOG: $(grep -c '^J8 OK ' "$W/jobs-j8.log") lines" ) 2>&1
+}
+out="$(j8run)"; rc=$?
+verdict "jobs_j8: with everything answering it ends green" 0 "RC-OF-J8: 0" "$out" "$rc"
+verdict "jobs_j8: ... printing every J8 line (and keeping them for the summary)" 0 "J8LOG: $nj8 lines" "$out" "$rc"
+verdict "jobs_j8: ... jobs-b is stopped, then jobs-a is up, then module 1 is re-created with its vendor fallback off, in that order (one instance serves the requests whose log is read)" 0 "TRACE: stub DC stop -t 10 jobs-b|up jobs-a|m1j off|" "$out" "$rc"
+verdict "jobs_j8: ... and gives the scenario program the list size and NO target of its own (it reads the dial's default)" 0 "SCN: bigcancel --api http://jobs-a:8080 --rows 100000|" "$out" "$rc"
+verdict "jobs_j8: ... and says the seconds, the database's seconds, the split and module 1's end" 0 "was cancelled 41.2 s after the request (the database says 41 s; target 60 s): cancelling to completing 40.1 s, completing to cancelled 0.9 s; module 1 ended: complete complete=true submitted=99960 settled=600 cancelled=99360 pending=0 cancel_requested=true; 590 charge row(s)" "$out" "$rc"
+verdict "jobs_j8: ... and prints the engine's slow-step lines of THAT job, and none of another job's" 0 "1 engine step(s) of job 00000000-0000-4000-8000-0000000000e8 took longer than the slow-step limit" "$out" "$rc" "a line of another job"
+verdict "jobs_j8: ... the slow-step line carries its phases" 0 "cancel 14.9s (failed: timed out)" "$out" "$rc"
+verdict "jobs_j8: ... and, being green, not the whole tail of the log (that is for a failure)" 0 "took longer than the slow-step limit (jobs-a's log; the last 40, each with its phases)" "$out" "$rc" "the last 150 lines of jobs-a"
+for name in $( . "$HERE/stage.sh" >/dev/null 2>&1; printf '%s\n' "${JOBS_J8_OKS[@]}" ); do
+  out="$(j8run "missing:$name")"; rc=$?
+  verdict "jobs_j8: 'OK $name' is missing from the scenario program's output" 0 "J8: the scenario program printed 'OK $name' 0 time(s)" "$out" "$rc"
+done
+out="$(j8run "twice:$firstj8")"; rc=$?
+verdict "jobs_j8: a line printed twice is red" 0 "J8: the scenario program printed 'OK $firstj8' 2 time(s)" "$out" "$rc"
+out="$(j8run extra)"; rc=$?
+verdict "jobs_j8: a line the stage does not know is red" 0 "J8: the scenario program printed $((nj8 + 1)) OK line(s), want exactly $nj8" "$out" "$rc"
+out="$(j8run nosummary)"; rc=$?
+verdict "jobs_j8: no summary fact is red" 0 "J8: the scenario program printed no summary line" "$out" "$rc"
+out="$(j8run rc1)"; rc=$?
+verdict "jobs_j8: a scenario program that fails is red, naming its exit status and pointing at the evidence" 0 "J8: the cancel of a job of 100000 rows: the scenario program exited 1" "$out" "$rc"
+verdict "jobs_j8: ... and then prints the whole evidence: the job's last engine lines and module 1's tail" 0 "the last 150 lines of jobs-a that mention job 00000000-0000-4000-8000-0000000000e8" "$out" "$rc"
+verdict "jobs_j8: ... module 1's tail too" 0 "the last 80 lines of module 1 (m1j)" "$out" "$rc"
+verdict "jobs_j8: ... and the failure is the stage's own die, never a green" 0 "DIE: J8: the cancel of a job of 100000 rows" "$out" "$rc" "RC-OF-J8: 0"
+out="$(j8run rc1nojob)"; rc=$?
+verdict "jobs_j8: a failure before the job existed says there is no engine line to read" 0 "the scenario program printed no job id (the job was never created)" "$out" "$rc"
+
 # ── jobs_not_checked ──
 out="$( WORK="$T"; . "$T/env.sh"; . "$HERE/stage.sh"; jobs_not_checked )"; rc=$?
 verdict "jobs_not_checked: says it is module 1 only" 0 "module 1 ONLY" "$out" "$rc"
@@ -453,7 +564,7 @@ verdict "jobs_not_checked: ends with one grep-able line that starts with NOT CHE
 
 # ── the wiring of the scope run: its text is read (it needs Docker to run) ──
 wire="$( WORK="$T"; . "$T/env.sh"; . "$HERE/stage.sh"; declare -f jobs_run jobs_scope_run jobs_j2 jobs_kill_point )"
-verdict "jobs_run: runs the infrastructure, the stages J1-J4, J6 and J7, the summary (and J7's), the leak scan and the exposure check, in that order" 0 "line-ok" "$(printf '%s\n' "$wire" | grep -E '^    (jobs_infra|jobs_j1|jobs_j2|jobs_j3|jobs_j4|jobs_j6|jobs_j7|jobs_summary|jobs_j7_summary|jobs_secret_leak|jobs_exposure);?$' | tr -d ' ;' | tr '\n' ' ' | grep -qx 'jobs_infra jobs_j1 jobs_j2 jobs_j3 jobs_j4 jobs_j6 jobs_j7 jobs_summary jobs_j7_summary jobs_secret_leak jobs_exposure ' && echo line-ok || echo WRONG-ORDER)" 0
+verdict "jobs_run: runs the infrastructure, the stages J1-J4, J6, J7 and J8, the summary (and J7's and J8's), the leak scan and the exposure check, in that order" 0 "line-ok" "$(printf '%s\n' "$wire" | grep -E '^    (jobs_infra|jobs_j1|jobs_j2|jobs_j3|jobs_j4|jobs_j6|jobs_j7|jobs_j8|jobs_summary|jobs_j7_summary|jobs_j8_summary|jobs_secret_leak|jobs_exposure);?$' | tr -d ' ;' | tr '\n' ' ' | grep -qx 'jobs_infra jobs_j1 jobs_j2 jobs_j3 jobs_j4 jobs_j6 jobs_j7 jobs_j8 jobs_summary jobs_j7_summary jobs_j8_summary jobs_secret_leak jobs_exposure ' && echo line-ok || echo WRONG-ORDER)" 0
 verdict "jobs_scope_run: calls jobs_run and ends the run" 0 "exit 0" "$wire" 0
 verdict "jobs_kill_point: the kill is proven, the mid-state is asserted and the confirm is replayed" 0 "jobs_prove_killed jobs-a" "$wire" 0
 verdict "jobs_kill_point: ... the state of the database is asserted at the kill" 0 'jobs_scn state --job "$JOB" --expect "$mid"' "$wire" 0
@@ -544,6 +655,22 @@ verdict "dormancy: a name that merely contains jobs does not switch it on" 0 "JO
 verdict "dormancy: the scope gotrue (FULL_INCLUDES names jobs) does not switch it on" 0 "JOBS_ON=0 files=0" "$(jobs_state gotrue 'jobs')" 0
 verdict "dormancy: the scope jobs switches it on: the compose file and the profile" 0 "JOBS_ON=1 files=4" "$(jobs_state jobs '')" 0
 verdict "dormancy: the full run with FULL_INCLUDES naming jobs switches it on (the lead's one-word change)" 0 "JOBS_ON=1 files=4" "$(jobs_state full 'm2worker m1node jobs')" 0
+
+BIGC="$HERE/../jobscenario/bigcancel.go"
+j8go="$(sed -n '/^var bigCancelOKs = \[\]string{/,/^}/p' "$BIGC" | sed -n 's/^[[:space:]]*"\([a-z0-9_]*\)",$/\1/p')"
+j8oks="$( . "$HERE/stage.sh" >/dev/null 2>&1; printf '%s\n' "${JOBS_J8_OKS[@]}" )"
+verdict "consistency: the J8 list of the stage is the scenario program's bigCancelOKs, in the same order (a name added to one and not the other is red)" 0 "same" "$([ -n "$j8go" ] && [ "$j8go" = "$j8oks" ] && echo same || printf 'go: %s\nstage: %s' "$(printf '%s' "$j8go" | tr '\n' ' ')" "$(printf '%s' "$j8oks" | tr '\n' ' ')")" 0
+bad_names=""
+for name in $j8go; do [ "$(grep -c "v.check(\"$name\"" "$BIGC")" = 1 ] || bad_names="$bad_names $name"; done
+verdict "consistency: every property of J8 is checked, exactly once, by a v.check call of bigcancel.go" 0 "once-each" "$([ -z "$bad_names" ] && echo once-each || echo "not exactly once:$bad_names")" 0
+verdict "consistency: no name of the J8 list appears twice" 0 "unique" "$([ -z "$(printf '%s\n' "$j8oks" | sort | uniq -d)" ] && echo unique || echo duplicated)" 0
+verdict "consistency: stage J8 names no cancel target of its own: it gives the scenario program no --target, and the program's default is the dial's (config.DefaultCancelTargetSeconds)" 0 "dials-default" "$(! sed -n '/^jobs_j8() {/,/^}/p' "$HERE/stage.sh" | grep -qE -- '--target' && grep -q 'config.DefaultCancelTargetSeconds' "$BIGC" && echo dials-default || echo WRONG)" 0
+verdict "consistency: the instances run with the dial's default (the compose file sets no PLATFORM_CANCEL_TARGET_SECONDS), so the target the program asserts is the target the engine uses" 0 "default-runs" "$(grep -q 'PLATFORM_CANCEL_TARGET_SECONDS' "$COMPOSE" && echo "the compose file sets the dial" || echo default-runs)" 0
+verdict "consistency: stage J8's default list is the longest list the job API takes (internal/jobs DefaultMaxRows)" 0 "same-limit" "$(a="$(sed -n 's/^[[:space:]]*DefaultMaxRows = \([0-9]*\).*/\1/p' "$ROOT/internal/jobs/validate.go" | head -1)"; b="$( . "$HERE/stage.sh" >/dev/null 2>&1; echo "$JOBS_J8_ROWS" )"; [ -n "$a" ] && [ "$a" = "$b" ] && echo same-limit || echo "store: '$a' stage: '$b'")" 0
+verdict "consistency: J8 cancels through the platform's API as the user (POST /v1/jobs/{id}/cancel), and calls module 1's cancel route itself exactly once, after the window (it must never do the engine's work during the measurement)" 0 "api-then-window" "$(n="$(grep -c '\.Cancel(ctx, b\.ref)' "$BIGC")"; l1="$(grep -n '"/v1/jobs/"+job+"/cancel"' "$BIGC" | head -1 | cut -d: -f1)"; l2="$(grep -n 'termAt := b\.waitTerminal' "$BIGC" | head -1 | cut -d: -f1)"; l3="$(grep -n '\.Cancel(ctx, b\.ref)' "$BIGC" | head -1 | cut -d: -f1)"; [ "$n" = 1 ] && [ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] && grep -q 'http.MethodPost, "/v1/jobs/"+job+"/cancel"' "$BIGC" && echo api-then-window || echo "calls=$n api=$l1 wait=$l2 hand=$l3")" 0
+verdict "consistency: J8 samples while it waits (every five seconds by default, in a goroutine with a database connection of its own) and prints every sample when it fails" 0 "samples" "$(grep -q 'sample-s", 5' "$BIGC" && grep -q 'go b.sampler(' "$BIGC" && grep -q 'func (b \*bigCancel) printSamples' "$BIGC" && grep -q 'b.printSamples()' "$BIGC" && echo samples || echo WRONG)" 0
+verdict "consistency: J8 runs after J7 and its summary after J7's, in jobs_run (and the stage keeps its lines in jobs-j8.log, emptied at the start of the run)" 0 "ordered" "$(sed -n '/^jobs_run() {/,/^}/p' "$HERE/stage.sh" | grep -E '^  (jobs_j7|jobs_j8|jobs_summary|jobs_j7_summary|jobs_j8_summary);?$' | tr -d ' ;' | tr '\n' ' ' | grep -qx 'jobs_j7 jobs_j8 jobs_summary jobs_j7_summary jobs_j8_summary ' && sed -n '/^jobs_run() {/,/^}/p' "$HERE/stage.sh" | grep -q ': > "\$WORK/jobs-j8.log"' && echo ordered || echo WRONG)" 0
+verdict "consistency: the engine and module 1 are given the time J8 needs: the step timeout is the dial's default (two minutes) and the compose file keeps the instances at the debug level (the walk's own lines are debug)" 0 "debug-and-default" "$(blk="$(awk '$0=="  jobs-a:" {p=1; next} p && /^  [a-z0-9]/ {p=0} p' "$COMPOSE")"; ! printf '%s\n' "$blk" | grep -q 'PLATFORM_JOB_STEP_TIMEOUT_SEC' && printf '%s\n' "$blk" | grep -q 'PLATFORM_LOG_LEVEL: debug' && echo debug-and-default || echo WRONG)" 0
 
 # the workflows
 verdict "workflows: the harness workflow offers the scope jobs" 0 "offered" "$(grep -qE '^          - jobs$' "$ROOT/.github/workflows/harness.yml" && echo offered || echo missing)" 0

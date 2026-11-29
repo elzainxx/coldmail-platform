@@ -272,7 +272,9 @@ func newUARig(t *testing.T, f *fakeUA) *rig {
 	return &rig{t: t, m: m, api: a, admins: adm, mux: mux}
 }
 
-func (r *rig) adminToken() string { return r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2")) }
+func (r *rig) adminToken() string {
+	return r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2", "session_id", liveSession))
+}
 
 // uaSend sends a request as the administrator at aal2; a non-empty body is application/json.
 func (r *rig) uaSend(method, path, body string) *httptest.ResponseRecorder {

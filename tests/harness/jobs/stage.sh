@@ -28,6 +28,10 @@
 #                 results says it was made under the opt-out policy module 1's own describe publishes, and the stand-in received NOT ONE request; the one who did not (the paired control) holds 2 a row with the vendor unit,
 #                 the stand-in received a request for every row and every answer was charged at the vendor's price. Every assertion prints `J7 OK <name>` (JOBS_J7_OKS), each exactly once (jobs_j7_summary). The two jobs are
 #                 verified like J1's (the same invariants) but their runs are kept out of J1-J4's fixed counts.
+#   J8 big cancel (Phase 8 A1) a verification job of 100000 lines is cancelled by its user as soon as module 1 holds it (and has settled a row); the platform job must be `cancelled` within the target of the dial
+#                 PLATFORM_CANCEL_TARGET_SECONDS (the scenario program reads its default from internal/config), and the books close against module 1's own report (every row one result, the reserve closed, charges
+#                 only for rows module 1 settled). It samples every five seconds while it waits and prints, whatever the verdict, the numbers that say where the time went (the `bigcancel` fact, the engine's own
+#                 slow-step lines for the job) and, when it fails, every sample, module 1's cancel route called by hand and the log tails. Every assertion prints `J8 OK <name>` (JOBS_J8_OKS), each exactly once.
 #   evidence      every `verify` prints one `OK <name>` line per invariant (JOBS_VERIFY_OKS); a run that prints fewer, more or other lines is RED, and so is a run with fewer `verify` runs than the stages make; J6's
 #                 `J6 OK` lines are counted the same way.
 #
@@ -768,6 +772,101 @@ jobs_j7_summary() {
   echo "  J7: ${#JOBS_J7_OKS[@]} of ${#JOBS_J7_OKS[@]} assertions held (the per-user vendor opt-out: an opted-out job holds 1 a row and never reaches the vendor, the opted-in control holds 2 and reaches it)"
 }
 
+# ── J8: a cancel of a big job (Phase 8, chunk A1) ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+# WHAT IT PROVES. A verification job of JOBS_J8_ROWS distinct addresses (100000: the longest list the job API takes) is created, previewed, confirmed and started through the platform's HTTP API, and its user CANCELS it
+# as soon as module 1 holds it and has settled a row. The scenario program (tests/harness/jobscenario/bigcancel.go, command bigcancel) measures the seconds from the cancel request until the platform job is
+# `cancelled` and asserts the target of the dial PLATFORM_CANCEL_TARGET_SECONDS: the program reads the dial's DEFAULT from internal/config (this stage names no number of its own, and the instances run with the
+# default). A cancel of 10240 rows ended in seconds and one of 50000 or 100000 stayed `cancelling` for a quarter of an hour with nothing recorded; this stage is the proof that it no longer does, and, when it does,
+# the evidence of where the time goes: the samples (every five seconds: the job's status and results, module 1's own totals and how long they took to read, one page of the platform's results and how long it took),
+# module 1's cancel route called by hand once the window has passed, the engine's own slow-step lines for the job and the tails of the two logs. The books are then checked against module 1's own report (every row
+# one result, the reserve closed and released once, charges only for rows module 1 settled, the drift views empty).
+# The numbers to read: the `{"fact":"bigcancel",...}` line (cancel_to_cancelled_s, cancel_to_cancelled_db_s, cancelling_to_completing_db_s, module1_cancel_route_s, max_results_page_ms) and, in the evidence,
+# the lines `a job step took longer than the slow-step limit` (their `phases` say how long the cancel call, module 1's listing and the recording of the pages took).
+JOBS_J8_ROWS="${JOBS_J8_ROWS:-100000}"       # J8: a list of this many lines (20 malformed and 20 repeats among them)
+# the lines stage J8 must print, one each, as `J8 OK <name>` (the scenario program prints `OK <name>` for each: tests/harness/jobscenario/bigcancel.go, bigCancelOKs; the selftest holds the two lists equal)
+JOBS_J8_OKS=(
+  cancel_reached_cancelled_within_the_target
+  job_cancelled_with_its_dates
+  every_row_has_one_result_and_results_equal_rows
+  one_charge_per_item
+  charges_equal_results_with_a_unit
+  charges_only_for_rows_module_1_settled
+  settlement_drift_empty
+  balance_drift_empty
+  reserve_closed
+  one_release_per_reserve
+  module_report_covers_the_pending_rows
+  module_report_equals_results
+  module_totals_settled_plus_cancelled_equal_submitted
+  module_holds_the_job_once
+  events_legal_and_once_each
+  cancel_slow_event_only_when_past_the_target
+  proof_not_vacuous
+  control_checks_detect_corruption
+)
+
+# jobs_j8_evidence <job> [full|slow]: what the platform's instance logged for the job: always the engine's slow-step lines (a step over five seconds, with where its time went) and how many there were; with `full` (the
+# stage failed) also the last 150 lines that mention the job and the last 80 lines of module 1. The job's id and the engine's own words are in these lines; no token, key or address is.
+jobs_j8_evidence() {
+  local job="$1" mode="${2:-full}" lines n
+  if [ -z "$job" ]; then echo "  J8 evidence: the scenario program printed no job id (the job was never created): there is no engine line to read"; return 0; fi
+  lines="$(DC logs --no-color jobs-a 2>&1 | grep -F "\"job\":\"$job\"" || true)"
+  n="$(printf '%s\n' "$lines" | grep -cF 'a job step took longer than the slow-step limit' || true)"
+  echo "  ---- J8 evidence: $n engine step(s) of job $job took longer than the slow-step limit (jobs-a's log; the last 40, each with its phases) ----"
+  printf '%s\n' "$lines" | grep -F 'a job step took longer than the slow-step limit' | tail -40 | cut -c1-1000 | sed 's/^/     | /'
+  if [ "$mode" = full ]; then
+    echo "  ---- J8 evidence: the last 150 lines of jobs-a that mention job $job ----"
+    printf '%s\n' "$lines" | tail -150 | cut -c1-700 | sed 's/^/     | /'
+    echo "  ---- J8 evidence: the last 80 lines of module 1 (m1j) ----"
+    DC logs --no-color --tail 80 m1j 2>&1 | cut -c1-500 | sed 's/^/     | /'
+  fi
+}
+
+jobs_j8() {
+  STAGE=jobs-bigcancel; banner J8 "a cancel of a big job: a verification job of $JOBS_J8_ROWS lines is cancelled by its user as soon as module 1 holds it; the platform job must be cancelled within the target of PLATFORM_CANCEL_TARGET_SECONDS (its default), the books must close, and where the time goes is measured"
+  local f job name c total
+  : > "$WORK/jobs-j8.log"
+  DC stop -t 10 jobs-b >/dev/null 2>&1 || true                          # ONE instance: the one that serves the requests is the one whose engine and log are read
+  jobs_up jobs-a ""
+  jobs_m1j_vendor off                                                    # module 1 as stages J1 to J4 ran it: J7 left its vendor fallback ON and wired to the stand-in, and a list of NXDOMAIN names must not reach it
+  jobs_scn bigcancel --api "$JOBS_API_A" --rows "$JOBS_J8_ROWS"
+  f="$(jobs_fact created)"; job="$(jobs_get "$f" job)"
+  if [ "$JOBS_RC" != 0 ]; then
+    jobs_j8_evidence "$job" full
+    die "J8: the cancel of a job of $JOBS_J8_ROWS rows: the scenario program exited $JOBS_RC (its reason, the evidence and every sample are above)"
+  fi
+  for name in "${JOBS_J8_OKS[@]}"; do
+    c="$(printf '%s\n' "$JOBS_OUT" | grep -cx "OK $name" || true)"
+    [ "$c" = 1 ] || die "J8: the scenario program printed 'OK $name' $c time(s), want exactly once: the check did not run (or ran twice)"
+    jobs_j8_ok "$name"
+  done
+  total="$(printf '%s\n' "$JOBS_OUT" | grep -c '^OK ' || true)"
+  [ "$total" = "${#JOBS_J8_OKS[@]}" ] || die "J8: the scenario program printed $total OK line(s), want exactly ${#JOBS_J8_OKS[@]}: it printed a line this stage does not know"
+  f="$(jobs_fact bigcancel)"
+  [ -n "$f" ] || die "J8: the scenario program printed no summary line (the fact bigcancel)"
+  echo "  J8: job $job of $JOBS_J8_ROWS lines was cancelled $(jobs_get "$f" cancel_to_cancelled_s) s after the request (the database says $(jobs_get "$f" cancel_to_cancelled_db_s) s; target $(jobs_get "$f" target_s) s): cancelling to completing $(jobs_get "$f" cancelling_to_completing_db_s) s, completing to cancelled $(jobs_get "$f" completing_to_cancelled_db_s) s; module 1 ended: $(jobs_get "$f" module1_final); $(jobs_get "$f" charged) charge row(s); slowest results page $(jobs_get "$f" max_results_page_ms) ms, slowest read of module 1's status $(jobs_get "$f" max_module1_status_ms) ms"
+  jobs_j8_evidence "$job" slow
+}
+
+# jobs_j8_ok <name>: one assertion of J8 held: its line is printed and kept (jobs_j8_summary counts them).
+jobs_j8_ok() {
+  echo "  J8 OK $1"
+  echo "J8 OK $1" >> "$WORK/jobs-j8.log"
+}
+
+# jobs_j8_summary: the J8 evidence: every name of JOBS_J8_OKS printed exactly once and nothing else, by the lines jobs_j8_ok kept
+jobs_j8_summary() {
+  local name c total
+  [ -s "$WORK/jobs-j8.log" ] || die "no J8 line was kept: stage J8 proved nothing (it did not run, or it printed no assertion)"
+  for name in "${JOBS_J8_OKS[@]}"; do
+    c="$(grep -cx "J8 OK $name" "$WORK/jobs-j8.log" || true)"
+    [ "$c" = 1 ] || die "J8 printed 'J8 OK $name' $c time(s), want exactly once: the assertion did not run (or ran twice)"
+  done
+  total="$(grep -c '^J8 OK ' "$WORK/jobs-j8.log" || true)"
+  [ "$total" = "${#JOBS_J8_OKS[@]}" ] || die "J8 printed $total 'J8 OK' line(s), want exactly ${#JOBS_J8_OKS[@]}: it printed an assertion this stage does not know"
+  echo "  J8: ${#JOBS_J8_OKS[@]} of ${#JOBS_J8_OKS[@]} assertions held (a cancel of a job of $JOBS_J8_ROWS lines reached cancelled within the target, and the books closed)"
+}
+
 # ── the end: evidence, leak scan, exposure ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 jobs_summary() {
   local want n
@@ -833,7 +932,7 @@ jobs_exposure() {
 
 # ── the whole stage, and the scope ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 jobs_run() {
-  : > "$WORK/jobs-run.log"; : > "$WORK/jobs-ok.log"; : > "$WORK/jobs-j6.log"; : > "$WORK/jobs-j7.log"
+  : > "$WORK/jobs-run.log"; : > "$WORK/jobs-ok.log"; : > "$WORK/jobs-j6.log"; : > "$WORK/jobs-j7.log"; : > "$WORK/jobs-j8.log"
   rm -f "$WORK"/jobs-m1j-before-switch-*.log
   # in a full run the legacy platform containers (engine OFF) would win the leader lock and hold every job where it is, and the legacy module 1 would drain the same queue: they stop here
   if [ "$SCOPE" = full ]; then DC stop -t 10 platform platform-2 m1 >/dev/null 2>&1 || true; fi
@@ -844,13 +943,15 @@ jobs_run() {
   jobs_j4
   jobs_j6
   jobs_j7
+  jobs_j8
   jobs_summary
   jobs_j7_summary
+  jobs_j8_summary
   jobs_secret_leak
   jobs_exposure
 }
 
-# H_SCOPE=jobs: Postgres, the four migration chains, the install step after module 1's and the first admin (stages 1-4b ran), then the stages above (J0-J4, J6 and J7) and nothing else (no module 2 or 3, no probe, no outage or
+# H_SCOPE=jobs: Postgres, the four migration chains, the install step after module 1's and the first admin (stages 1-4b ran), then the stages above (J0-J4, J6, J7 and J8) and nothing else (no module 2 or 3, no probe, no outage or
 # leader stage of the full run). Called by run.sh after stage 4b; it never returns (it exits with the run's own status, the EXIT trap tears the stack down).
 jobs_scope_run() {
   STAGE=services; banner 5 "scope jobs: module 1 (m1j), its fixture DNS and two platform instances with the job engine on (modules 2 and 3 are not started)"
@@ -861,7 +962,7 @@ jobs_scope_run() {
   jobs_not_checked
   echo "  - everything outside the job engine: module 2, module 3, the probe, the outage and leader stages of the full run and the ledger check are NOT run in this scope (H_SCOPE=full runs them)"
   echo
-  echo "HARNESS RESULT: GREEN (scope jobs: $JOBS_VERIFIED verified jobs, $(grep -c ' OK ' "$WORK/jobs-ok.log" || true) invariant lines, ${#JOBS_J6_OKS[@]} J6 assertions, ${#JOBS_J7_OKS[@]} J7 assertions) — the platform's own process was killed at five points, a leader was killed, module 1 was stopped: every job ended with the books closed; module 1's vendor fallback was switched off, on and off again and the reserve followed it (1, 2, 1 credits a row); and with the vendor ON, a customer who opted out held 1 credit a row and never reached it, the one who did not held 2 and reached it for every row"
+  echo "HARNESS RESULT: GREEN (scope jobs: $JOBS_VERIFIED verified jobs, $(grep -c ' OK ' "$WORK/jobs-ok.log" || true) invariant lines, ${#JOBS_J6_OKS[@]} J6 assertions, ${#JOBS_J7_OKS[@]} J7 assertions, ${#JOBS_J8_OKS[@]} J8 assertions) — the platform's own process was killed at five points, a leader was killed, module 1 was stopped: every job ended with the books closed; module 1's vendor fallback was switched off, on and off again and the reserve followed it (1, 2, 1 credits a row); and with the vendor ON, a customer who opted out held 1 credit a row and never reached it, the one who did not held 2 and reached it for every row; and a cancel of a job of $JOBS_J8_ROWS lines reached cancelled within the target, with the books closed"
   exit 0
 }
 
@@ -884,11 +985,15 @@ jobs_not_checked() {
   - J7 (the per-user vendor opt-out) runs ONE opted-out and ONE opted-in customer through the real platform and the real module 1 with module 1's own ZeroBounce stand-in as the vendor (its test/zbstub: no real vendor, no real key); NOT exercised: a vendor
     that errors, times out or is over its cap for an opted-in job, a vendor-derived cache answer that answers an opted-out job (no call is made for it: it is charged at the cache unit by rule M1-01), an opted-out job whose module 1 loses the opt-out policy
     after the confirm (the unit tests of internal/jobengine hold that it waits, free), the settings routes beyond the one PUT the scenario program makes (the db-tests and the API unit tests hold them), and more than one job per customer.
+  - J8 (a cancel of a big job) cancels ONE job of JOBS_J8_ROWS (100000) distinct addresses, through ONE instance, with module 1's vendor fallback off, and measures the seconds from the request until the platform job is
+    `cancelled`; NOT exercised: a cancel of a send job of that size (modules 2 and 3), a cancel while two instances take turns, a cancel with module 1 down or answering slowly (the stage waits for the answer it is
+    given), several cancels at once, a job whose rows module 1 has mostly settled, and a cancel before module 1 holds the job. The timing is of this runner and this module 1 (its resolver is the fixture DNS, its
+    SMTP stage is unwired): a number from another machine is not this number, which is why the assertion is the dial's target and the rest is printed as evidence, never a bound of its own.
   - the two instances share one database and one network: a partition between the leader and the database (a leader that is cut off and not killed keeps its server-side session and so the lock), more than two instances and a pass that is
     already running when its instance loses the lock are not exercised; the leader is killed with SIGKILL, so the server sees the closed socket at once.
   - the scenario program mints its users' tokens itself (HS256, the secret both instances were given): GoTrue's own tokens are the gotrue scope's; the program is a harness caller, not a browser.
-  - a job's size: 60 lines for four kills and the baseline, JOBS_SETTLE_ROWS (1500) for the settle kill, JOBS_J3_ROWS (1500) and JOBS_OUTAGE_ROWS (1500) for the others; a list near the engine's limit of 20000 rows, two jobs of one customer at
+  - a job's size: 60 lines for four kills and the baseline, JOBS_SETTLE_ROWS (1500) for the settle kill, JOBS_J3_ROWS (1500) and JOBS_OUTAGE_ROWS (1500) for the others; a list of 100000 lines is run by J8 alone (a cancel), never through a kill, an outage or a second instance; two jobs of one customer at
     once and a job that runs for hours are not exercised.
 EOF
-  echo "NOT CHECKED: modules 2 and 3, a kill at any instant but the five points, a SIGKILL or a slow module 1, a verdict module 1 does not give on the fixture DNS, a partition, more than two instances, a job near 20000 rows"
+  echo "NOT CHECKED: modules 2 and 3, a kill at any instant but the five points, a SIGKILL or a slow module 1, a verdict module 1 does not give on the fixture DNS, a partition, more than two instances, a cancel of a job that is not module 1's 100000-address job"
 }

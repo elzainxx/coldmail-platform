@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/coldmail-platform/platform/internal/config"
 	"github.com/coldmail-platform/platform/internal/gotrue"
@@ -27,16 +28,46 @@ func gotrueClient(cfg config.Config) (*gotrue.Client, error) {
 
 // newSessionService builds the session routes (internal/session, Docs/session-api.md) over the client, when the web app is served and a client exists: the routes are the app's own sign-in, so a
 // service that serves no app mounts none (a request for one is the catch-all's 404). One log line says what is on, with booleans and the cookie's lifetime and no address or key. nil means nothing to mount.
+// With no admin side (newSessionServiceWith) nobody can be enrolled and no administrator session is recorded.
 func newSessionService(cfg config.Config, c *gotrue.Client, served bool, log *slog.Logger) (*session.Service, error) {
+	return newSessionServiceWith(cfg, c, served, log, adminSide{})
+}
+
+// adminSide is what the session routes need to know who holds a token and what they are (Phase 8, A2 and A3): the token verifier and the platform's own record of administrators' second factors. Both or
+// neither: a platform with no key source (no PLATFORM_JWT_SECRET or PLATFORM_JWKS_URL) cannot tell who holds a token and enrols nobody.
+type adminSide struct {
+	Verifier session.TokenVerifier
+	Admins   session.AdminSide
+}
+
+// adminSideOf is the admin side of the process: the job API's verifier and the admin store's enrolment half. Without the verifier it is empty (and the nil pointer is never put in an interface).
+func adminSideOf(deps apiDeps) adminSide {
+	if deps.Auth == nil || deps.Admin == nil {
+		return adminSide{}
+	}
+	return adminSide{Verifier: deps.Auth, Admins: deps.Admin.Enrolment()}
+}
+
+// newSessionServiceWith is newSessionService with the admin side: the dials it reads are PLATFORM_ADMIN_SESSION_HOURS and PLATFORM_ADMIN_ENROL_ATTEMPTS.
+func newSessionServiceWith(cfg config.Config, c *gotrue.Client, served bool, log *slog.Logger, as adminSide) (*session.Service, error) {
 	if !served || c == nil {
 		return nil, nil
 	}
-	s, err := session.New(session.Config{Auth: c, Logger: log, PublicBaseURL: cfg.PublicBaseURL, MaxAge: cfg.SessionMax})
+	sc := session.Config{Auth: c, Logger: log, PublicBaseURL: cfg.PublicBaseURL, MaxAge: cfg.SessionMax}
+	if as.Verifier != nil && as.Admins != nil {
+		sc.Verifier, sc.Admins = as.Verifier, as.Admins
+		sc.AdminSessionTTL, sc.EnrolAttempts = cfg.AdminSessionTTL, cfg.AdminEnrolAttempts
+	}
+	s, err := session.New(sc)
 	if err != nil {
 		return nil, fmt.Errorf("build the session routes: %w", err)
 	}
 	log.Info("session routes mounted", "routes", len(session.Routes()), "cookie_days", int(cfg.SessionMax.Hours()/24),
-		"origin_pinned", cfg.PublicBaseURL != "", "invitations", c.HasServiceKey())
+		"origin_pinned", cfg.PublicBaseURL != "", "invitations", c.HasServiceKey(),
+		"admin_side", sc.Verifier != nil, "admin_session_hours", int(sc.AdminSessionTTL/time.Hour), "admin_enrol_attempts", sc.EnrolAttempts)
+	if sc.Verifier == nil {
+		log.Warn("the session routes cannot tell who holds a token", "effect", "nobody can enrol an authenticator and no administrator session is recorded", "set", config.VarJWTSecret+" or "+config.VarJWKSURL)
+	}
 	return s, nil
 }
 

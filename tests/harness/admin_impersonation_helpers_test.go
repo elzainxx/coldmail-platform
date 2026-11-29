@@ -163,7 +163,7 @@ func newImpEnv(t *testing.T) *impEnv {
 
 // aal2 is a token of the login at the second-factor assurance level; aal1 one at the first.
 func (e *impEnv) aal2(login string) string {
-	return e.mint.Mint(e.mint.Good(login).With("aal", "aal2"))
+	return e.mint.Mint(e.mint.Good(login).With("aal", "aal2", "session_id", adminTestSession))
 }
 func (e *impEnv) aal1(login string) string {
 	return e.mint.Mint(e.mint.Good(login).With("aal", "aal1"))

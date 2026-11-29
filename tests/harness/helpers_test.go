@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/coldmail-platform/platform/internal/admin"
 	"github.com/coldmail-platform/platform/internal/dsnscrub"
 )
 
@@ -48,11 +49,13 @@ func requireEnv(t *testing.T, name string) string {
 	return v
 }
 
+// testCtx is the context of a test: it ends with the test (or after three minutes) and carries the harness's administrator session (adminTestSession: every administrator the harness seeds has a live row for it,
+// admin_session_helpers_test.go), which only the admin store reads. A test that is about sessions builds its own contexts with admin.WithSession.
 func testCtx(t *testing.T) context.Context {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	t.Cleanup(cancel)
-	return ctx
+	return admin.WithSession(ctx, adminTestSession)
 }
 
 // scrubbed is an error's text with any connection string or password taken out (internal/dsnscrub), so a failed dial

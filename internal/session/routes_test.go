@@ -215,10 +215,13 @@ func TestPassword_NeedsABearerPassesItUnchangedAndNeverTakesTheCookie(t *testing
 
 // ---- mfa -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+// The body of the enrolment is what it always was (the factor, the secret, the URI, the QR as SVG); since Phase 8 it is given only to an active administrator who brings a live enrolment code. The refusals of
+// the others are in adminflow_test.go.
 func TestMFAEnroll_ReturnsTheFactorAndTheQRAsSVGAndLogsNoneOfIt(t *testing.T) {
-	e := newEnv(t)
-	bearer := e.gt.mintBearer()
-	a := e.do(req{path: "/session/mfa/enroll", bearer: bearer, noWalls: true})
+	e := newAdminEnv(t, 5)
+	code := e.side.issue(e.admin, 30*time.Minute)
+	bearer, _, _ := e.signIn()
+	a := e.enroll(bearer, code)
 	if a.code != 200 {
 		t.Fatalf("enroll = %d %s", a.code, a.body)
 	}
@@ -239,7 +242,7 @@ func TestMFAEnroll_ReturnsTheFactorAndTheQRAsSVGAndLogsNoneOfIt(t *testing.T) {
 	}
 	// nothing of the factor in the log
 	logs := e.logs.String()
-	for _, leak := range []string{"SECRET-TOTP-XYZ", "otpauth", "QR-XYZ", "<svg", bearer} {
+	for _, leak := range []string{"SECRET-TOTP-XYZ", "otpauth", "QR-XYZ", "<svg", bearer, code} {
 		if strings.Contains(logs, leak) {
 			t.Errorf("the log holds %q: %s", leak, logs)
 		}
@@ -249,13 +252,19 @@ func TestMFAEnroll_ReturnsTheFactorAndTheQRAsSVGAndLogsNoneOfIt(t *testing.T) {
 	if last := r[len(r)-1]; last.Path != "/factors" || last.Header.Get("Authorization") != "Bearer "+bearer {
 		t.Errorf("GoTrue was asked %+v", last)
 	}
-	// the controls: no bearer is no session and no call; a body is not taken
+	// the controls: no bearer is no session and no call; a bearer the platform cannot verify is no session; a body that is not JSON is not taken
 	before := e.gt.calls()
 	if x := e.do(req{path: "/session/mfa/enroll", noWalls: true}); x.code != 401 || x.errCode() != "no_session" || e.gt.calls() != before {
 		t.Errorf("no bearer = %d %s", x.code, x.body)
 	}
-	if x := e.do(req{path: "/session/mfa/enroll", bearer: "unknown.bearer.token", noWalls: true}); x.code != 401 || x.errCode() != "no_session" {
-		t.Errorf("a bearer GoTrue refuses = %d %s", x.code, x.body)
+	if x := e.do(req{path: "/session/mfa/enroll", bearer: "unknown.bearer.token", body: `{"enrolment_code":"x"}`, noWalls: true}); x.code != 401 || x.errCode() != "no_session" {
+		t.Errorf("a bearer the platform cannot verify = %d %s", x.code, x.body)
+	}
+	if x := e.do(req{path: "/session/mfa/enroll", bearer: bearer, body: "enrolment_code=x", ctype: "text/plain", noWalls: true}); x.code != 415 {
+		t.Errorf("a body that is not JSON = %d %s", x.code, x.body)
+	}
+	if x := e.do(req{path: "/session/mfa/enroll", bearer: bearer, body: `{"enrolment_code":"x","extra":1}`, noWalls: true}); x.code != 400 || x.errCode() != "bad_request" {
+		t.Errorf("an unknown member = %d %s", x.code, x.body)
 	}
 }
 
@@ -310,10 +319,11 @@ func TestMFAVerify_GivesTheAAL2SessionAndANewCookieAndAWrongCodeIsMFAInvalidCode
 
 // ---- the table of routes ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-func TestRoutes_AreTheEightOfTheSpecInOrderAndEachIsMounted(t *testing.T) {
+func TestRoutes_AreTheNineOfTheSpecInOrderAndEachIsMounted(t *testing.T) {
 	want := []string{
 		"POST /session/login", "POST /session/refresh", "POST /session/logout", "POST /session/forgot",
 		"POST /session/set-password", "POST /session/password", "POST /session/mfa/enroll", "POST /session/mfa/verify",
+		"GET /session/me",
 	}
 	if got := Routes(); strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("Routes() = %v, want %v", got, want)
@@ -321,10 +331,11 @@ func TestRoutes_AreTheEightOfTheSpecInOrderAndEachIsMounted(t *testing.T) {
 	if len(CookieRoutes()) != 2 {
 		t.Fatalf("cookie routes = %v", CookieRoutes())
 	}
-	// every one is answered by the service (not by the catch-all) when POSTed
+	// every one is answered by the service (not by the catch-all) when called with its own verb
 	e := newEnv(t)
 	for _, r := range Routes() {
-		a := e.do(req{path: strings.TrimPrefix(r, "POST "), noWalls: true})
+		method, path, _ := strings.Cut(r, " ")
+		a := e.do(req{method: method, path: path, noWalls: true})
 		if a.code == 404 || a.code == 405 || a.errCode() == "" {
 			t.Errorf("%s = %d %s: not answered by the session service", r, a.code, a.body)
 		}

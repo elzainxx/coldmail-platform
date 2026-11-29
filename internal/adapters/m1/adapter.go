@@ -50,6 +50,10 @@ const (
 	// verifyTimeoutFloor is the least time one synchronous verification may take: the module holds the request for its DNS lookups and the node's SMTP session (the control plane's
 	// node deadline is 15 s by default and 30 s in the harness).
 	verifyTimeoutFloor = 45 * time.Second
+	// cancelTimeoutFloor is the least time one cancel may take: module 1 answers within its own sweep budget (ADR-0025: eight seconds by default, a bounded chunk at a time) and then reads
+	// the job's status in the same call, which for a job of 100,000 rows is more than the 15 s default dial. A cancel that times out is repeated at the next tick, so a floor costs nothing
+	// when module 1 is fast and spares a wasted attempt when it is not (Phase 8, chunk A1). The dial (PLATFORM_MODULE_TIMEOUT_MS) applies when it is larger.
+	cancelTimeoutFloor = 45 * time.Second
 )
 
 // newErr is a typed refusal made here (an argument refused before any request, or a contract broken by what came back).

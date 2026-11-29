@@ -56,11 +56,14 @@ func (bgResolver) ByAuthUser(_ context.Context, id string) (tenant.Tenant, error
 
 type bgAdmins struct{}
 
-func (bgAdmins) Authenticate(_ context.Context, id string) (admin.Admin, error) {
-	if id == bgAdminLogin {
-		return admin.Admin{ID: id, DisplayName: "Ada"}, nil
+func (bgAdmins) Authenticate(ctx context.Context, id string) (admin.Admin, error) {
+	if id != bgAdminLogin {
+		return admin.Admin{}, admin.ErrNotAdmin
 	}
-	return admin.Admin{}, admin.ErrNotAdmin
+	if admin.SessionFrom(ctx) != liveSession {
+		return admin.Admin{}, admin.ErrNoSession
+	}
+	return admin.Admin{ID: id, DisplayName: "Ada"}, nil
 }
 
 type bgClock struct {
@@ -274,7 +277,7 @@ func newBGRig(t *testing.T, opts modclient.Options) *bgRig {
 
 // token is an administrator's access token at aal2 whose latest TOTP verification was `ago` before the rig's clock; ago < 0 means the token has no amr claim at all.
 func (r *bgRig) token(sub string, ago time.Duration) string {
-	c := r.m.Good(sub).With("aal", "aal2")
+	c := r.m.Good(sub).With("aal", "aal2", "session_id", liveSession)
 	if ago >= 0 {
 		c = c.With("amr", []map[string]any{{"method": "totp", "timestamp": r.clk.now().Add(-ago).Unix()}, {"method": "password", "timestamp": r.clk.now().Add(-ago - time.Hour).Unix()}})
 	}
@@ -606,7 +609,7 @@ func TestBreakGlass_NothingIsCachedBetweenRequests(t *testing.T) {
 func TestBreakGlass_TheTokensNewestTOTPEntryIsTheOneThatCounts(t *testing.T) {
 	r := newBGRig(t, modclient.Options{})
 	mint := func(entries []map[string]any) string {
-		return r.m.Mint(r.m.Good(bgAdminLogin).With("aal", "aal2", "amr", entries))
+		return r.m.Mint(r.m.Good(bgAdminLogin).With("aal", "aal2", "session_id", liveSession, "amr", entries))
 	}
 	now := r.clk.now()
 	cases := []struct {
@@ -745,7 +748,7 @@ func TestBreakGlass_APlainUserAndAnAdminOnAal1NeverReachTheService(t *testing.T)
 	}{
 		"a plain user at aal2 with a fresh code": {r.m.Mint(r.m.Good(bgPlainLogin).With("aal", "aal2", "amr", []map[string]any{{"method": "totp", "timestamp": r.clk.now().Unix()}})), 403, "forbidden"},
 		"an administrator at aal1":               {aal1Admin, 403, "mfa_required"},
-		"a forged token":                         {r.m.Forged(r.m.Good(bgAdminLogin).With("aal", "aal2")), 401, "unauthenticated"},
+		"a forged token":                         {r.m.Forged(r.m.Good(bgAdminLogin).With("aal", "aal2", "session_id", liveSession)), 401, "unauthenticated"},
 	} {
 		rec := r.post(c.tok, bgGood())
 		if rec.Code != c.code || bgErr(t, rec).Error.Code != c.want {
@@ -814,7 +817,7 @@ func TestBreakGlass_AnUnconfiguredRouteAnswers503AndTouchesNothing(t *testing.T)
 		b, _ := json.Marshal(bgGood())
 		req := httptest.NewRequest(http.MethodPost, "/v1/admin/m3/break-glass", bytes.NewReader(b))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+m.Mint(m.Good(bgAdminLogin).With("aal", "aal2")))
+		req.Header.Set("Authorization", "Bearer "+m.Mint(m.Good(bgAdminLogin).With("aal", "aal2", "session_id", liveSession)))
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req)
 		if rec.Code != 503 || bgErr(t, rec).Error.Code != "module_unconfigured" {
@@ -851,11 +854,11 @@ func TestBreakGlass_TheHandlerHandsTheServiceTheAdminTheBodyAndTheTokensLastTOTP
 		return rec
 	}
 	at := time.Now().Add(-30 * time.Second).Truncate(time.Second)
-	rec := do(m.Mint(m.Good(bgAdminLogin).With("aal", "aal2", "amr", []map[string]any{{"method": "totp", "timestamp": at.Unix()}})))
+	rec := do(m.Mint(m.Good(bgAdminLogin).With("aal", "aal2", "session_id", liveSession, "amr", []map[string]any{{"method": "totp", "timestamp": at.Unix()}})))
 	if rec.Code != 403 || bgErr(t, rec).Error.Code != "mfa_stale" {
 		t.Fatalf("the spy's ErrMFAStale came out as %d %s", rec.Code, rec.Body.String())
 	}
-	do(m.Mint(m.Good(bgAdminLogin).With("aal", "aal2")))
+	do(m.Mint(m.Good(bgAdminLogin).With("aal", "aal2", "session_id", liveSession)))
 	if len(spy.got) != 2 {
 		t.Fatalf("%d calls", len(spy.got))
 	}

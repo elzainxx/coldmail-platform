@@ -2,8 +2,11 @@
 //
 // WHO THE CALLER IS. One middleware (auth.go) stands in front of every route: the request must carry exactly one Bearer token, internal/auth verifies it, the login is resolved to an active platform user
 // (internal/tenant), and then, in this order: (1) the user must be an active administrator (admin.Store.Authenticate: platform.admins, disabled_at IS NULL), else 403 `forbidden` whatever the token says;
-// (2) the token's `aal` claim must be `aal2` (a TOTP factor verified in this session), else 403 `mfa_required`. A request that fails (1) or (2) reaches no handler and no store. Every store method
-// then checks the admin row again INSIDE ITS OWN TRANSACTION (admin.Store.Tx), so a handler cannot forget it and an admin disabled a moment ago is refused at once.
+// (2) the token's `aal` claim must be `aal2` (a TOTP factor verified in this session), else 403 `mfa_required`; (3) the token's session (its `session_id` claim) must have a LIVE row in platform.admin_sessions, a
+// row the platform wrote when IT verified the administrator's second factor (POST /session/mfa/verify) and that signing out, a new enrolment code or deactivation revokes: a signed-out administrator's token and a
+// token whose session the platform never saw (an aal2 token from a factor enrolled at the login service directly) get the same 403 `mfa_required`. A request that fails (1), (2) or (3) reaches no handler and no
+// store. Every store method then checks the admin row AND the session again INSIDE ITS OWN TRANSACTION (admin.Store.Tx, from the session this middleware put in the context), so a handler cannot forget it, an admin
+// disabled a moment ago is refused at once and so is a session revoked a moment ago.
 //
 // WHAT IT CALLS. Only internal/admin (and the stores and module clients it names in Deps): every rule is the store's, never this package's. The audit row of an action is written by the store in the
 // same transaction as the action; a content view writes its row FIRST (Docs/phase-7-spec.md, decision 11).
@@ -92,6 +95,18 @@ type Deps struct {
 	StuckAfter time.Duration
 	// ModuleStore is what the module routes write their audit rows with and read the stuck jobs from; nil means Store (the production wiring). Tests give a fake.
 	ModuleStore ModuleStore
+
+	// Alerts is the alert engine POST /v1/admin/alerts/test sends its test alert through (*alerts.Webhook, built by internal/app); nil: that route answers 503 `module_unconfigured` (`details.module` `alerts`).
+	Alerts AlertSender
+	// AlertAudit writes the audit row of a test alert; nil means Store (the production wiring). Tests give a fake.
+	AlertAudit AlertAuditor
+	// BreakGlassWatch is the break-glass watch whose status GET /v1/admin/me and GET /v1/admin/modules/health report as `break_glass` (*breakglass.Watcher, built by internal/app); nil: the state is `unknown`.
+	BreakGlassWatch BreakGlassWatch
+
+	// AdminMgmt is what the administrator-management handlers call (who the administrators are, making one, issuing a new enrolment code, switching one off); nil means Store (the production wiring). Tests give a fake.
+	AdminMgmt AdminManager
+	// EnrolCodeTTL is how long an enrolment code lasts (the dial PLATFORM_ADMIN_ENROL_CODE_MINUTES, Config.AdminEnrolCodeTTL); 0 means 30 minutes.
+	EnrolCodeTTL time.Duration
 }
 
 // API serves the admin routes. It holds nothing that changes after New.
@@ -143,6 +158,7 @@ type principal struct {
 	AdminID     string // platform.admins.id = public.users.id
 	DisplayName string
 	AuthUserID  string
+	SessionID   string // the token's session_id claim: the session whose live row the store checked ("" is never a principal)
 	Claims      auth.Claims
 }
 
@@ -156,7 +172,7 @@ type route struct {
 // allRoutes is the whole surface: one group per slice, each in its own file.
 func allRoutes() []route {
 	var out []route
-	for _, g := range [][]route{coreRoutes, usersRoutes, auditRoutes, monitorRoutes, impersonationRoutes, modulesRoutes, modulesM1Routes, breakglassRoutes} {
+	for _, g := range [][]route{coreRoutes, usersRoutes, auditRoutes, monitorRoutes, impersonationRoutes, modulesRoutes, modulesM1Routes, breakglassRoutes, adminsRoutes, alertsRoutes} {
 		out = append(out, g...)
 	}
 	return out
@@ -189,5 +205,7 @@ func (a *API) me(w http.ResponseWriter, _ *http.Request, p principal) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"admin": map[string]any{"id": p.AdminID, "display_name": p.DisplayName},
 		"aal":   p.Claims.AAL,
+		// the break-glass watch's status, for the banner the console shows on every admin page while module 3's credential reveal route is on (additive; alerts.go)
+		"break_glass": a.breakGlassView(false),
 	})
 }

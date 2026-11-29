@@ -1,0 +1,14 @@
+# coldmail-backup.timer — runs coldmail-backup.service every night. 03:17 UTC with a random delay of up to ten minutes, and a run missed while the host was down is made up at the next start.
+# Install with the service: systemctl enable --now coldmail-backup.timer ; look: systemctl list-timers coldmail-backup.timer
+[Unit]
+Description=run the coldmail database backup every night
+
+[Timer]
+OnCalendar=*-*-* 03:17:00 UTC
+RandomizedDelaySec=10min
+AccuracySec=1min
+Persistent=true
+Unit=coldmail-backup.service
+
+[Install]
+WantedBy=timers.target

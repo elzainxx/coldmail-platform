@@ -67,7 +67,7 @@ func (e *amhEnv) call(sub, aal, method, path string, body any) japResp {
 		q.Header.Set("Content-Type", "application/json")
 	}
 	if sub != "" {
-		q.Header.Set("Authorization", "Bearer "+e.mint.Mint(e.mint.Good(sub).With("aal", aal)))
+		q.Header.Set("Authorization", "Bearer "+e.mint.Mint(e.mint.Good(sub).With("aal", aal, "session_id", adminTestSession)))
 	}
 	resp, err := (&http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}).Do(q)
 	if err != nil {

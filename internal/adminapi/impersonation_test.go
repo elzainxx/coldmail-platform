@@ -21,7 +21,7 @@ const impTargetUser = "a1a1a1a1-0000-4000-8000-000000000001"
 // impDo sends a request as the administrator at aal2 and reports whether the store was reached (a panic of the absent pool is recovered here).
 func (r *rig) impDo(method, path, body string) (rec *httptest.ResponseRecorder, reachedStore bool) {
 	r.t.Helper()
-	tok := r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2"))
+	tok := r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2", "session_id", liveSession))
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+tok)
 	if body != "" {

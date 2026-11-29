@@ -134,8 +134,9 @@ usage:
   platform-migrate set-app-password      set the platform_app login password from PLATFORM_APP_PASSWORD
   platform-migrate up-and-set-password   up, then set-app-password (the password is checked first)
   platform-migrate create-first-admin --auth-user-id <uuid> --display-name <text>
-                                         create the FIRST admin from an existing Supabase login (refused once any
-                                         admin exists; run it after up; the flags are validated before connecting)
+                                         create the FIRST admin from an existing Supabase login and print their one-time
+                                         enrolment code ONCE (refused once any admin exists; run it after up; the flags
+                                         are validated before connecting)
   platform-migrate help
 
 environment (reference: Docs/migrator-reference.md):

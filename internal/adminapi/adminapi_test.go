@@ -33,14 +33,25 @@ func (fakeResolver) ByAuthUser(_ context.Context, id string) (tenant.Tenant, err
 	return tenant.Tenant{}, tenant.ErrUnknownLogin
 }
 
-type fakeAdmins struct{ calls int }
+// liveSession is the session of the administrators' tokens in these tests: the fakes below treat it as the one session that has a live row. A token with another session id, or none, is a session the platform
+// never saw.
+const liveSession = "5e55e550-0000-4000-8000-0000000000a1"
 
-func (f *fakeAdmins) Authenticate(_ context.Context, id string) (admin.Admin, error) {
+type fakeAdmins struct {
+	calls   int
+	revoked bool // the live session was revoked (a sign-out): the administrator is still active
+}
+
+// Authenticate is the store's contract: not an active administrator is ErrNotAdmin (whatever the session); an active one whose session has no live row is ErrNoSession.
+func (f *fakeAdmins) Authenticate(ctx context.Context, id string) (admin.Admin, error) {
 	f.calls++
-	if id == adminLogin {
-		return admin.Admin{ID: id, DisplayName: "Ada"}, nil
+	if id != adminLogin {
+		return admin.Admin{}, admin.ErrNotAdmin
 	}
-	return admin.Admin{}, admin.ErrNotAdmin
+	if f.revoked || admin.SessionFrom(ctx) != liveSession {
+		return admin.Admin{}, admin.ErrNoSession
+	}
+	return admin.Admin{ID: id, DisplayName: "Ada"}, nil
 }
 
 type rig struct {
@@ -106,9 +117,9 @@ func TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFac
 		t.Fatal("found 0 routes: the instrument matched nothing")
 	}
 	aal1 := func(sub string) string { return r.m.Mint(r.m.Good(sub).With("aal", "aal1")) }
-	aal2 := func(sub string) string { return r.m.Mint(r.m.Good(sub).With("aal", "aal2")) }
+	aal2 := func(sub string) string { return r.m.Mint(r.m.Good(sub).With("aal", "aal2", "session_id", liveSession)) }
 	noAAL := func(sub string) string { return r.m.Token(sub) }
-	forged := r.m.Forged(r.m.Good(adminLogin).With("aal", "aal2"))
+	forged := r.m.Forged(r.m.Good(adminLogin).With("aal", "aal2", "session_id", liveSession))
 
 	cases := []struct {
 		name   string
@@ -124,6 +135,9 @@ func TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFac
 		{"a disabled administrator at aal2", aal2(disabledUser), 403, "forbidden"},
 		{"an administrator at aal1", aal1(adminLogin), 403, "mfa_required"},
 		{"an administrator whose token has no aal claim", noAAL(adminLogin), 403, "mfa_required"},
+		{"an administrator at aal2 whose session the platform never saw (another session id)", r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2", "session_id", "5e55e550-0000-4000-8000-0000000000ff")), 403, "mfa_required"},
+		{"an administrator at aal2 whose token has no session_id claim", r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2")), 403, "mfa_required"},
+		{"an administrator at aal2 whose session_id is not a uuid", r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2", "session_id", "'; DROP TABLE platform.admins; --")), 403, "mfa_required"},
 	}
 	for _, rt := range allRoutes() {
 		for _, c := range cases {
@@ -188,5 +202,54 @@ func TestClassify_KnownErrors(t *testing.T) {
 		if codeStatus[code] == 0 {
 			t.Errorf("code %s has no status", code)
 		}
+	}
+}
+
+// TestAuth_ASignedOutAdministratorsTokenIsRefusedOnEveryRouteAtOnce: the sweep over the whole route table with the administrator's own aal2 token, whose session was live a moment ago and has been revoked (a
+// sign-out). Every route answers 403 mfa_required and no handler is reached; the control is the same token before the revocation, which the middleware lets through.
+func TestAuth_ASignedOutAdministratorsTokenIsRefusedOnEveryRouteAtOnce(t *testing.T) {
+	r := newRig(t)
+	tok := r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2", "session_id", liveSession))
+	if rec := r.do(http.MethodGet, "/v1/admin/me", tok); rec.Code != http.StatusOK {
+		t.Fatalf("control: the live session's token = %d %s", rec.Code, rec.Body.String())
+	}
+	r.admins.revoked = true // the sign-out
+	n := 0
+	for _, rt := range allRoutes() {
+		rec := r.do(rt.method, concretePath(rt.pattern), tok)
+		if rec.Code != http.StatusForbidden || code(t, rec) != "mfa_required" {
+			t.Errorf("%s %s after the sign-out: %d %q, want 403 mfa_required", rt.method, rt.pattern, rec.Code, code(t, rec))
+		}
+		n++
+	}
+	if n < 40 {
+		t.Fatalf("swept %d routes: the instrument matched too little", n)
+	}
+	r.admins.revoked = false
+	if rec := r.do(http.MethodGet, "/v1/admin/me", tok); rec.Code != http.StatusOK {
+		t.Fatalf("control: the same token with the session live again = %d", rec.Code)
+	}
+}
+
+// TestAuth_TheSessionOfTheTokenIsInTheContextOfEveryHandler: the middleware hands the store the token's session in the request's context (admin.WithSession), which is what admin.Store.Tx reads: a handler that
+// calls the store with r.Context() carries it, and one that built a context of its own would carry none and be refused there.
+func TestAuth_TheSessionOfTheTokenIsInTheContextOfEveryHandler(t *testing.T) {
+	r := newRig(t)
+	var got string
+	mux := http.NewServeMux()
+	a := r.api
+	mux.Handle("GET /probe", a.authenticated(func(w http.ResponseWriter, req *http.Request, p principal) {
+		got = admin.SessionFrom(req.Context())
+		if p.SessionID != got {
+			t.Errorf("the principal's session %q is not the context's %q", p.SessionID, got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/probe", nil)
+	req.Header.Set("Authorization", "Bearer "+r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2", "session_id", liveSession)))
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent || got != liveSession {
+		t.Fatalf("the handler ran with status %d and the session %q, want 204 and %q", rec.Code, got, liveSession)
 	}
 }

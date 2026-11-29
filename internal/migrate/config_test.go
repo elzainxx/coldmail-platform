@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // env builds a getenv over a fixed map; a missing name reads as unset.
@@ -78,6 +79,7 @@ func TestLoadConfig_InvalidValuesNameTheVariableNotTheValue(t *testing.T) {
 		{EnvLockTimeoutSec, "1.5"}, {EnvLockTimeoutSec, "10s"}, {EnvLockTimeoutSec, "99999999999999999999"},
 		{EnvStatementTimeoutSec, "abc"}, {EnvStatementTimeoutSec, "0"}, {EnvStatementTimeoutSec, "86401"}, {EnvStatementTimeoutSec, "-1"},
 		{EnvAllowDown, "yes"}, {EnvAllowDown, "1"}, {EnvAllowDown, "tru"},
+		{EnvEnrolCodeMinutes, "0"}, {EnvEnrolCodeMinutes, "-5"}, {EnvEnrolCodeMinutes, "1441"}, {EnvEnrolCodeMinutes, "half an hour"}, {EnvEnrolCodeMinutes, "30m"},
 	}
 	for _, b := range bad {
 		secretish := b.value + "-s3cr3t-zz91" // a value that would be recognisable if echoed
@@ -102,7 +104,7 @@ func TestLoadConfig_InvalidValuesNameTheVariableNotTheValue(t *testing.T) {
 		}
 	}
 	// Control: the boundaries themselves are accepted.
-	for name, ok := range map[string][]string{EnvLockTimeoutSec: {"1", "3600"}, EnvStatementTimeoutSec: {"1", "86400"}, EnvAllowDown: {"true", "false", "False"}} {
+	for name, ok := range map[string][]string{EnvLockTimeoutSec: {"1", "3600"}, EnvStatementTimeoutSec: {"1", "86400"}, EnvAllowDown: {"true", "false", "False"}, EnvEnrolCodeMinutes: {"1", "1440"}} {
 		for _, v := range ok {
 			if _, err := LoadConfig(env(map[string]string{EnvDatabaseURL: testDSN, name: v}), CmdUp); err != nil {
 				t.Errorf("%s=%q was rejected: %v", name, v, err)
@@ -161,6 +163,7 @@ func TestConfig_EveryVarIsConsumed(t *testing.T) {
 		EnvStatementTimeoutSec: {"42", func(c Config) bool { return c.StatementTimeoutSec == 42 }},
 		EnvAllowDown:           {"true", func(c Config) bool { return c.AllowDown }},
 		EnvAppPassword:         {"pw-0000-xyz", func(c Config) bool { return c.AppPassword == "pw-0000-xyz" }},
+		EnvEnrolCodeMinutes:    {"45", func(c Config) bool { return c.EnrolCodeTTL == 45*time.Minute }},
 	}
 	seen := map[string]bool{}
 	for _, v := range Vars() {
@@ -270,5 +273,21 @@ func TestRedact(t *testing.T) {
 	}
 	if got := Redact("nothing to hide", cfg.Secrets()...); got != "nothing to hide" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// The first administrator's enrolment code lives as long as the dial says (30 minutes unless set), in the Config that create-first-admin hands its transaction.
+func TestLoadConfig_TheEnrolmentCodeLifeIsTheDialAndThirtyMinutesWithoutIt(t *testing.T) {
+	cfg, err := LoadConfig(env(map[string]string{EnvDatabaseURL: testDSN}), CmdCreateFirstAdmin)
+	if err != nil || cfg.EnrolCodeTTL != 30*time.Minute || cfg.codeTTL() != 30*time.Minute {
+		t.Fatalf("the default = %v (%v), want 30 minutes", cfg.EnrolCodeTTL, err)
+	}
+	cfg, err = LoadConfig(env(map[string]string{EnvDatabaseURL: testDSN, EnvEnrolCodeMinutes: "90"}), CmdCreateFirstAdmin)
+	if err != nil || cfg.codeTTL() != 90*time.Minute {
+		t.Fatalf("90 minutes = %v (%v)", cfg.codeTTL(), err)
+	}
+	// a Config that LoadConfig did not make has no life: the code still gets the default, never zero (a code that ends the moment it is made)
+	if (Config{}).codeTTL() != 30*time.Minute {
+		t.Errorf("an empty Config gives a code life of %v", (Config{}).codeTTL())
 	}
 }

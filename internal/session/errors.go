@@ -18,6 +18,8 @@ const (
 	codeWeakPassword       = "weak_password"
 	codeLinkInvalid        = "link_invalid"
 	codeMFAInvalidCode     = "mfa_invalid_code"
+	codeEnrolForbidden     = "enrol_forbidden"
+	codeEnrolCodeInvalid   = "enrol_code_invalid"
 	codeRateLimited        = "rate_limited"
 	codeAuthUnavailable    = "auth_unavailable"
 	codeValidationFailed   = "validation_failed"
@@ -34,6 +36,8 @@ var messages = map[string]string{
 	codeWeakPassword:       "That password is not accepted. Choose a longer or less common one.",
 	codeLinkInvalid:        "This link is no longer valid. Ask for a new one.",
 	codeMFAInvalidCode:     "That code is not right. Enter the current code from your authenticator app.",
+	codeEnrolForbidden:     "Setting up a second factor is not available for this account.",
+	codeEnrolCodeInvalid:   "That enrolment code is not valid. Ask another administrator for a new one.",
 	codeRateLimited:        "Too many attempts. Wait a moment and try again.",
 	codeAuthUnavailable:    "Signing in is unavailable right now. Try again in a moment.",
 	codeValidationFailed:   "The request is not valid.",
@@ -50,6 +54,8 @@ var codeStatus = map[string]int{
 	codeWeakPassword:       http.StatusBadRequest,
 	codeLinkInvalid:        http.StatusBadRequest,
 	codeMFAInvalidCode:     http.StatusBadRequest,
+	codeEnrolForbidden:     http.StatusForbidden,
+	codeEnrolCodeInvalid:   http.StatusForbidden,
 	codeRateLimited:        http.StatusTooManyRequests,
 	codeAuthUnavailable:    http.StatusServiceUnavailable,
 	codeValidationFailed:   http.StatusBadRequest,

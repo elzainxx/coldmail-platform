@@ -24,6 +24,7 @@ const (
 	rolesU3    = "33333333-3333-4333-8333-333333333333" // has an auth.users row but no public.users row yet: the user an INSERT creates
 	rolesAdm   = "44444444-4444-4444-8444-444444444444" // the named admin that ledger, audit and price-change rows refer to
 	rolesAdm2  = "55555555-5555-4555-8555-555555555555" // an admin nothing refers to: safe to delete
+	rolesAdm3  = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" // the admin the enrolment tables are proved on (platform_0024): a live code of its own, and the issuer of the code of rolesAdm
 	rolesJob   = "66666666-6666-4666-8666-666666666666" // a job the price snapshot and the ledger may refer to
 	rolesJob2  = "77777777-7777-4777-8777-777777777777" // a job nothing refers to: safe to delete, and to insert a price row for
 	rolesJob3  = "88888888-8888-4888-8888-888888888888" // a CONFIRMED module 2 job: its two rows are frozen, one has its result (platform.job_rows, platform.job_results)
@@ -36,7 +37,7 @@ const (
 func rolesExpand(sql string) string {
 	return strings.NewReplacer(
 		"{U1}", "'"+rolesU1+"'::uuid", "{U2}", "'"+rolesU2+"'::uuid", "{U3}", "'"+rolesU3+"'::uuid",
-		"{ADM2}", "'"+rolesAdm2+"'::uuid", "{ADM}", "'"+rolesAdm+"'::uuid",
+		"{ADM2}", "'"+rolesAdm2+"'::uuid", "{ADM3}", "'"+rolesAdm3+"'::uuid", "{ADM}", "'"+rolesAdm+"'::uuid",
 		"{JOB2}", "'"+rolesJob2+"'::uuid", "{JOB3}", "'"+rolesJob3+"'::uuid", "{JOB}", "'"+rolesJob+"'::uuid",
 		"{ROW1}", "'"+rolesRow1+"'::uuid", "{ROW3A}", "'"+rolesRow3A+"'::uuid", "{ROW3B}", "'"+rolesRow3B+"'::uuid",
 	).Replace(sql)
@@ -49,6 +50,9 @@ const rolesSeedSQL = `
 INSERT INTO auth.users (id, email) VALUES ({U1}, 'roles-u1@example.test'), ({U2}, 'roles-u2@example.test'), ({U3}, 'roles-u3@example.test'), ({ADM}, 'roles-adm@example.test'), ({ADM2}, 'roles-adm2@example.test');
 INSERT INTO public.users (id, auth_user_id, email) VALUES ({U1}, {U1}, 'roles-u1@example.test'), ({U2}, {U2}, 'roles-u2@example.test'), ({ADM}, {ADM}, 'roles-adm@example.test'), ({ADM2}, {ADM2}, 'roles-adm2@example.test');
 INSERT INTO platform.admins (id, display_name) VALUES ({ADM}, 'Roles Admin'), ({ADM2}, 'Roles Admin Two');
+INSERT INTO auth.users (id, email) VALUES ({ADM3}, 'roles-adm3@example.test');
+INSERT INTO public.users (id, auth_user_id, email) VALUES ({ADM3}, {ADM3}, 'roles-adm3@example.test');
+INSERT INTO platform.admins (id, display_name) VALUES ({ADM3}, 'Roles Admin Three');
 DO $do$ BEGIN IF to_regprocedure('platform.set_unit_reachable(text, boolean, text)') IS NOT NULL THEN PERFORM platform.set_unit_reachable('m1_vendor', true, 'roles seed: the vendor fallback is on'); END IF; END $do$;
 INSERT INTO platform.jobs (id, user_id, module_id) VALUES ({JOB}, {U1}, 'm1'), ({JOB2}, {U1}, 'm1');
 INSERT INTO platform.job_events (job_id, kind, actor_kind, reason) VALUES ({JOB}, 'created', 'engine', 'roles seed');
@@ -68,6 +72,12 @@ INSERT INTO platform.m3_entitlements (user_id, enabled, changed_by) VALUES ({U1}
 INSERT INTO platform.suppressions (user_id, email, source) VALUES ({U1}, 'seed@example.com', 'manual');
 INSERT INTO platform.suppression_removals (user_id, email, source, entry_created_at) VALUES ({U1}, 'seed-removed@example.com', 'manual', now());
 INSERT INTO platform.admin_audit (admin_id, entry_type, action, target_type, target_id, reason) VALUES ({ADM}, 'action', 'roles-seed', 'user', 'x', 'seeding');
+INSERT INTO platform.admin_enrolment_codes (admin_id, code_hash, expires_at, issued_by) VALUES ({ADM}, repeat('a', 64), now() + interval '1 hour', {ADM3});
+INSERT INTO platform.admin_factors (factor_id, admin_id, code_id) SELECT 'f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1'::uuid, {ADM}, id FROM platform.admin_enrolment_codes WHERE admin_id = {ADM};
+UPDATE platform.admin_enrolment_codes SET used_at = now() WHERE admin_id = {ADM};
+UPDATE platform.admin_factors SET verified_at = now() WHERE admin_id = {ADM};
+INSERT INTO platform.admin_sessions (session_id, admin_id, expires_at) VALUES ('5e55e550-0000-4000-8000-0000000000b1'::uuid, {ADM}, now() + interval '1 hour');
+INSERT INTO platform.admin_enrolment_codes (admin_id, code_hash, expires_at, issued_by) VALUES ({ADM3}, repeat('c', 64), now() + interval '1 hour', {ADM});
 INSERT INTO platform.impersonations (admin_id, user_id, reason, expires_at) VALUES ({ADM}, {U1}, 'roles seed', now() + interval '1 hour');
 INSERT INTO public.job_items (campaign_id, user_id, recipient_email, rendered_subject, rendered_body) VALUES ({U1}, {U1}, 'seed@example.com', 'subject', 'body');
 INSERT INTO platform.user_settings (user_id, vendor_fallback_opt_out) VALUES ({U1}, true);

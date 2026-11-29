@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/coldmail-platform/platform/internal/alerts"
 	"github.com/coldmail-platform/platform/internal/faultpoint"
 	"github.com/coldmail-platform/platform/internal/jobs"
 )
@@ -50,10 +51,15 @@ type Config struct {
 	PauseMax       time.Duration
 	RetentionAfter time.Duration
 	SweepEvery     time.Duration
+	// CancelTarget is how long a job may stay `cancelling` before the engine calls the cancel slow (Phase 8 A1: PLATFORM_CANCEL_TARGET_SECONDS): one `flag` job event and one alerts.KindJobCancelSlow alert, again at
+	// most once per target while the job stays cancelling (cancelslow.go). Zero means DefaultCancelTarget; a negative value is refused. A cancelling job is also never put off for longer than a sixth of it.
+	CancelTarget time.Duration
+	// SlowStep is how long one job's step may take before the engine logs it at info level with the trace of where its time went (trace.go). Zero means DefaultSlowStep; a negative value is refused.
+	SlowStep time.Duration
 }
 
 func (c Config) withDefaults() (Config, error) {
-	for name, d := range map[string]time.Duration{"Tick": c.Tick, "StepTimeout": c.StepTimeout} {
+	for name, d := range map[string]time.Duration{"Tick": c.Tick, "StepTimeout": c.StepTimeout, "CancelTarget": c.CancelTarget, "SlowStep": c.SlowStep} {
 		if d < 0 {
 			return Config{}, fmt.Errorf("jobengine: Config.%s must not be negative, got %s", name, d)
 		}
@@ -94,6 +100,12 @@ func (c Config) withDefaults() (Config, error) {
 	if c.BackoffCap == 0 {
 		c.BackoffCap = DefaultBackoffCap
 	}
+	if c.CancelTarget == 0 {
+		c.CancelTarget = DefaultCancelTarget
+	}
+	if c.SlowStep == 0 {
+		c.SlowStep = DefaultSlowStep
+	}
 	return c.withSweepDefaults()
 }
 
@@ -105,9 +117,10 @@ func (c Config) staleAfter(module string) time.Duration {
 	return DefaultStaleAfter
 }
 
-// longestStale is the longest staleness limit of any module: a memory of the engine older than this can no longer hold anything back.
+// longestStale is the longest interval any of the engine's once-per-interval memories keeps (the longest staleness limit of any module, or the cancel target): a memory older than this can no longer hold
+// anything back.
 func (c Config) longestStale() time.Duration {
-	longest := DefaultStaleAfter
+	longest := max(DefaultStaleAfter, c.CancelTarget)
 	for _, d := range c.StaleAfter {
 		longest = max(longest, d)
 	}
@@ -164,6 +177,8 @@ type Deps struct {
 	Leader  Gate
 	Log     *slog.Logger     // nil: nothing is logged
 	Now     func() time.Time // the engine's own clock, used for staleness arithmetic and throttles only (every deadline is the database's); nil: time.Now
+	// Alerts is told of a job that has been cancelling for longer than Config.CancelTarget (alerts.KindJobCancelSlow). nil means alerts.Nop: an alert is a report, never a step, and a Notifier never blocks.
+	Alerts alerts.Notifier
 }
 
 // Stats counts what an engine has done since it was built (for the logs, the health report and the tests).
@@ -186,6 +201,8 @@ type Engine struct {
 	log  *slog.Logger
 	now  func() time.Time
 	cfg  Config
+	// alerts is told of a cancel that is slower than the target (cancelslow.go); never nil
+	alerts alerts.Notifier
 
 	mu       sync.Mutex
 	lastObs  map[string]observed  // job id -> what the last observation said (memory only)
@@ -235,6 +252,9 @@ func New(d Deps, cfg Config) (*Engine, error) {
 		return nil, err
 	}
 	e.pl, e.ret = d.Store, d.Store // the pause limit and the content retention (sweep.go) are the job store's
+	if d.Alerts != nil {
+		e.alerts = d.Alerts
+	}
 	return e, nil
 }
 
@@ -249,7 +269,7 @@ func newEngine(st store, mods Modules, gate Gate, log *slog.Logger, now func() t
 	if now == nil {
 		now = time.Now
 	}
-	return &Engine{st: st, mods: mods, gate: gate, log: log, now: now, cfg: cfg, lastObs: map[string]observed{}, flagged: map[string]time.Time{}, refusals: map[string]time.Time{}, holds: map[string]holdMemo{}}, nil
+	return &Engine{st: st, mods: mods, gate: gate, log: log, now: now, cfg: cfg, alerts: alerts.Nop, lastObs: map[string]observed{}, flagged: map[string]time.Time{}, refusals: map[string]time.Time{}, holds: map[string]holdMemo{}}, nil
 }
 
 // Stats returns the counters.
@@ -342,10 +362,20 @@ func (e *Engine) safely(ctx context.Context, j jobs.EngineJob) {
 	}()
 	sctx, cancel := context.WithTimeout(ctx, e.cfg.StepTimeout)
 	defer cancel()
+	tr := &stepTrace{}
+	sctx = withTrace(sctx, tr)
 	e.steps.Add(1)
+	began := e.now()
 	progressed, err := e.step(sctx, j)
+	took := e.now().Sub(began)
 	e.account(ctx, j.ID, j.Module, err)
 	e.notePoll(ctx, j, progressed, err)
+	if took > e.cfg.SlowStep {
+		e.logSlowStep(ctx, j, took, progressed, err, tr)
+	}
+	if j.Status == jobs.StatusCancelling && !tr.endedJob() {
+		e.checkCancelSlow(ctx, j, took) // a cancel that this very step ended is not a slow cancel that is still going on (cancelslow.go)
+	}
 }
 
 // notePoll tells the store what came of a step (jobs.Store.NotePoll, D8): progress puts the job at the back of the queue, due at the next tick; no progress (a module that cannot answer, an
@@ -364,7 +394,7 @@ func (e *Engine) notePoll(ctx context.Context, j jobs.EngineJob, progressed bool
 			e.log.ErrorContext(ctx, "the job engine's poll note panicked", "job", j.ID, "panic", fmt.Sprint(p))
 		}
 	}()
-	base, ceiling := e.cfg.backoff(j.Module)
+	base, ceiling := e.cfg.backoffFor(j.Module, j.Status)
 	if _, nerr := e.st.NotePoll(ctx, j.ID, j.Status, progressed, base, ceiling); nerr != nil {
 		e.log.WarnContext(ctx, "the engine could not note what came of a step; the job stays due", "job", j.ID, "module", j.Module, "why", nerr.Error())
 	}
@@ -507,7 +537,9 @@ func (e *Engine) submit(ctx context.Context, j *jobs.EngineJob, mod Module, rows
 		j.ItemsEnsuredAt = &at
 	}
 	faultpoint.Hit("submit.before_module")
+	submitBegan := e.now()
 	res, err := mod.Submit(ctx, *j, rows)
+	e.phaseSince(ctx, "submit", submitBegan, fmt.Sprintf("rows %d, %s", len(rows), outcomeWord(err)))
 	if err != nil {
 		return 0, err
 	}
@@ -808,21 +840,33 @@ func (e *Engine) shouldObserve(j jobs.EngineJob) bool {
 // observe reads the module's state of the job and records every page through the store (settlement and results in one transaction per page). It returns how many results were newly recorded and the
 // module's observation; what was recorded before an error stays recorded.
 func (e *Engine) observe(ctx context.Context, j jobs.EngineJob, mod Module) (int, Observation, error) {
-	recorded := 0
+	recorded, pages, handed := 0, 0, 0
+	var recording time.Duration // what the pages took to RECORD (the store's part); the rest of the walk is the module's (its status and its listing)
+	began := e.now()
 	obs, err := mod.Observe(ctx, j, func(items []jobs.ResultItem) error {
 		if len(items) == 0 {
 			return nil
 		}
+		pageBegan := e.now()
 		sum, err := e.st.RecordResults(ctx, j.ID, items)
+		recording += e.now().Sub(pageBegan)
 		if err != nil {
 			return err
 		}
+		pages++
+		handed += len(items)
 		recorded += sum.Recorded
 		if sum.Rejected > 0 {
 			e.log.WarnContext(ctx, "the module reported items that are no pending row of the job; they were not recorded", "job", j.ID, "module", j.Module, "items", sum.Rejected)
 		}
 		return nil
 	})
+	if took := e.now().Sub(began); pages > 0 || err != nil || took > e.cfg.SlowStep {
+		note := fmt.Sprintf("pages %d, items %d, recorded %d, module %s, store %s, %s", pages, handed, recorded, (took - recording).Round(time.Millisecond), recording.Round(time.Millisecond), outcomeWord(err))
+		e.log.DebugContext(ctx, "the observe walk ended", "job", j.ID, "module", j.Module, "status", j.Status, "pages", pages, "items", handed, "recorded", recorded,
+			"duration_ms", took.Milliseconds(), "module_ms", (took - recording).Milliseconds(), "store_ms", recording.Milliseconds(), "failed", err != nil)
+		traceOf(ctx).add("observe", took, note)
+	}
 	if err != nil {
 		return recorded, Observation{}, err
 	}
@@ -883,10 +927,15 @@ func (e *Engine) settleCompletion(ctx context.Context, j jobs.EngineJob, cancell
 
 // finish completes and finishes a job whose every pending row has a result.
 func (e *Engine) finish(ctx context.Context, jobID string) error {
-	if _, err := e.st.Complete(ctx, jobID); err != nil {
-		return err
+	began := e.now()
+	_, err := e.st.Complete(ctx, jobID)
+	if err == nil {
+		_, err = e.st.Finish(ctx, jobID)
 	}
-	_, err := e.st.Finish(ctx, jobID)
+	e.phaseSince(ctx, "finish", began, outcomeWord(err))
+	if err == nil {
+		traceOf(ctx).markEnded()
+	}
 	return err
 }
 
@@ -951,7 +1000,10 @@ func (e *Engine) cancelling(ctx context.Context, j jobs.EngineJob) (bool, error)
 		return false, err
 	}
 	var firstErr error
-	if err := mod.Cancel(ctx, j); err != nil {
+	cancelBegan := e.now()
+	cancelErr := mod.Cancel(ctx, j)
+	e.phaseSince(ctx, "cancel", cancelBegan, outcomeWord(cancelErr))
+	if err := cancelErr; err != nil {
 		if errors.Is(err, ErrNotSupported) {
 			// the database refuses a cancel of a job whose module cannot cancel, so this is a configuration the platform did not intend: keep observing, never invent
 			e.log.ErrorContext(ctx, "a module that cannot cancel has a cancelling job", "job", j.ID, "module", j.Module)

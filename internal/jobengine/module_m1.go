@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/coldmail-platform/platform/internal/adapters/m1"
 	"github.com/coldmail-platform/platform/internal/jobs"
@@ -160,30 +161,65 @@ func (f fnFailure) Error() string { return f.err.Error() }
 // walk reads module 1's results from the first page to the last and hands each page's rows to fn. It returns how many rows it read and how many it did not hand over (a row module 1 marks as a
 // repeat of an earlier address is the PLATFORM's duplicate, which the store never submits: handing it over as module 1's verdict would charge the address twice, and as the platform's outcome
 // it would be refused by the store, so it is counted and left to the engine's completeness check).
+//
+// A walk that is CUT OFF (the step's time ran out, the module or the store failed) after it had recorded some pages remembers where it got to (walkmemory.go), and the next walk of the same module job
+// starts at that page instead of page 0. The rows the earlier pages held are counted in what this returns, so the engine's rule that a job is complete only when the listing it read equals the module's
+// totals still compares the WHOLE listing.
 func (m *m1Module) walk(ctx context.Context, ref, policy string, fn func([]jobs.ResultItem) error) (read, skipped int, err error) {
 	cursor := ""
+	resumed, misses := false, 0
+	if r, ok := m.reg.walks.take(ref); ok {
+		cursor, read, skipped, resumed, misses = r.cursor, r.read, r.skipped, true, r.misses
+	}
+	began := time.Now()
+	pages := 0                          // pages read AND handed over in this walk
+	var fetching, slowest time.Duration // the time the module took to serve the pages, and its slowest page
+	defer func() {
+		took := time.Since(began)
+		note := fmt.Sprintf("pages %d, rows %d, module fetch %s, slowest page %s, resumed %t", pages, read, fetching.Round(time.Millisecond), slowest.Round(time.Millisecond), resumed)
+		traceOf(ctx).add("module 1 listing", took, note)
+		m.reg.log.DebugContext(ctx, "module 1 results walk ended", "module_job", ref, "pages", pages, "rows", read, "fetch_ms", fetching.Milliseconds(), "slowest_page_ms", slowest.Milliseconds(),
+			"duration_ms", took.Milliseconds(), "resumed", resumed, "failed", err != nil)
+	}()
+	remember := func() { // a walk that read some pages and was then cut off: the next one starts at the page that was not recorded
+		switch {
+		case pages > 0:
+			m.reg.walks.put(ref, walkResume{cursor: cursor, read: read, skipped: skipped})
+		case resumed:
+			m.reg.walks.put(ref, walkResume{cursor: cursor, read: read, skipped: skipped, misses: misses + 1})
+		}
+	}
 	for page := 0; ; page++ {
 		if page >= maxM1Pages {
 			return read, skipped, Wait(fmt.Sprintf("m1 observe: the results listing did not end within %d pages", maxM1Pages))
 		}
+		fetched := time.Now()
 		rows, next, err := m.ad.ResultsUnder(ctx, ref, cursor, m1.MaxPageLimit, policy)
+		took := time.Since(fetched)
+		fetching += took
+		slowest = max(slowest, took)
 		if err != nil {
+			remember()
 			return read, skipped, err
 		}
+		pageRead, pageSkipped := 0, 0
 		items := make([]jobs.ResultItem, 0, len(rows))
 		for _, r := range rows {
-			read++
+			pageRead++
 			if r.DuplicateOf != nil {
-				skipped++
+				pageSkipped++
 				continue
 			}
 			items = append(items, jobs.ResultItem{ItemRef: r.ItemID, Outcome: r.Outcome(), Detail: map[string]any{"ordinal": r.Ordinal}})
 		}
 		if len(items) > 0 {
 			if err := fn(items); err != nil {
-				return read, skipped, fnFailure{err}
+				remember()
+				return read + pageRead, skipped + pageSkipped, fnFailure{err}
 			}
 		}
+		read, skipped = read+pageRead, skipped+pageSkipped
+		pages++
 		switch {
 		case next == "":
 			return read, skipped, nil

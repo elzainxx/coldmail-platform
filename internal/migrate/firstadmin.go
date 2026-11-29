@@ -27,11 +27,14 @@ import (
 	"io"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/coldmail-platform/platform/internal/enrolcode"
 )
 
 // The flags of create-first-admin. Errors name the flag exactly as the operator typed it.
@@ -60,7 +63,7 @@ var canonicalUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 // each says that nothing was written, and each says what to do next.
 var (
 	// ErrAdminExists: any row in platform.admins, enabled or not, closes the door. The first admin is a one-time act.
-	ErrAdminExists = errors.New("an admin already exists, so nothing was written: create-first-admin only creates the FIRST admin (managing admins comes with Phase 7)")
+	ErrAdminExists = errors.New("an admin already exists, so nothing was written: create-first-admin only creates the FIRST admin (an administrator makes the others, in the admin console: POST /v1/admin/admins)")
 	// ErrAuthUserMissing: public.users.auth_user_id references auth.users, and the platform never creates logins.
 	ErrAuthUserMissing = errors.New("that Supabase login does not exist (auth.users has no row with that id), so nothing was written: create the login first (Supabase dashboard > Authentication > Users) and pass its id as " + FlagAuthUserID)
 	// ErrAuthEmailMissing: public.users.email is NOT NULL, non-blank and normalised, and it is taken from the login.
@@ -194,6 +197,9 @@ type firstAdminTx interface {
 	UserState(ctx context.Context, userID string) (user existingUser, found bool, err error)
 	// InsertAdmin creates the platform.admins row.
 	InsertAdmin(ctx context.Context, id, displayName string) error
+	// InsertEnrolmentCode writes the administrator's first one-time enrolment code, as its hash only, valid from now for the configured time (issued_by NULL: nobody is an administrator yet to issue it), and
+	// returns when it ends (the database's clock).
+	InsertEnrolmentCode(ctx context.Context, adminID, codeHash string) (expires time.Time, err error)
 	// Commit ends the transaction. Nothing is visible, and nothing is printed, before it succeeds.
 	Commit(ctx context.Context) error
 }
@@ -264,6 +270,16 @@ func createFirstAdmin(ctx context.Context, tx firstAdminTx, in FirstAdminInput, 
 	if err := tx.InsertAdmin(ctx, in.AuthUserID, in.Name()); err != nil {
 		return err
 	}
+	// The administrator's first enrolment code (Phase 8, A2): without it nobody can enrol the authenticator the admin area needs. It is made here, written as its hash in the same transaction as the admin, and
+	// shown below ONCE, after the commit and on standard output only: it is in no log, no file and no error.
+	display, hash, err := enrolcode.New()
+	if err != nil {
+		return err
+	}
+	expires, err := tx.InsertEnrolmentCode(ctx, in.AuthUserID, hash)
+	if err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
@@ -271,6 +287,8 @@ func createFirstAdmin(ctx context.Context, tx firstAdminTx, in FirstAdminInput, 
 		fmt.Fprint(out, note)
 	}
 	fmt.Fprintf(out, "create-first-admin: created admin %s (%s) for %s\n", in.AuthUserID, in.Name(), email)
+	fmt.Fprintf(out, "create-first-admin: enrolment code (shown once, single use, valid until %s): %s\n", expires.UTC().Format(time.RFC3339), display)
+	fmt.Fprint(out, "create-first-admin: copy the code now and enter it on the sign-in page when you set up your authenticator; it is stored only as a hash and cannot be shown again (a new one is issued by another administrator in the admin console, or by the operator: Docs/install.md, The first administrator)\n")
 	return nil
 }
 
@@ -292,11 +310,14 @@ func (r *Runner) CreateFirstAdmin(ctx context.Context, in FirstAdminInput) error
 		return fmt.Errorf("%s: begin: %w", CmdCreateFirstAdmin, err)
 	}
 	defer rollbackQuietly(tx)
-	return createFirstAdmin(ctx, pgFirstAdminTx{tx: tx}, in, r.out())
+	return createFirstAdmin(ctx, pgFirstAdminTx{tx: tx, codeTTL: r.Cfg.codeTTL()}, in, r.out())
 }
 
 // pgFirstAdminTx is firstAdminTx on a real transaction.
-type pgFirstAdminTx struct{ tx pgx.Tx }
+type pgFirstAdminTx struct {
+	tx      pgx.Tx
+	codeTTL time.Duration // how long the first administrator's enrolment code lasts
+}
 
 func pgCode(err error) string {
 	var pe *pgconn.PgError
@@ -392,4 +413,24 @@ func (p pgFirstAdminTx) Commit(ctx context.Context) error {
 		return fmt.Errorf("%s: commit: %w", CmdCreateFirstAdmin, err)
 	}
 	return nil
+}
+
+// InsertEnrolmentCode writes the first administrator's code (as the owner of the table, issued_by NULL) and returns the end the database gave it. The hash is the only thing of the code that reaches the database.
+func (p pgFirstAdminTx) InsertEnrolmentCode(ctx context.Context, adminID, codeHash string) (time.Time, error) {
+	var expires time.Time
+	err := p.tx.QueryRow(ctx,
+		"INSERT INTO platform.admin_enrolment_codes (admin_id, code_hash, expires_at) VALUES ($1::uuid, $2::text, now() + make_interval(secs => $3::double precision)) RETURNING expires_at",
+		adminID, codeHash, p.codeTTL.Seconds()).Scan(&expires)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%s: write the enrolment code (is the database migrated to platform_0024? run platform-migrate up first): %w", CmdCreateFirstAdmin, err)
+	}
+	return expires, nil
+}
+
+// codeTTL is the enrolment code's life: the dial, or its default for a Config that was not made by LoadConfig.
+func (c Config) codeTTL() time.Duration {
+	if c.EnrolCodeTTL > 0 {
+		return c.EnrolCodeTTL
+	}
+	return time.Duration(DefaultEnrolCodeMinutes) * time.Minute
 }

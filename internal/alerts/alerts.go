@@ -49,3 +49,38 @@ var Nop Notifier = nopNotifier{}
 type nopNotifier struct{}
 
 func (nopNotifier) Notify(context.Context, Alert) {}
+
+// Kinds is the closed list of alert kinds, in the order of the constants above. A test holds it to the constants (a kind added above and not here is red) and to Docs/alerts.md (a kind with no entry for what raises it
+// and what to do is red).
+func Kinds() []string {
+	return []string{
+		KindJobCancelSlow, KindJobStale, KindModuleDown, KindBalanceDrift, KindM3SyncStuck, KindLeaderLost,
+		KindBreakGlassOn, KindDiskNearFull, KindDBConnectionsNear, KindPanicSwitch, KindTest,
+	}
+}
+
+// How a Notifier delivers (Delivery): to a webhook, or only to the log when no webhook address is configured.
+const (
+	DeliveryWebhook = "webhook"
+	DeliveryLogOnly = "log_only"
+)
+
+// Outcome says what became of one alert handed to Submit.
+type Outcome string
+
+const (
+	OutcomeQueued    Outcome = "queued"     // accepted for delivery to the webhook (delivery is asynchronous)
+	OutcomeLogged    Outcome = "logged"     // no webhook is configured: the alert was written to the log
+	OutcomeDeduped   Outcome = "deduped"    // the same key was accepted within the dedupe window: nothing more is done
+	OutcomeQueueFull Outcome = "queue_full" // the delivery queue is full: this alert was dropped (and counted)
+	OutcomeClosed    Outcome = "closed"     // the notifier has been closed: this alert was dropped (and counted)
+)
+
+// Submitter is a Notifier that can also say what became of an alert and how it delivers. The webhook implements it; the admin API's "send a test alert" route needs the answer, every other caller needs only
+// Notify.
+type Submitter interface {
+	Notifier
+	Submit(ctx context.Context, a Alert) Outcome
+	// Delivery is DeliveryWebhook or DeliveryLogOnly.
+	Delivery() string
+}

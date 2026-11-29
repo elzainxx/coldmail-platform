@@ -319,7 +319,7 @@ func TestLogout_RevokesTheSessionAtGoTrueClearsTheCookieAndTheOldTokensAreRefuse
 		}
 	}
 	// the access token of the session is dead as well
-	if e.do(req{path: "/session/mfa/enroll", bearer: e.gt.accessOf(sess.latest)}).code != 401 {
+	if e.do(req{path: "/session/password", body: `{"password":"another-password-XYZ"}`, bearer: e.gt.accessOf(sess.latest)}).code != 401 {
 		t.Error("the access token of a logged-out session still works")
 	}
 }

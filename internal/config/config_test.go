@@ -118,7 +118,8 @@ func TestVars_AreWellFormed(t *testing.T) {
 		}
 	}
 	// Every other variable is a non-secret dial: a new secret must be added to the list above on purpose.
-	knownSecrets := map[string]bool{VarDatabaseURL: true, VarM3AdminToken: true, VarM1KeySecret: true, VarM2ServiceToken: true, VarM3ServiceToken: true, VarM2AdminToken: true, VarJWTSecret: true, VarUnsubscribeSecret: true, VarGoTrueServiceKey: true}
+	knownSecrets := map[string]bool{VarDatabaseURL: true, VarM3AdminToken: true, VarM1KeySecret: true, VarM2ServiceToken: true, VarM3ServiceToken: true, VarM2AdminToken: true, VarJWTSecret: true, VarUnsubscribeSecret: true, VarGoTrueServiceKey: true,
+		VarAlertWebhookURL: true, VarAlertWebhookSecret: true}
 	for _, v := range vars {
 		if v.Secret && !knownSecrets[v.Name] {
 			t.Errorf("%s is Secret but is not one of the known secrets: extend this test deliberately", v.Name)
@@ -185,6 +186,7 @@ func TestLoad_DefaultsAreTheDocumentedOnes(t *testing.T) {
 		"PLATFORM_JOB_SUBMIT_CONCURRENCY":  "8",
 		"PLATFORM_JOB_STEP_TIMEOUT_SEC":    "120",
 		"PLATFORM_JOB_BACKOFF_CAP_SEC":     "60",
+		"PLATFORM_CANCEL_TARGET_SECONDS":   "60",
 
 		"PLATFORM_JOB_PAUSE_MAX_DAYS":     "7",
 		"PLATFORM_CONTENT_RETENTION_DAYS": "7",
@@ -196,12 +198,20 @@ func TestLoad_DefaultsAreTheDocumentedOnes(t *testing.T) {
 		"PLATFORM_UNSUBSCRIBE_RATE_PER_MIN": "30",
 
 		"PLATFORM_ADMIN_MFA_FRESH_SECONDS": "120",
+		"PLATFORM_ADMIN_SESSION_HOURS":     "12", "PLATFORM_ADMIN_ENROL_CODE_MINUTES": "30", "PLATFORM_ADMIN_ENROL_ATTEMPTS": "5",
 
 		"PLATFORM_WEB_DIR":                  "(unset)",
 		"PLATFORM_PUBLIC_SUPABASE_ANON_KEY": "(unset)",
 		"PLATFORM_GOTRUE_URL":               "(unset)",
 		"PLATFORM_GOTRUE_SERVICE_KEY":       "(unset)",
 		"PLATFORM_SESSION_MAX_DAYS":         "30",
+
+		"PLATFORM_ALERT_WEBHOOK_URL":              "(unset)",
+		"PLATFORM_ALERT_WEBHOOK_SECRET":           "(unset)",
+		"PLATFORM_ALERT_DEDUPE_MINUTES":           "30",
+		"PLATFORM_ALERT_TIMEOUT_SECONDS":          "5",
+		"PLATFORM_BREAKGLASS_ALERT_AFTER_MINUTES": "120",
+		"PLATFORM_BREAKGLASS_PROBE_SECONDS":       "60",
 
 		"PLATFORM_INSTANCE_ID": "(hostname)",
 	}
@@ -375,6 +385,8 @@ func inert(vars []Var, alt map[string]string, load func(func(string) string) (Co
 var companions = map[string]map[string]string{
 	VarWebDir:           {VarGoTrueURL: "https://abcdefgh.supabase.co/auth/v1", VarPublicSupabaseAnonKey: "anon-anon-anon-one"},
 	VarGoTrueServiceKey: {VarGoTrueURL: "https://abcdefgh.supabase.co/auth/v1"},
+	// the alert secret signs for an address (alerts.go: alertsCrossCheck)
+	VarAlertWebhookSecret: {VarAlertWebhookURL: "https://hooks.example.test/alerts"},
 }
 
 var alternatives = map[string]string{
@@ -430,6 +442,7 @@ var alternatives = map[string]string{
 	VarJobSubmitConcurrency: "5",
 	VarJobStepTimeoutSec:    "45",
 	VarJobBackoffCapSec:     "90",
+	VarCancelTargetSeconds:  "45",
 
 	VarJobPauseMaxDays:      "3",
 	VarContentRetentionDays: "30",
@@ -441,12 +454,20 @@ var alternatives = map[string]string{
 	VarUnsubscribeRatePerMin: "75",
 
 	VarAdminMFAFreshSeconds: "300",
+	VarAdminSessionHours:    "24", VarAdminEnrolCodeMinutes: "45", VarAdminEnrolAttempts: "8",
 
 	VarWebDir:                "/srv/web-alternative",
 	VarPublicSupabaseAnonKey: "anon-anon-anon-two",
 	VarGoTrueURL:             "https://other.supabase.example/auth/v1",
 	VarGoTrueServiceKey:      "service-service-service-two",
 	VarSessionMaxDays:        "7",
+
+	VarAlertWebhookURL:             "https://alerts.example.test/hook",
+	VarAlertWebhookSecret:          strings.Repeat("alert-", 7), // 42 bytes
+	VarAlertDedupeMinutes:          "45",
+	VarAlertTimeoutSeconds:         "9",
+	VarBreakGlassAlertAfterMinutes: "90",
+	VarBreakGlassProbeSeconds:      "30",
 
 	VarInstanceID: "platform-2",
 }

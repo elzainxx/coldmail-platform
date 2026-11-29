@@ -1,0 +1,23 @@
+# keys.list — the key material that a restore of the database cannot do without, and where export-keys.sh finds it.
+#
+# One line per item: name | class | required | what it is. The name is a FILE of that exact name in the host's secrets directory (BACKUP_SECRETS_DIR, for example /etc/coldmail/secrets); the file holds the
+# value and nothing else (a trailing newline is part of it: the bundle keeps the bytes as they are). If your deployment keeps a secret under another file name, change the first column and nothing else.
+#
+# class
+#   irrecoverable   the database is ciphertext or an unjoinable history without it, and no procedure can bring it back. Lose it and the data it protects is gone for good.
+#   painful         it can be replaced, at a price named in Docs/backup-restore.md (links already sent stop working; every user's module 1 key must be provisioned again).
+# required: yes = export-keys.sh refuses to write a bundle that lacks the item, and import-keys.sh refuses a bundle that lacks it. no = skipped quietly when the file is not there (a key that was never rotated has no .prev).
+#
+# What is NOT here, on purpose: the passwords of the database roles (the install steps set them from your own secret store: Docs/install.md), the service tokens and the worker tokens (minted again with each module's own tool
+# and their hashes put in the module's environment), the mTLS certificates (issued again), the Supabase keys (the provider's), and the private key that opens the bundle (it is never on the host).
+#
+m1.pepper|irrecoverable|yes|module 1 TM_PEPPER: the HMAC key of every address hash; without it no stored verification can be joined to an address again
+m1.queue-key|irrecoverable|yes|module 1 TM_QUEUE_ADDR_KEY: the at-rest key of the queue; without it the items of a job in flight cannot be read and the job cannot resume
+m1.queue-key.prev|irrecoverable|no|module 1 TM_QUEUE_ADDR_KEY_PREV: the previous queue key while a rotation is under way
+m2.master-key|irrecoverable|yes|module 2 credential master key (the KMS_DEV_KEY_FILE file, 32 raw bytes): encrypts the stored SMTP credentials of module 2
+m2.credential-key-id|irrecoverable|yes|module 2 CREDENTIAL_KEY_ID: the label stamped into every ciphertext; a restore under another label fails authentication
+m3.master-key|irrecoverable|yes|module 3 credential master key (the KMS_DEV_KEY_FILE file, 32 raw bytes): encrypts every user's stored SMTP password; there is no rotation in V1
+m3.credential-key-id|irrecoverable|yes|module 3 CREDENTIAL_KEY_ID: the label stamped into every ciphertext
+platform.unsubscribe-secret|painful|yes|PLATFORM_UNSUBSCRIBE_SECRET: signs the unsubscribe link of every message; lose it and every link already sent answers "not valid"
+platform.m1-key-secret|painful|yes|PLATFORM_M1_KEY_SECRET: every user's module 1 key is derived from it; lose it and every user needs a new key version provisioned
+platform.m1-key-version|painful|yes|PLATFORM_M1_KEY_VERSION: which version of the derivation the registered keys belong to

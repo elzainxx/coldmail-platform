@@ -4,7 +4,7 @@ Reference of everything under `/v1/admin/`. A test (`internal/adminapi/docs_test
 
 ## Who may call
 
-Every route needs `Authorization: Bearer <access token>`. The token must be the one of an **active administrator** (a row of `platform.admins` that is not disabled) **whose session passed the second factor** (`aal` is `aal2`). A login that is no administrator gets `403 forbidden` whatever its token says; an administrator on `aal1` gets `403 mfa_required`. Every store method checks the admin row again inside its own transaction.
+Every route needs `Authorization: Bearer <access token>`. The token must be the one of an **active administrator** (a row of `platform.admins` that is not disabled) **whose session passed the second factor** (`aal` is `aal2`) **and that the platform itself saw pass it**: the token's `session_id` must have a live row in `platform.admin_sessions` (not revoked, not past its end; `PLATFORM_ADMIN_SESSION_HOURS`, default 12), a row the platform writes only when `POST /session/mfa/verify` accepted the code of the authenticator the platform enrolled for that administrator. A login that is no administrator gets `403 forbidden` whatever its token says; an administrator on `aal1`, one whose session has no live row (signed out, the row ran out, a new enrolment code revoked it, or the platform never saw it: an `aal2` token from an authenticator enrolled at the login service directly) all get the same `403 mfa_required`. Every store method checks the admin row **and the session's row** again inside its own transaction, in one statement. See "Administrators and their enrolment" below.
 
 Every answer carries `Cache-Control: no-store`. A request body is `application/json`, at most 64 KiB, one object; an unknown member is a `400 bad_request`. A list takes `?cursor=` and `?limit=` (1 to 200, default 50) and answers `next_cursor` (empty at the end).
 
@@ -12,10 +12,10 @@ Every answer carries `Cache-Control: no-store`. A request body is `application/j
 
 | Route | Request | Response |
 |---|---|---|
-| `GET /v1/admin/me` | none | `{"admin":{"id","display_name"},"aal"}` |
+| `GET /v1/admin/me` | none | `{"admin":{"id","display_name"},"aal","break_glass":{"state","since" or null}}`; `break_glass` is the watch of module 3's credential reveal route (`on`, `off` or `unknown`), for the banner on every admin page; see "Alerts and the break-glass watch" |
 | `GET /v1/admin/modules/m1/nodes` | none | `{"nodes":[node],"quarantined":[ids],"editable":false,"note"}`; module 1's nodes, read-only, from the install function `platform.m1_nodes()`; not audited; `503 module_unconfigured` (`details.module` `m1`) when install step 3b was not run; see "Module 1: nodes and dials (read-only)" |
 | `GET /v1/admin/modules/m1/config` | none | `{"items":[],"editable":false,"note"}`; module 1's dials are environment variables read at boot, so the list is always empty; see "Module 1: nodes and dials (read-only)" |
-| `GET /v1/admin/modules/health` | none | `{"modules":[row],"loops":{"leader":{"held","since"?,"decided"},"engine":{"enabled","running","last_tick_at"?,"ticks",...},"entitlement_sync":{"unconverged" or null,"last_run_at"?,...}} or null}`; `row` is `{"module","configured","admin_configured","healthz":{"ok"},"readyz":{"ready","checks":{name:bool}},"admin":summary or null,"error":word or null}` for `m1`, `m2`, `m3` in that order, asked at once within 5 seconds each; see "Module operations" |
+| `GET /v1/admin/modules/health` | none | `{"modules":[row],"break_glass":{"state","since" or null,"last_probe" or null},"loops":{"leader":{"held","since"?,"decided"},"engine":{"enabled","running","last_tick_at"?,"ticks",...},"entitlement_sync":{"unconverged" or null,"last_run_at"?,...}} or null}`; `break_glass` is the watch of module 3's credential reveal route (see "Alerts and the break-glass watch"); `row` is `{"module","configured","admin_configured","healthz":{"ok"},"readyz":{"ready","checks":{name:bool}},"admin":summary or null,"error":word or null}` for `m1`, `m2`, `m3` in that order, asked at once within 5 seconds each; see "Module operations" |
 | `GET /v1/admin/ops/stuck-jobs` | `?cursor=&limit=` | `{"items":[{"id","user":{"id","email"},"module","status","since","last_progress_at" or null,"idle_minutes","idle_polls","engine_flagged_at" or null}],"next_cursor","threshold_minutes"}`; jobs that are `running`, `cancelling` or `completing` and have made no progress for `PLATFORM_STUCK_JOB_MINUTES`, oldest first; metadata, not audited |
 | `GET /v1/admin/modules/{module}/accounts` | `?user_id=&pool_id=&paused=&quarantined=&disabled=&cursor=&limit=` | `{"items":[account],"next_cursor"}` from module 2 or 3 (`{module}` is `m2` or `m3`, anything else `404 not_found`); the quarantine list is `?quarantined=true`; `pool_id` is module 2's (`400 validation_failed` on module 3); `503 module_unconfigured` when the module has no address or operator key |
 | `GET /v1/admin/modules/{module}/accounts/{id}` | none | `{"account":account}`; a malformed or unknown id is `404 not_found` |
@@ -53,6 +53,21 @@ Every answer carries `Cache-Control: no-store`. A request body is `application/j
 | `GET /v1/admin/impersonations/current` | none | `{"impersonation":{"id","user":{"id","email"},"expires_at"}}` or `{"impersonation":null}` |
 | `POST /v1/admin/impersonations/{id}/end` | none | `{"ended":true}` (idempotent; another admin's id and an unknown id are the same `404 not_found`) |
 | `POST /v1/admin/m3/break-glass` | `{"account_id","reason","confirm"}` | `{"account_id","smtp_host","smtp_port","smtp_username","smtp_secret"}` with `Cache-Control: no-store, no-cache` and `Pragma: no-cache`; `403 mfa_stale`, `400 reason_required`, `400 validation_failed` (`details.field` `confirm` or `account_id`), `404 not_found`, `503 audit_unavailable`, `502 module_failed` (see the section below) |
+| `POST /v1/admin/alerts/test` | none, `{}` or `{"reason"?}` | `{"queued":true,"delivery":"webhook" or "log_only"}`, or `{"queued":false,"delivery","reason":"queue_full" or "closed"}` when the alert could not be accepted; sends an alert of the kind `test` with a fresh key through the same path as every real alert (asynchronous: look at the receiver); `reason` is optional, 3 to 500 characters when given (`400 reason_required`); the `alert.test` audit row is written first and, if it cannot be written, nothing is sent (`503 audit_unavailable`); `503 module_unconfigured` (`details.module` `alerts`) in a process with no alert engine; see "Alerts and the break-glass watch" |
+| `GET /v1/admin/admins` | none | `{"admins":[{"id","display_name","email","active","has_factor","enrolment_pending","sessions","created_at","disabled_at" or null}]}`, oldest first, at most 500, not paged; `has_factor` is a registered, verified authenticator; `enrolment_pending` a live code waiting; `sessions` the live sessions; **never a code or a hash**; not audited |
+| `POST /v1/admin/admins` | `{"user_id","display_name"?,"reason"}` | `201 {"admin":admin,"reactivated":bool,"enrolment":{"code","expires_at"}}`: an existing, active user becomes an administrator, or a deactivated administrator is switched on again (`reactivated` true; their authenticator and sessions are removed); **the code is in this answer once**; `404 not_found` (no such active user), `409 already_exists` (already an active administrator), `400 validation_failed` (`details.field` `display_name`); `admin.create` audit row |
+| `POST /v1/admin/admins/{id}/enrolment-code` | `{"reason"}` | `{"admin":admin,"enrolment":{"code","expires_at"},"factors_removed","sessions_revoked"}`: a new code, which **removes the administrator's registered authenticator and revokes their sessions** (the recovery path of a lost authenticator); **the code is in this answer once**; `409 conflict` with `details.reason` `own_code` (an administrator never issues their own) or `not_active`; `404 not_found`; `admin.enrolment_code.issue` audit row |
+| `POST /v1/admin/admins/{id}/deactivate` | `{"reason"}` | `{"admin":admin,"sessions_revoked"}`: the administrator is switched off at once and their sessions revoked; `409 conflict` with `details.reason` `own_account` or `already_inactive`; `404 not_found`; `admin.deactivate` audit row |
+
+## Administrators and their enrolment
+
+**Why.** An administrator is a row of `platform.admins` AND an `aal2` token AND (since Phase 8) a session the platform verified itself. Before, the web enrolled a first authenticator for any signed-in user, so whoever knew an administrator's PASSWORD could enrol their own authenticator at the login service, reach `aal2` and be an administrator; and a signed-out administrator's token worked until it expired. Now an administrator can enrol only with a one-time code another administrator (or the operator, for the first one) gave them, and every admin route needs a live session the platform wrote after IT verified the second factor.
+
+**The code.** 128 bits from `crypto/rand`, written for a person as eight groups of four hexadecimal characters (`3F9A-12BC-...`; case and the hyphens do not matter when it is typed), shown **once**, in the answer of the route that made it (or on the screen of `platform-migrate create-first-admin`), stored only as the SHA-256 of its canonical form, valid `PLATFORM_ADMIN_ENROL_CODE_MINUTES` (default 30), **one live code per administrator** (a new one replaces the old), single use. It is never in an audit row, a log line or an error: the audit rows of this section hold the administrator's id, whether it was a reactivation, the code's end time and the counts of what was removed.
+
+**The flow.** The administrator signs in with their password (`aal1`), enters the code, `POST /session/mfa/enroll {"enrolment_code"}` makes the authenticator at the login service and the platform records it (unverified) against the code, the administrator enters the first six-digit code, `POST /session/mfa/verify` has the login service check it and then, in one transaction, the platform **uses the code, marks the authenticator registered and gives the session its row**. From then on each sign-in is a code at `POST /session/mfa/verify`, which gives that sign-in's session its row. `Docs/session-api.md` has the routes and their refusals (a wrong, used, expired, replaced or another administrator's code is one and the same refusal, with an attempt limit). An administrator with no registered authenticator can do nothing in the admin area but enrol.
+
+**Management.** The four routes above. Each is an administrator at `aal2` with a live session and a reason of 3 to 500 characters, and writes its audit row in the same transaction through the one audit writer (when the row cannot be written nothing is done: `503 audit_unavailable`). **Reissuing** a code removes the administrator's registered authenticator and revokes their sessions in that transaction. A **deactivated** administrator is refused at once by every route (the administrator check); their sessions are revoked too. `platform.admins` is written only by two narrow database functions (`platform.admin_grant`, `platform.admin_deactivate`) and by `platform-migrate create-first-admin`: the application's database role can still do nothing else to that table, and an administrator can never switch themselves off, so one active administrator always remains.
 
 ## Read-only impersonation
 
@@ -162,6 +177,34 @@ The console drives module 2 and module 3 through their own operator API (`/v1/ad
 
 **The audit order, and why** (`internal/admin/modules.go`). Every POST and PUT above writes its audit rows in this order: (1) the row of the REQUEST (`details.outcome` `requested`) in its own committed transaction; (2) only then the module call; (3) a SECOND row, `details.outcome` `done` or `failed`, in a transaction of its own, whose details add what the call came to (`to` flags, `already`, `verified`) and, for a failure, `module_reason` (the closed word). The platform cannot make a call to another service and a database write atomic, so the row comes first: an action that was attempted is on record even if the process dies in the middle of the call (a `requested` row with no second row), where a call-first order would leave a module changed and no trace of who changed it. If the first row cannot be written the module is **not** called (`503 audit_unavailable`, or `403 forbidden` for an administrator disabled meanwhile); if the second cannot be written (the database went away, the administrator was disabled mid-call) the call has already happened, its answer is given and the omission is logged by action and target only. The module call runs on a context the administrator's hang-up does not cancel, bounded at 90 seconds. The rows: `action` `module.account.<verb>` (`quarantine`, `unquarantine`, `pause`, `unpause`, `disable`, `enable`), `module.pool.update` or `module.config.update`; `target_type` `module`; `target_id` `<module>/<account id, pool id or dial key>`; `target_user` the account's owner (none for a pool, a dial or a shared-pool account); `reason` the administrator's; `details` `{"module","id" or "key","verb","from"/"to" (flags), "old"/"new" (an `enabled` flag or a dial's value), "outcome", "already"?, "verified"?, "module_reason"?}` and never a word the module wrote.
 
+## Alerts and the break-glass watch
+
+The alert engine, its address, its signature and every kind of alert are in [the alerts document](alerts.md); the settings are in [`config-reference.md`](config-reference.md). This section is what the admin API says about them.
+
+**Send a test alert** (`POST /v1/admin/alerts/test`). The body is optional (no body, `{}` or `{"reason": "..."}`; a blank reason is no reason; an unknown member is `400 bad_request`). The route writes the audit row `alert.test` **first**, in a transaction of its own (`target_type` `alert`, `target_id` the alert's key, `reason` the administrator's text or the fixed text `alert test`, `details` `{"key","delivery"}`: never the address or the secret), and only then hands the alert to the notifier; if the row cannot be written, nothing is sent (`503 audit_unavailable`). The alert has kind `test`, severity `warning` and a **fresh key** (`test:` and 32 hexadecimal characters) every time, so the dedupe never swallows it. The answer is `200` with one of:
+
+```json
+{"queued":true,"delivery":"webhook"}
+{"queued":true,"delivery":"log_only"}
+{"queued":false,"delivery":"webhook","reason":"queue_full"}
+```
+
+`delivery` is `webhook` when `PLATFORM_ALERT_WEBHOOK_URL` is set and `log_only` when it is not (the alert is then written to the log of this instance, at `warn`). Delivery is asynchronous, so `queued` says the alert was accepted, not that it arrived: look at the receiver. `queued` false carries `reason` `queue_full` (the receiver is stuck: the queue of 64 is full) or `closed` (the process is shutting down).
+
+**The break-glass watch** (`break_glass`). Every platform instance asks module 3, at start and every `PLATFORM_BREAKGLASS_PROBE_SECONDS`, whether its credential reveal route is mounted, by a read-only `GET` of that route with no credential (module 3 answers `405` when the route exists and `404` when it does not, before it looks at any key). `GET /v1/admin/me` and `GET /v1/admin/modules/health` both carry the result as `break_glass`, so the console can show a banner on every admin page while the route is on:
+
+```json
+{"state":"on","since":"2026-12-01T09:30:00Z"}
+```
+
+| Member | Type | Meaning |
+|---|---|---|
+| `state` | string | `off` (module 3 said the route is not there), `on` (it is mounted: module 3 was started with `ADMIN_BREAK_GLASS=enabled`) or `unknown` (no probe has answered yet, or module 3 could not be reached or did not answer as module 3 would). **`unknown` is never `off`**: a console must not show "off" for it |
+| `since` | string (RFC 3339, UTC) or null | when the state began; for `on`, when the route was first seen on in this unbroken period (a probe that could not tell does not break it); null before the first probe |
+| `last_probe` | string (RFC 3339, UTC) or null | the time of the latest probe, whatever it answered; **only in the health answer**, not in `/me` |
+
+A process with no watcher says `{"state":"unknown","since":null}`. The first probe that finds the route on logs a warning, and once it has been on for `PLATFORM_BREAKGLASS_ALERT_AFTER_MINUTES` the critical alert `break_glass_on` is raised (see the alerts document). The route is meant to be off in production; the incident procedure that uses it (enable, restart, act, disable, restart, review the audit) belongs to the runbook (Phase 8 chunk C2).
+
 ## Errors
 
 | Status | Code | When |
@@ -171,7 +214,7 @@ The console drives module 2 and module 3 through their own operator API (`/v1/ad
 | 400 | `validation_failed` | a field is wrong (`details.field`, `details.why`) |
 | 401 | `unauthenticated` | no token, a bad token, an unknown or inactive login |
 | 403 | `forbidden` | the login is not an active administrator |
-| 403 | `mfa_required` | an administrator whose session has not passed the second factor |
+| 403 | `mfa_required` | an administrator whose session has not passed the second factor, or whose session the platform has no live row for (signed out, ran out, revoked, or never seen) |
 | 403 | `mfa_stale` | an action that needs a code entered a moment ago |
 | 404 | `not_found` | the resource does not exist |
 | 409 | `conflict` | not possible in the current state |

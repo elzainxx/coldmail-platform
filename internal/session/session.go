@@ -20,6 +20,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/coldmail-platform/platform/internal/gotrue"
@@ -54,9 +55,22 @@ type Config struct {
 	PublicBaseURL string
 	// MaxAge is how long the cookie lasts (PLATFORM_SESSION_MAX_DAYS days), renewed at every rotation.
 	MaxAge time.Duration
+
+	// Phase 8 (A2, A3): the platform's own half of an administrator's second factor (adminside.go). Verifier and Admins come together or not at all: without them the platform cannot tell who holds a token, nobody
+	// is enrolled (403 enrol_forbidden), `GET /session/me` says nobody is an administrator and no administrator session is ever recorded, so no admin route opens.
+	Verifier TokenVerifier // verifies the caller's access token (internal/auth)
+	Admins   AdminSide     // the platform's record of administrators' factors and sessions (*admin.Enrolment)
+	// AdminSessionTTL is how long a verified administrator session counts (PLATFORM_ADMIN_SESSION_HOURS, 1 to 168 hours).
+	AdminSessionTTL time.Duration
+	// EnrolAttempts is how many refused enrolment codes lock an administrator and an address for AttemptWindow (PLATFORM_ADMIN_ENROL_ATTEMPTS, 1 to 100).
+	EnrolAttempts int
+	// ClientIP says which address a request counts against; nil means the connection's own (defaultClientIP). Behind a proxy that is where the trusted forwarded header goes.
+	ClientIP func(*http.Request) string
+	// Now is the clock of the attempt limit; nil means time.Now.
+	Now func() time.Time
 }
 
-// Service serves the session routes. It holds nothing that changes after New except the single-flight table, which has its own lock.
+// Service serves the session routes. It holds nothing that changes after New except the single-flight table and the attempt limit, which have their own locks.
 type Service struct {
 	auth     Auth
 	log      *slog.Logger
@@ -64,6 +78,12 @@ type Service struct {
 	redirect string // where a recovery link ends, or "" for GoTrue's site address
 	maxAge   time.Duration
 	flight   flight
+
+	verifier   TokenVerifier // nil: the platform cannot tell who holds a token (adminside.go)
+	admins     AdminSide     // nil: likewise
+	sessionTTL time.Duration // how long a verified administrator session counts
+	attempts   *attempts     // the limit of the enrolment code
+	clientIP   func(*http.Request) string
 }
 
 // New builds the service. A missing dependency or a lifetime outside 1 to 90 days is a wiring bug and an error at start-up, never a route that fails later.
@@ -84,6 +104,22 @@ func New(c Config) (*Service, error) {
 			return nil, errors.New("session.New: the public address is not an http or https URL with a host")
 		}
 		s.origin, s.redirect = o, c.PublicBaseURL
+	}
+	if c.Verifier != nil || c.Admins != nil {
+		switch {
+		case c.Verifier == nil || c.Admins == nil:
+			return nil, errors.New("session.New: the token verifier and the administrators' record come together or not at all")
+		case c.AdminSessionTTL < MinAdminSessionHours*time.Hour || c.AdminSessionTTL > MaxAdminSessionHours*time.Hour:
+			return nil, errors.New("session.New: the administrator session lifetime must be 1 to 168 hours")
+		case c.EnrolAttempts < MinEnrolAttempts || c.EnrolAttempts > MaxEnrolAttempts:
+			return nil, errors.New("session.New: the enrolment attempt limit must be 1 to 100")
+		}
+		s.verifier, s.admins, s.sessionTTL = c.Verifier, c.Admins, c.AdminSessionTTL
+		s.attempts = newAttempts(c.EnrolAttempts, AttemptWindow, c.Now)
+	}
+	s.clientIP = c.ClientIP
+	if s.clientIP == nil {
+		s.clientIP = defaultClientIP
 	}
 	log := c.Logger
 	if log == nil {
@@ -109,6 +145,7 @@ var routes = []route{
 	{http.MethodPost, "/session/password", false, (*Service).password},
 	{http.MethodPost, "/session/mfa/enroll", false, (*Service).mfaEnroll},
 	{http.MethodPost, "/session/mfa/verify", false, (*Service).mfaVerify},
+	{http.MethodGet, "/session/me", false, (*Service).me},
 }
 
 // Routes lists the routes as "METHOD /path", in the order they are registered.
@@ -260,14 +297,33 @@ func (s *Service) rotate(r *http.Request, refreshToken string) (gotrue.TokenSet,
 // logout: POST /session/logout (cookie + CSRF) -> 204, the cookie cleared, the session revoked at GoTrue. It refreshes first (so that it holds an access token of that session), then asks GoTrue to
 // end the session (scope=local), then clears the cookie. Whatever happens the user is signed out HERE: a cookie that is missing or that GoTrue refuses, and a GoTrue that cannot be reached, all
 // clear the cookie and answer 204 (the last is logged, with no token in the line, because the session then still exists at GoTrue until it expires).
+//
+// THE ADMINISTRATOR'S ROW COMES FIRST (Phase 8, A3). The platform's own record of the session (platform.admin_sessions) is revoked BEFORE GoTrue is asked to end the session, so that a signed-out
+// administrator's token is refused by every admin route at once, whatever GoTrue then does. The session is named by the access token the browser sends along (an optional Authorization header: its row is
+// revoked before anything else, and it needs no GoTrue call) and by the access token the refresh just gave (the same session). If the row cannot be revoked (the database is down) the answer is `503
+// auth_unavailable` with the rotated cookie set, GoTrue is not asked to end the session, and the browser tries again: a row that stays live is a token that still works.
 func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 	if !s.noBody(w, r) {
 		return
 	}
+	done := true // the user is signed out here: the cookie is cleared and the answer is 204 unless the row could not be revoked
 	defer func() {
-		s.clearCookie(w)
-		w.WriteHeader(http.StatusNoContent)
+		if done {
+			s.clearCookie(w)
+			w.WriteHeader(http.StatusNoContent)
+		}
 	}()
+	ctx, cancel := detached(r)
+	defer cancel()
+	first := ""
+	if s.admins != nil {
+		first = s.bearerSessionID(ctx, r)
+		if !s.revokeRows(ctx, r, first) {
+			done = false
+			s.reply(w, r, codeAuthUnavailable) // nothing else was done: the cookie is still the one that works, and the browser asks again
+			return
+		}
+	}
 	rt, ok := cookieToken(r)
 	if !ok {
 		return
@@ -279,8 +335,12 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	ctx, cancel := detached(r)
-	defer cancel()
+	if !s.revokeRows(ctx, r, first, sessionIDOf(ts.AccessToken)) { // the row first, then GoTrue
+		done = false
+		s.setCookie(w, ts.RefreshToken) // the session lives on at GoTrue and the old cookie value is spent: the new one is how the retry finds it again
+		s.reply(w, r, codeAuthUnavailable)
+		return
+	}
 	if err := s.auth.Logout(ctx, ts.AccessToken); err != nil && !errors.Is(err, gotrue.ErrSessionExpired) {
 		s.log.WarnContext(r.Context(), "session route: the session could not be revoked at the sign-in service", "route", "logout", "step", "revoke", "reason", reasonOf(err))
 	}
@@ -377,32 +437,29 @@ func (s *Service) password(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// mfaEnroll: POST /session/mfa/enroll (Bearer) -> {factor_id, secret, uri, qr_svg}. The answer is for the caller alone and is never logged: the secret, the URI and the QR code are the factor.
+// mfaEnroll: POST /session/mfa/enroll (Bearer) {enrolment_code} -> {factor_id, secret, uri, qr_svg}. The answer is for the caller alone and is never logged: the secret, the URI and the QR code are the factor.
+//
+// WHO MAY (Phase 8, A2): only an ACTIVE administrator, and only with a one-time enrolment code another administrator (or `platform-migrate create-first-admin`) gave them; everyone else is `403 enrol_forbidden`
+// and the web enrols nobody. The checks and the attempt limit are in adminEnroll (adminside.go). A platform that cannot tell who holds the token (no verifier) enrols nobody.
 func (s *Service) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 	access, ok := bearerOf(r)
 	if !ok {
 		s.reply(w, r, codeNoSession)
 		return
 	}
-	if !s.noBody(w, r) {
+	if !s.adminOn() {
+		s.enrolRefused(w, r, codeEnrolForbidden, "admin_side_not_configured", "")
 		return
 	}
-	ctx, cancel := detached(r)
-	defer cancel()
-	en, err := s.auth.MFAEnroll(ctx, access)
-	if err != nil {
-		s.fail(w, r, "mfa/enroll", err, nil)
+	claims, ok := s.verifyBearer(w, r, "mfa/enroll", access)
+	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		FactorID string `json:"factor_id"`
-		Secret   string `json:"secret"`
-		URI      string `json:"uri"`
-		QRSVG    string `json:"qr_svg"`
-	}{en.FactorID, en.Secret, en.URI, en.QRSVG})
+	s.adminEnroll(w, r, access, claims)
 }
 
-// mfaVerify: POST /session/mfa/verify (Bearer) {factor_id, code} -> the new session (aal2) and a new cookie. A wrong code is `400 mfa_invalid_code`.
+// mfaVerify: POST /session/mfa/verify (Bearer) {factor_id, code} -> the new session (aal2) and a new cookie. A wrong code is `400 mfa_invalid_code`. For an ACTIVE administrator (Phase 8, A3) only the factor
+// the platform enrolled counts and the platform writes the session's row itself (adminVerify, adminside.go); for anyone else it is the plain pass-through to GoTrue, which writes no row and opens no admin route.
 func (s *Service) mfaVerify(w http.ResponseWriter, r *http.Request) {
 	access, ok := bearerOf(r)
 	if !ok {
@@ -423,6 +480,22 @@ func (s *Service) mfaVerify(w http.ResponseWriter, r *http.Request) {
 	if !plainText(req.Code, 16) {
 		s.reply(w, r, codeMFAInvalidCode)
 		return
+	}
+	if s.adminOn() {
+		claims, ok := s.verifyBearer(w, r, "mfa/verify", access)
+		if !ok {
+			return
+		}
+		ctx, cancel := detached(r)
+		st, ok := s.standing(w, r, ctx, "mfa/verify", claims)
+		cancel()
+		if !ok {
+			return
+		}
+		if st.AdminID != "" {
+			s.adminVerify(w, r, access, claims, st, strings.ToLower(req.FactorID), req.Code)
+			return
+		}
 	}
 	ctx, cancel := detached(r)
 	defer cancel()

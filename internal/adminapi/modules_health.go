@@ -15,7 +15,8 @@ func (a *API) moduleHealth(w http.ResponseWriter, r *http.Request, _ principal) 
 	if a.deps.Modules != nil {
 		mods = a.deps.Modules
 	}
-	body := map[string]any{"modules": mods.Health(r.Context()), "loops": nil}
+	// `break_glass` is the watch of module 3's credential reveal route (alerts.go): additive, so a console that does not know it ignores it
+	body := map[string]any{"modules": mods.Health(r.Context()), "loops": nil, "break_glass": a.breakGlassView(true)}
 	if a.deps.Loops != nil {
 		body["loops"] = a.deps.Loops.Loops(r.Context())
 	}

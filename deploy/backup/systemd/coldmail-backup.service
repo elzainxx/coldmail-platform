@@ -1,0 +1,32 @@
+# coldmail-backup.service — the daily logical backup of the platform's database (deploy/backup/dump.sh: dump, encrypt, checksum, copy off the host, prune).
+# Install: copy this file and coldmail-backup.timer to /etc/systemd/system/, write /etc/coldmail/backup.env (backup.env.example beside this file), then
+#   systemctl daemon-reload && systemctl enable --now coldmail-backup.timer
+# The unit runs as its own unprivileged user, may write only the backup directory, and sees no home directory. The exit status is dump.sh's (0 done; 1 configuration;
+# 2 tool, database or lock; 3 dump; 4 manifest or checksum; 5 off-host copy failed; 6 prune failed): any other than 0 marks the unit failed, and dump.sh has already written last_failure
+# for the alert. Docs/backup-restore.md is the plan.
+[Unit]
+Description=coldmail database backup (dump, encrypt, copy off the host, prune)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=coldmail-backup
+Group=coldmail-backup
+EnvironmentFile=/etc/coldmail/backup.env
+ExecStart=/bin/bash /opt/coldmail/deploy/backup/dump.sh
+TimeoutStartSec=4h
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+# hardening: the unit needs the network, the backup directory and its own configuration, and nothing else
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/backups/coldmail
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes

@@ -16,6 +16,7 @@ and the message names the variable and the reason, never a value.
 | `PLATFORM_MIGRATE_STATEMENT_TIMEOUT_SEC` | `300` | no | no | The SET LOCAL statement_timeout of every migration file, in seconds. Integer, 1 to 86400. |
 | `PLATFORM_MIGRATE_ALLOW_DOWN` | `false` | no | no | true permits the down command; anything else refuses it. Forward-only unless set. Must be true or false. |
 | `PLATFORM_APP_PASSWORD` | (none) | password commands | yes | The platform_app login password, set by set-app-password and up-and-set-password. Never logged, never in a migration file. |
+| `PLATFORM_ADMIN_ENROL_CODE_MINUTES` | `30` | no | no | Minutes the first administrator's one-time enrolment code lasts, read by create-first-admin alone (the platform's variable of the same name does the same for the codes an administrator issues). Integer, 1 to 1440. |
 
 Column notes. Default `(none)` means the variable has no default. Required `password commands` means required by `set-app-password`
 and `up-and-set-password` and not read by the others. Secret means the value is never written to a log, an error message or the
@@ -67,8 +68,10 @@ platform-migrate create-first-admin --auth-user-id <uuid> --display-name <text>
 **Why it exists.** The platform has no admin before the first one is created out of band. An admin is a row of `platform.admins`
 (its `id` is a `public.users.id`), the service's login `platform_app` can only read that table, and there is no admin screen before
 Phase 7, so nobody inside the platform can create the first one. The owner's ruling is a documented setup command that creates it,
-run once by the person who runs the migrations; **managing admins afterwards (more admins, disabling one) stays in Phase 7**, which
-is why this command refuses to create a second.
+run once by the person who runs the migrations. **Since Phase 8 it also makes the administrator's first one-time enrolment code** (below),
+because an administrator can enrol the authenticator the admin area needs only with a code (`Docs/session-api.md`, "The administrator's
+second factor"). More administrators are made afterwards by an administrator, in the admin console (`POST /v1/admin/admins`, which issues
+their code), which is why this command refuses to create a second.
 
 **Before you run it.** `platform-migrate up` has finished (the command writes tables `up` creates), and the person who will be the
 admin has a Supabase login: create it in the Supabase dashboard under Authentication > Users, give it an email, and copy its id.
@@ -76,8 +79,8 @@ The command never creates, changes or deletes a login, and sets no password.
 
 **Environment.** The same as every command: `PLATFORM_MIGRATE_DATABASE_URL` (the direct connection of the migrating identity). The
 two timeouts apply as they do to a migration file: `PLATFORM_MIGRATE_LOCK_TIMEOUT_SEC` bounds the wait for the table lock below and
-`PLATFORM_MIGRATE_STATEMENT_TIMEOUT_SEC` each statement. No variable is added; the migrations directory and the app password are not
-read.
+`PLATFORM_MIGRATE_STATEMENT_TIMEOUT_SEC` each statement. `PLATFORM_ADMIN_ENROL_CODE_MINUTES` (default 30) is how long the code lasts; the
+migrations directory and the app password are not read. The database must be at `platform_0024` or later (`up` has run).
 
 **Flags** (both required, each once, `--flag value` or `--flag=value`). They are validated **before the command connects**; a bad one
 exits 2, names the flag and the rule, and touches nothing.
@@ -100,13 +103,25 @@ exits 2, names the flag and the rule, and touches nothing.
 6. Creates the login's `public.users` row if it has none (`id` = `auth_user_id` = the login's id, `email` = the login's email in lower case and
    trimmed, which the table's `users_email_normalised` check demands, `is_active` true) with `ON CONFLICT (id) DO NOTHING`, then the
    `platform.admins` row (`id`, `display_name`).
-7. Commits, and only then prints.
+7. Makes the administrator's **first enrolment code** (128 bits from `crypto/rand`, `internal/enrolcode`) and writes it to
+   `platform.admin_enrolment_codes` **as its SHA-256 only**, with `issued_by` NULL (nobody is an administrator yet to issue it) and an end
+   `PLATFORM_ADMIN_ENROL_CODE_MINUTES` from now by the database's clock.
+8. Commits, and only then prints.
 
-**Output.** On success exactly one line on standard output, and nothing secret anywhere:
+**Output.** On success three lines on standard output (and nothing on standard error): the success line, **the code, once, with the time it
+ends**, and one line of advice. The code is not stored anywhere (only its hash is), is in no log and no file, and is not printed again by
+anything: copy it from the terminal now. If the commit fails, nothing is printed and no code exists.
 
 ```
 create-first-admin: created admin <uuid> (<display name>) for <email>
+create-first-admin: enrolment code (shown once, single use, valid until <RFC 3339 UTC time>): XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX
+create-first-admin: copy the code now and enter it on the sign-in page when you set up your authenticator; it is stored only as a hash ...
 ```
+
+The code is eight groups of four hexadecimal characters; case and the hyphens do not matter when it is typed. The administrator signs in
+with the password, enters the code on the enrolment screen, scans the QR code and enters the first six-digit code: that verification uses
+the code (a code that has ended or been used is refused, with one answer for every reason). If the code is lost or ends before it is used,
+see "The first administrator" in [`install.md`](install.md) for the operator's recovery.
 
 If the login already had a `public.users` row whose email is not the login's current one, the command goes on (the row is never
 rewritten) and prints one `create-first-admin: note: ...` line before the success line.
@@ -116,7 +131,7 @@ rewritten) and prints one `create-first-admin: note: ...` line before the succes
 | Exit | When | The message says |
 |---|---|---|
 | 2 | a flag is missing, repeated, unknown or invalid | the flag and the rule (see the table above) |
-| 1 | any row exists in `platform.admins` | that an admin already exists and that the command only creates the FIRST one (admin management is Phase 7) |
+| 1 | any row exists in `platform.admins` | that an admin already exists and that the command only creates the FIRST one (an administrator makes the others, in the admin console) |
 | 1 | `auth.users` has no row with that id | to create the login first (Supabase dashboard > Authentication > Users) and pass its id as `--auth-user-id` |
 | 1 | the login's email is NULL or blank | that the login needs an email |
 | 1 | the login already has a `public.users` row and it is inactive (`is_active` false) | the login's id, that its platform user is inactive, that nothing was written, and to reactivate that user or use a different login (it does not say an admin exists: none does) |
@@ -131,8 +146,10 @@ $ export PLATFORM_MIGRATE_DATABASE_URL='postgres://postgres:...@db.<project>.sup
 $ platform-migrate up
 $ platform-migrate create-first-admin --auth-user-id 123e4567-e89b-12d3-a456-426614174000 --display-name "Ada Boss"
 create-first-admin: created admin 123e4567-e89b-12d3-a456-426614174000 (Ada Boss) for ada@example.com
+create-first-admin: enrolment code (shown once, single use, valid until 2026-11-29T12:30:00Z): 3F9A-12BC-0D47-9E10-77AA-5C2B-E4D1-B806
+create-first-admin: copy the code now and enter it on the sign-in page when you set up your authenticator; it is stored only as a hash ...
 $ platform-migrate create-first-admin --auth-user-id 123e4567-e89b-12d3-a456-426614174000 --display-name "Ada Boss"
-platform-migrate: FATAL: an admin already exists, so nothing was written: create-first-admin only creates the FIRST admin (managing admins comes with Phase 7)
+platform-migrate: FATAL: an admin already exists, so nothing was written: create-first-admin only creates the FIRST admin (an administrator makes the others, in the admin console: POST /v1/admin/admins)
 ```
 
 **What it does not cover.** It does not take the migration advisory lock, so do not run it while `up` is running (the table lock is what

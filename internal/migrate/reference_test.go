@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Docs/migrator-reference.md must say what Vars() says, in both directions. The instrument below reads the table out
@@ -242,6 +243,7 @@ func TestVars_DefaultsAreTheDefaultsLoadConfigApplies(t *testing.T) {
 		EnvLockTimeoutSec:      fmt.Sprint(cfg.LockTimeoutSec),
 		EnvStatementTimeoutSec: fmt.Sprint(cfg.StatementTimeoutSec),
 		EnvAllowDown:           fmt.Sprint(cfg.AllowDown),
+		EnvEnrolCodeMinutes:    fmt.Sprint(int(cfg.EnrolCodeTTL / time.Minute)),
 		EnvDatabaseURL:         "",
 		EnvAppPassword:         "",
 	}

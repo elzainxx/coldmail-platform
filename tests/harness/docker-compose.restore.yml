@@ -1,0 +1,98 @@
+# The restore drill (Phase 8, chunk B3; scope `restore`; tests/harness/restore/stage.sh): a compose override file that run.sh merges AFTER docker-compose.yml and the overlays the scope shares with the senders' scopes
+# (docker-compose.m2worker.yml, docker-compose.jobs.yml, docker-compose.sendjobs.yml) ONLY under H_SCOPE=restore (run.sh, RESTORE_ON). In every other run this file is not read at all. Nothing is built here: the images
+# are the ones those files build; the one service this file adds is a toolbox with the PostgreSQL 17 client tools.
+#
+# WHAT IT CHANGES, and why. The drill destroys the stack, restores the database from the backup and brings the stack up again on KEYS THAT CAME BACK FROM THE KEY BUNDLE. So every key a module or the platform reads is given
+# here from the secrets directory the stage points at (H_RESTORE_SECRETS_DIR: secrets-a before the destroy, secrets-b after the restore), never from the module checkouts and never from the env file:
+#   module 1 (m1j)         TM_PEPPER and TM_QUEUE_ADDR_KEY (the values of the files m1.pepper and m1.queue-key)
+#   module 2 (m2)          the master key FILE (m2.master-key) mounted over the one the base file mounts (a volume of a later file replaces one with the same target), and CREDENTIAL_KEY_ID (m2.credential-key-id)
+#   module 3 (m3)          the same, for m3.master-key and m3.credential-key-id
+#   the platform (jobs-a)  PLATFORM_M1_KEY_SECRET, PLATFORM_M1_KEY_VERSION and PLATFORM_UNSUBSCRIBE_SECRET; the scenario program (jobscenario) derives the same module 1 keys and signs the same links, so it gets them too
+# After the destroy the stage overwrites the env file's copies of those secrets with fresh random values and deletes the modules' own dev master keys, so a service that still read one of them would be reading a WRONG key:
+# the drill could not pass on it.
+#
+# THE TOOLBOX (restore-tools) runs psql, pg_dump and pg_restore of the SAME major version as the server (it is the database's own image, pinned by the same digest, started with `sleep` instead of the database), as the
+# host's user, on the private network, with the connection in the libpq variables. deploy/backup/dump.sh and restore.sh run on the host and reach the database through `docker exec -i <toolbox>`; dump.sh's `\!` pipeline runs
+# INSIDE the toolbox (pg_dump | age), so the age binary the stage built on the runner is mounted at /usr/local/bin/age. The scripts and the drill's directory are mounted at the SAME paths as on the host, so a path one side
+# writes into a generated script is the path the other side reads. Nothing is published: the toolbox has no port, and the exposure check lists it.
+#
+# THE TEST CONTAINER (harness-tests) is given module 1's address in this scope (m1j, not m1), the drill's directory (the records outside the stack) and the platform instance whose public unsubscribe route the drill presses.
+
+services:
+  m1j:
+    environment:
+      TM_PEPPER: ${H_RESTORE_M1_PEPPER:?}
+      TM_QUEUE_ADDR_KEY: ${H_RESTORE_M1_QUEUE_KEY:?}
+
+  m2:
+    environment:
+      CREDENTIAL_KEY_ID: ${H_RESTORE_M2_KEY_ID:?}
+    volumes:
+      - ${H_RESTORE_SECRETS_DIR:?}/m2.master-key:/secrets/kms/dev-master.key:ro
+
+  m3:
+    environment:
+      CREDENTIAL_KEY_ID: ${H_RESTORE_M3_KEY_ID:?}
+    volumes:
+      - ${H_RESTORE_SECRETS_DIR:?}/m3.master-key:/secrets/kms/dev-master.key:ro
+
+  jobs-a:
+    environment:
+      PLATFORM_M1_KEY_SECRET: ${H_RESTORE_M1_KEY_SECRET:?}
+      PLATFORM_M1_KEY_VERSION: ${H_RESTORE_M1_KEY_VERSION:?}
+      PLATFORM_UNSUBSCRIBE_SECRET: ${H_RESTORE_UNSUBSCRIBE_SECRET:?}
+
+  jobs-b:
+    environment:
+      PLATFORM_M1_KEY_SECRET: ${H_RESTORE_M1_KEY_SECRET:?}
+      PLATFORM_M1_KEY_VERSION: ${H_RESTORE_M1_KEY_VERSION:?}
+      PLATFORM_UNSUBSCRIBE_SECRET: ${H_RESTORE_UNSUBSCRIBE_SECRET:?}
+
+  jobscenario:
+    environment:
+      JOBS_M1_KEY_SECRET: ${H_RESTORE_M1_KEY_SECRET:?}
+      JOBS_M1_KEY_VERSION: ${H_RESTORE_M1_KEY_VERSION:?}
+      SENDJOBS_UNSUBSCRIBE_SECRET: ${H_RESTORE_UNSUBSCRIBE_SECRET:?}
+
+  restore-tools:
+    profiles: [restore]
+    image: supabase/postgres:17.12.0.000@sha256:8630950b489ecc70563300180287a98c192a4a48f5ae00b4febdaeea1abe85de
+    entrypoint: ["sleep", "infinity"]
+    user: "${H_HOST_UID:?}:${H_HOST_GID:?}"
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: ${H_PG_SUPERPASS:?}
+      PGDATABASE: postgres
+      HOME: /tmp
+    volumes:
+      - ${H_RESTORE_DIR:?}:${H_RESTORE_DIR:?}
+      - ${H_PLATFORM_DIR:?}/deploy/backup:${H_PLATFORM_DIR:?}/deploy/backup:ro
+      - ${H_RESTORE_BIN:?}/age:/usr/local/bin/age:ro
+    depends_on: { postgres: { condition: service_healthy } }
+    networks: [private]
+    restart: "no"
+
+  harness-tests:
+    environment:
+      HARNESS_M1_URL: http://m1j:8080
+      RESTORE_DIR: ${H_RESTORE_DIR:?}
+      RESTORE_PLATFORM_URL: http://jobs-a:8080
+    volumes:
+      - ${H_RESTORE_DIR:?}:${H_RESTORE_DIR:?}
+
+  # THE SINK KEEPS ITS ADDRESS. Module 2's account of a user names the controllable sink by its private ADDRESS (the scenario program resolves the name once, when it makes the account: module 2's worker skips certificate validation
+  # for private ranges only), so the address is part of what the backup holds. A destroyed and re-created stack must give the sink the same address, or every module 2 account would point at a stranger: in this scope the private
+  # network has a subnet of its own (a private class, 10.217.0.0/24), the sink the fixed address .200 and everything else dynamic addresses of the lower half (.1 to .126), so that nothing else can take it.
+  smtp-ctl:
+    networks:
+      private:
+        ipv4_address: 10.217.0.200
+
+networks:
+  private:
+    ipam:
+      config:
+        - subnet: 10.217.0.0/24
+          ip_range: 10.217.0.0/25

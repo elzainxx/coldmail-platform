@@ -5,12 +5,15 @@ package harness
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/coldmail-platform/platform/internal/enrolcode"
 )
 
 // platform-migrate create-first-admin, driven as the real binary (HARNESS_MIGRATE_BIN) against a migrated scratch database whose
@@ -63,6 +66,7 @@ func faSnapshot(t *testing.T, c *pgx.Conn) string {
 	for _, q := range []struct{ label, sql string }{
 		{"platform.admins", `SELECT id::text || ' | ' || display_name || ' | disabled=' || (disabled_at IS NOT NULL)::text FROM platform.admins ORDER BY id`},
 		{"public.users", `SELECT id::text || ' | ' || COALESCE(auth_user_id::text, 'NULL') || ' | ' || email || ' | active=' || is_active::text FROM public.users ORDER BY id`},
+		{"platform.admin_enrolment_codes", `SELECT admin_id::text || ' | ' || code_hash || ' | issued_by=' || COALESCE(issued_by::text, 'NULL') || ' | used=' || (used_at IS NOT NULL)::text FROM platform.admin_enrolment_codes ORDER BY id`},
 	} {
 		rows, err := c.Query(testCtx(t), q.sql)
 		if err != nil {
@@ -152,8 +156,38 @@ func TestFirstAdmin_CreatesTheAdminAndItsUserRow(t *testing.T) {
 
 	res := faRun(t, s, faArgs(faUserA, faName))
 	mustExit(t, res, 0, "create-first-admin on a database with no admin")
-	if want := "create-first-admin: created admin " + faUserA + " (" + faName + ") for " + faStoredEmailA + "\n"; res.Stdout != want {
-		t.Fatalf("standard output %q, want exactly %q", res.Stdout, want)
+	// three lines: the success line (exactly what it always was), THE CODE (once, with when it ends) and one line of advice
+	outLines := strings.Split(strings.TrimSuffix(res.Stdout, "\n"), "\n")
+	if len(outLines) != 3 {
+		t.Fatalf("standard output %q, want three lines (the success line, the enrolment code and its advice)", res.Stdout)
+	}
+	if want := "create-first-admin: created admin " + faUserA + " (" + faName + ") for " + faStoredEmailA; outLines[0] != want {
+		t.Fatalf("the first line is %q, want exactly %q", outLines[0], want)
+	}
+	cm := faCodeLine.FindStringSubmatch(outLines[1])
+	if cm == nil {
+		t.Fatalf("the second line is %q, want the enrolment code line", outLines[1])
+	}
+	canonical, ok := enrolcode.Normalize(cm[2])
+	if !ok {
+		t.Fatalf("the code printed (%q) is not a code", cm[2])
+	}
+	// the code in the database is its HASH, issued by nobody, unused, live for the default 30 minutes, and the code itself is nowhere in the database
+	var hash string
+	var issuedByNull, usedNull bool
+	var life time.Duration
+	if err := admin.QueryRow(testCtx(t), `SELECT code_hash, issued_by IS NULL, used_at IS NULL, expires_at - created_at FROM platform.admin_enrolment_codes WHERE admin_id = $1`, faUserA).Scan(&hash, &issuedByNull, &usedNull, &life); err != nil {
+		t.Fatalf("the first administrator has no enrolment code row: %v", err)
+	}
+	if hash != enrolcode.Hash(canonical) || !issuedByNull || !usedNull || life != 30*time.Minute {
+		t.Fatalf("the code row is (hash ok %v, issued by nobody %v, unused %v, life %v), want (true, true, true, 30m0s)", hash == enrolcode.Hash(canonical), issuedByNull, usedNull, life)
+	}
+	var n int
+	if err := admin.QueryRow(testCtx(t), `SELECT count(*) FROM platform.admin_enrolment_codes WHERE code_hash = $1 OR code_hash = $2`, canonical, strings.ToUpper(canonical)).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("the code itself is stored (%d rows, err %v)", n, err)
+	}
+	if strings.Contains(res.Stderr, cm[2]) || strings.Contains(res.Stdout, hash) {
+		t.Fatalf("the code reached standard error, or its hash was printed")
 	}
 	if res.Stderr != "" {
 		t.Fatalf("standard error %q, want nothing", res.Stderr)
@@ -210,7 +244,7 @@ func TestFirstAdmin_RefusesASecondRunWithTheSameArguments(t *testing.T) {
 	before := faSnapshot(t, admin)
 
 	res := faRun(t, s, faArgs(faUserA, faName))
-	faMustRefuse(t, "the same command again", res, 1, s, "an admin already exists", "nothing was written", "FIRST", "Phase 7")
+	faMustRefuse(t, "the same command again", res, 1, s, "an admin already exists", "nothing was written", "FIRST", "POST /v1/admin/admins")
 	faMustBeUnchanged(t, "the same command again", admin, before)
 
 	// ...and a different display name does not slip through either: the name is not what is checked.
@@ -235,9 +269,9 @@ func TestFirstAdmin_ASecondDifferentLoginCannotBecomeAnAdminThroughIt(t *testing
 		t.Fatalf("login B has %d public.users rows (err %v) after a refused command, want 0", n, err)
 	}
 
-	// Control: the existing admin is the ONLY thing that stopped it. Take the admin row away (as the superuser; nothing references it)
-	// and the very same command line for login B succeeds.
-	if _, err := admin.Exec(testCtx(t), "DELETE FROM platform.admins WHERE id = $1", faUserA); err != nil {
+	// Control: the existing admin is the ONLY thing that stopped it. Take the admin row away (as the superuser): since platform_0024 the admin's first enrolment code refers to it, and a code is a record that the
+	// table's own triggers never let go, so the superuser removes both with the triggers off (session_replication_role = replica, the operator's break-glass) and the very same command line for login B succeeds.
+	if _, err := admin.Exec(testCtx(t), "BEGIN; SET LOCAL session_replication_role = replica; DELETE FROM platform.admin_enrolment_codes WHERE admin_id = '"+faUserA+"'; DELETE FROM platform.admins WHERE id = '"+faUserA+"'; COMMIT;"); err != nil {
 		t.Fatalf("remove the first admin for the control: %v", err)
 	}
 	res = faRun(t, s, faArgs(faUserB, "Second Admin"))
@@ -350,8 +384,8 @@ func TestFirstAdmin_AnExistingPlatformUserRowIsKeptAndANoteIsPrinted(t *testing.
 	res := faRun(t, s, faArgs(faUserA, faName))
 	mustExit(t, res, 0, "create-first-admin for a login that already has a platform user")
 	lines := strings.Split(strings.TrimSuffix(res.Stdout, "\n"), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("standard output %q, want a note line and the success line", res.Stdout)
+	if len(lines) != 4 {
+		t.Fatalf("standard output %q, want a note line, the success line, the code and its advice", res.Stdout)
 	}
 	for _, want := range []string{"note", "old@example.com", faStoredEmailA, "left as it is"} {
 		if !strings.Contains(lines[0], want) {
@@ -491,3 +525,6 @@ func TestFirstAdmin_TwoInvocationsAtOnceCreateExactlyOneAdmin(t *testing.T) {
 		t.Fatalf("public.users holds %d rows, want the system user and the winner", n)
 	}
 }
+
+// faCodeLine is the line that shows the first administrator's code: when it ends and the code (eight groups of four hexadecimal characters).
+var faCodeLine = regexp.MustCompile(`^create-first-admin: enrolment code \(shown once, single use, valid until (\S+)\): ([0-9A-F]{4}(?:-[0-9A-F]{4}){7})$`)

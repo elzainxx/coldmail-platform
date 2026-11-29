@@ -88,7 +88,7 @@ func (a *API) auditImpersonatedView(w http.ResponseWriter, r *http.Request, admi
 		v.TargetID = id
 	}
 	if err := a.imp.AuditImpersonatedView(r.Context(), adminID, v); err != nil {
-		if errors.Is(err, admin.ErrNotAdmin) { // the administrator was disabled between the check and the row
+		if errors.Is(err, admin.ErrNotAdmin) || errors.Is(err, admin.ErrNoSession) { // the administrator was disabled, or the session revoked, between the check and the row
 			a.log.InfoContext(r.Context(), "impersonation refused", "reason", whyImpNotAdmin, "method", r.Method, "path", r.URL.Path)
 			a.fail(w, r, errImpersonationInvalid)
 			return false

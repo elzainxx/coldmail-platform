@@ -33,6 +33,10 @@
 // and the two of stage J7 (optout.go; the per-user vendor opt-out): policy (module 1's own results of a job: the policies the rows say they were made under, against the key module 1's describe publishes) and stub (the
 // requests module 1's ZeroBounce stand-in has received), with the flags --optout and --vendor-tag of create and setup.
 //
+// and the one of stage J8 (bigcancel.go; Phase 8 chunk A1): bigcancel --api URL [--rows N] (default 100000): a verification job of that many distinct addresses is created, previewed, confirmed and started through the API,
+// cancelled by its user as soon as module 1 holds it and has settled a row, and the seconds from the cancel request until the platform job is `cancelled` are measured against the target (the default of
+// PLATFORM_CANCEL_TARGET_SECONDS, read from internal/config); the books are then checked against module 1's own report, and the samples taken while it waited are printed when it fails.
+//
 // Environment (a missing one fails the command naming it): HARNESS_ADMIN_DATABASE_URL (the harness's superuser connection), JOBS_JWT_SECRET and JOBS_JWT_ISSUER (the platform's PLATFORM_JWT_* of the
 // instances: HS256, minted per run), JOBS_M1_KEY_SECRET (the platform's PLATFORM_M1_KEY_SECRET), and, optional, JOBS_JWT_AUDIENCE (authenticated), JOBS_M1_KEY_VERSION (1), JOBS_M1_URL (http://m1:8080).
 package main
@@ -95,7 +99,7 @@ func mustJSON(v any) []byte {
 	return out
 }
 
-const usageText = `usage: jobscenario <create|confirm|confirm-retry|setup|wait|state|verify|leader|vendor|flag|preview|reserve|cancel|policy|stub|send-prepare|move> [flags]   (see the header of tests/harness/jobscenario/main.go)`
+const usageText = `usage: jobscenario <create|confirm|confirm-retry|setup|wait|state|verify|leader|vendor|flag|preview|reserve|cancel|policy|stub|bigcancel|send-prepare|move> [flags]   (see the header of tests/harness/jobscenario/main.go)`
 
 func main() { os.Exit(run(os.Args[1:])) }
 
@@ -137,6 +141,8 @@ func run(args []string) int {
 		err = cmdPolicy(rest)
 	case "stub":
 		err = cmdStub(rest)
+	case "bigcancel":
+		err = cmdBigCancel(rest)
 	case "send-prepare":
 		err = cmdSendPrepare(rest)
 	case "move":

@@ -12,6 +12,7 @@ import (
 	"github.com/coldmail-platform/platform/internal/adapters/m1"
 	"github.com/coldmail-platform/platform/internal/adapters/m2"
 	"github.com/coldmail-platform/platform/internal/adapters/m3"
+	"github.com/coldmail-platform/platform/internal/alerts"
 	"github.com/coldmail-platform/platform/internal/config"
 	"github.com/coldmail-platform/platform/internal/entitlements"
 	"github.com/coldmail-platform/platform/internal/jobengine"
@@ -145,6 +146,7 @@ func engineConfig(cfg config.Config) jobengine.Config {
 		SubmitBatchFor: map[string]int{jobs.ModuleVerify: moduleOneBatch},
 		StepTimeout:    cfg.JobStepTimeout,
 		BackoffCap:     cfg.JobBackoffCap,
+		CancelTarget:   cfg.CancelTarget, // PLATFORM_CANCEL_TARGET_SECONDS (Phase 8 A1): a job cancelling for longer is flagged and alerted (jobengine cancelslow.go)
 		// the two housekeeping rules (internal/jobengine sweep.go): the pause limit (PLATFORM_JOB_PAUSE_MAX_DAYS) and the content retention (PLATFORM_CONTENT_RETENTION_DAYS)
 		PauseMax:       cfg.JobPauseMax,
 		RetentionAfter: cfg.ContentRetention,
@@ -165,7 +167,8 @@ func newJobEngine(cfg config.Config, deps apiDeps, leader *entitlements.Leader, 
 	if deps.Jobs == nil || deps.Registry == nil {
 		return nil, errors.New("the job store or the module registry was not built")
 	}
-	eng, err := jobengine.New(jobengine.Deps{Store: deps.Jobs, Modules: deps.Registry, Leader: leader, Log: log}, engineConfig(cfg))
+	// TODO(B2): the engine's alerts go to the app's own notifier (the webhook, or the log) once chunk B2 builds it; until then they are logged by the engine alone (a `flag` job event and a warning line).
+	eng, err := jobengine.New(jobengine.Deps{Store: deps.Jobs, Modules: deps.Registry, Leader: leader, Log: log, Alerts: alerts.Nop}, engineConfig(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("build the job engine: %w", err)
 	}

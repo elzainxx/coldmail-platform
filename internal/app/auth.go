@@ -61,6 +61,9 @@ type apiDeps struct {
 	Unsub *unsubscribe.Signer
 	// UnsubEndpoint is the PUBLIC unsubscribe endpoint (GET and POST /u/{token}, not behind the API's authentication); nil exactly when Unsub is nil.
 	UnsubEndpoint *endpoint.Handler
+	// Alerts is the alert engine and the break-glass watch of this process (alerts.go: newAlerts, set by Run once the instance's name is known). Everything that raises an alert takes
+	// deps.Alerts.Notifier(), which is never nil (alerts.Nop for a nil bundle, as in a test that builds apiDeps by hand).
+	Alerts *alertsBundle
 }
 
 // newAPIDeps builds the verifier from the configuration at start-up, so that an invalid combination stops the process before anything is served (exit status 2, naming the variable, never a

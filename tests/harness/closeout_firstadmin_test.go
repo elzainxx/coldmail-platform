@@ -72,8 +72,8 @@ func TestCloseoutFirstAdmin_RefusesAnInactiveExistingUserAndWritesNothing(t *tes
 	res = faRun(t, s, faArgs(faUserA, faName))
 	mustExit(t, res, 0, "the same command line once the platform user is active")
 	lines := strings.Split(strings.TrimSuffix(res.Stdout, "\n"), "\n")
-	if len(lines) != 2 || !strings.Contains(lines[0], "note") || !strings.Contains(lines[0], cfaOldEmail) {
-		t.Fatalf("standard output %q, want the note about the stored email and the success line", res.Stdout)
+	if len(lines) != 4 || !strings.Contains(lines[0], "note") || !strings.Contains(lines[0], cfaOldEmail) {
+		t.Fatalf("standard output %q, want the note about the stored email, the success line, the code and its advice", res.Stdout)
 	}
 	if want := "create-first-admin: created admin " + faUserA + " (" + faName + ") for " + faStoredEmailA; lines[1] != want {
 		t.Fatalf("the last line is %q, want %q", lines[1], want)

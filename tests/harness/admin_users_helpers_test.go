@@ -59,6 +59,7 @@ func (e *aduEnv) newAdmin(name string) string {
 	e.t.Helper()
 	id := e.user(strings.ToLower(strings.ReplaceAll(name, " ", "-")) + "@admin.example.test")
 	e.exec("INSERT INTO platform.admins (id, display_name) VALUES ($1, $2)", id, name)
+	e.exec(adminSessionSQL(id))
 	return id
 }
 

@@ -141,6 +141,7 @@ func TestAdmin_ModuleCall_ADisabledAdministratorCallsNothingAndAnAdministratorDi
 	e.exec("INSERT INTO auth.users (id, email) VALUES ('ad000000-0000-4000-8000-0000000000cc', 'money-admin-c@example.test')")
 	e.exec("INSERT INTO public.users (id, auth_user_id, email) VALUES ('ad000000-0000-4000-8000-0000000000cc', 'ad000000-0000-4000-8000-0000000000cc', 'money-admin-c@example.test')")
 	e.exec("INSERT INTO platform.admins (id, display_name) VALUES ('ad000000-0000-4000-8000-0000000000cc', 'Money Admin C')")
+	e.exec(adminSessionSQL("ad000000-0000-4000-8000-0000000000cc"))
 	mark2 := e.mark()
 	if run, err := e.st.RunModuleCall(testCtx(t), "ad000000-0000-4000-8000-0000000000cc", amodAccountCall("quarantine for complaints"), count); err != nil || !run.OutcomeRecorded {
 		t.Fatalf("control: err %v, run %+v", err, run)

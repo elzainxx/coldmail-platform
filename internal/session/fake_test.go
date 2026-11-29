@@ -84,6 +84,8 @@ type fakeGoTrue struct {
 	force map[string]forced
 	// onRefresh, when set, runs inside every refresh-token grant BEFORE it is judged (the test of the single flight blocks here).
 	onRefresh func(token string)
+	// trail, when set, is told about the effects that the order of a sign-out is about ("gotrue:logout" when GoTrue ends a session).
+	trail *trail
 }
 
 type forced struct {
@@ -115,7 +117,7 @@ func (f *fakeGoTrue) issueLocked(sid string) string {
 	rt := f.nextLocked("rt")
 	f.tokens[rt] = &frefresh{sid: sid}
 	s.latest = rt
-	at := jwt(map[string]any{"sub": s.user, "sid": sid, "aal": s.aal, "role": "authenticated", "n": f.seq})
+	at := jwt(map[string]any{"sub": s.user, "sid": sid, "session_id": sid, "aal": s.aal, "role": "authenticated", "n": f.seq})
 	f.access[at] = sid
 	factors := []map[string]any{}
 	if f.verified {
@@ -174,7 +176,7 @@ func (f *fakeGoTrue) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			f.seq++
-			sid := fmt.Sprintf("sid-%d", f.seq)
+			sid := fmt.Sprintf("5e55e550-0000-4000-8000-%012d", f.seq)
 			aal := "aal1"
 			f.sessions[sid] = &fsession{user: userID, aal: aal}
 			reply(200, f.issueLocked(sid))
@@ -209,6 +211,7 @@ func (f *fakeGoTrue) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.sessions[sid].revoked = true
+		f.trail.add("gotrue:logout")
 		w.WriteHeader(204)
 	case "POST /recover":
 		reply(200, `{}`) // the same for an address with an account and one without
@@ -320,7 +323,7 @@ func (f *fakeGoTrue) mintBearer() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seq++
-	sid := fmt.Sprintf("sid-%d", f.seq)
+	sid := fmt.Sprintf("5e55e550-0000-4000-8000-%012d", f.seq)
 	f.sessions[sid] = &fsession{user: userID, aal: "aal1"}
 	var out map[string]any
 	_ = json.Unmarshal([]byte(f.issueLocked(sid)), &out)
@@ -517,3 +520,24 @@ var requestIDRe = regexp.MustCompile(`req_[0-9a-f]{32}`)
 func newRecorder() *httptest.ResponseRecorder { return httptest.NewRecorder() }
 
 func jsonUnmarshal(s string, v any) error { return json.Unmarshal([]byte(s), v) }
+
+// trail is the order of the effects two fakes have, for the tests of what comes before what (a sign-out revokes the platform's row before GoTrue ends the session). A nil trail ignores everything.
+type trail struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (t *trail) add(e string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.events = append(t.events, e)
+}
+
+func (t *trail) list() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]string(nil), t.events...)
+}

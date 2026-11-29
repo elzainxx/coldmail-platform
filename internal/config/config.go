@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coldmail-platform/platform/internal/alerts"
 	"github.com/coldmail-platform/platform/internal/logging"
 )
 
@@ -97,6 +98,9 @@ const (
 	VarJobSubmitConcurrency = "PLATFORM_JOB_SUBMIT_CONCURRENCY"
 	VarJobStepTimeoutSec    = "PLATFORM_JOB_STEP_TIMEOUT_SEC"
 	VarJobBackoffCapSec     = "PLATFORM_JOB_BACKOFF_CAP_SEC"
+
+	// How long a cancel may take (internal/jobengine cancelslow.go, Phase 8 chunk A1): a job that stays `cancelling` for longer is flagged and alerted.
+	VarCancelTargetSeconds = "PLATFORM_CANCEL_TARGET_SECONDS"
 
 	// The two housekeeping rules of the engine (internal/jobengine sweep.go, Phase 5 S7 and S8): how many days a job may stay paused before the engine cancels it, and how many days after a send job ended the
 	// message the platform kept for it is cleared.
@@ -182,6 +186,13 @@ const (
 	minJobStepTimeoutSec = 5
 	maxJobStepTimeoutSec = 3600
 	maxJobBackoffCapSec  = 600 // jobs.MaxPollBackoff, which the database keeps as its own wall (platform.jobs_engine_schedule); pinned equal by a test
+)
+
+// The cancel target (PLATFORM_CANCEL_TARGET_SECONDS, Phase 8 chunk A1): a minute by default, which is what a cancel of a job of 100,000 rows must fit in (the `jobs` scope proves it, reading this very number);
+// at least a second (zero and negative values are refused: a target that is already over would flag every cancel), at most an hour. jobengine.DefaultCancelTarget is the same number (pinned equal by a test).
+const (
+	DefaultCancelTargetSeconds = 60
+	maxCancelTargetSeconds     = 3600
 )
 
 // The bounds of the two housekeeping dials, in days: a pause is cancelled after at most a quarter of a year (jobs.MaxPauseLimit), the content of an ended job is kept at most a year
@@ -332,6 +343,8 @@ func Vars() []Var {
 			Doc: fmt.Sprintf("The most seconds the engine spends on ONE job in one pass: a module that hangs costs a job this much, then the engine goes on to the next job and tries this one again at the next pass. Keep it above `PLATFORM_MODULE_TIMEOUT_MS` (module 1's bulk submit is given at least two minutes). Integer, %d to %d. Consumed by `internal/app` (`jobengine.Config.StepTimeout`).", minJobStepTimeoutSec, maxJobStepTimeoutSec)},
 		{Name: VarJobBackoffCapSec, Default: "60",
 			Doc: fmt.Sprintf("The longest the engine leaves a job alone after a pass that made no progress on it (its module is down or full: nothing handed over, nothing recorded). The wait starts at one pass (`PLATFORM_JOB_TICK_MS`) and doubles with every such pass in a row up to this, so a hundred jobs whose module is down cannot keep the engine from newer jobs, and a module that recovers is polled again within this many seconds; a job that is moved by someone (a cancel) or makes progress is looked at at the next pass. The engine never waits longer than a quarter of the module's staleness limit (`PLATFORM_JOB_STALE_AFTER_MIN_M1`, `_M2`, `_M3`), so a stale job is still noticed on time, and the database refuses a wait of more than %d seconds whatever this says. Integer, 1 to %d. Consumed by `internal/app` (`jobengine.Config.BackoffCap`).", maxJobBackoffCapSec, maxJobBackoffCapSec)},
+		{Name: VarCancelTargetSeconds, Default: "60",
+			Doc: fmt.Sprintf("How many seconds a job may stay `cancelling` before the platform calls its cancel slow. A job that has been `cancelling` for longer, counted by the database's clock from the moment the cancel was requested, gets one `flag` job event whose detail says `cancel_slow` and one `job_cancel_slow` alert (a warning, sent to the alert channel when one is set and always logged), and both again at most once per this many seconds while it stays cancelling. The job is not touched: the module's own answer is what ends a cancel, nothing is invented, and an administrator decides. The engine also looks at a cancelling job again at least every sixth of this many seconds, whatever `PLATFORM_JOB_BACKOFF_CAP_SEC` says. The `jobs` scope of the harness holds a cancel of a job of 100000 rows to the default. Integer, 1 to %d. Consumed by `internal/app` (`jobengine.Config.CancelTarget`).", maxCancelTargetSeconds)},
 		{Name: VarJobPauseMaxDays, Default: "7",
 			Doc: fmt.Sprintf("Days a job may stay paused before the engine cancels it, counted by the database's clock from the moment it was paused (a job that is resumed and paused again starts a new count). A job paused while it was running is cancelled through `cancelling`: its module cancels the items it has not claimed, every item already sent stays sent and charged, and the job ends `cancelled`; a job paused before its start is cancelled at once. Either way the items not sent are cancelled and free, the credits not consumed are released, the user's one-active-job slot is freed, and an event whose reason begins `pause_limit` says why, with the limit in its detail. A user who resumes at the very moment the engine cancels meets exactly one of the two outcomes: the resume wins, or it is refused as a resume of a job that is not paused. Integer, 1 to %d. Consumed by `internal/app` (`jobengine.Config.PauseMax`, in the engine of the instance that leads).", maxJobPauseDays)},
 		{Name: VarImpersonationMinutes, Default: "30",
@@ -346,11 +359,20 @@ func Vars() []Var {
 			Doc: fmt.Sprintf("How many requests one client address may make to the public `/u/{token}` routes in a minute before they answer 429 with a `Retry-After`: a token bucket per address (an IPv6 address counts as its /64) that holds this many requests at most and refills evenly; at most 10000 addresses are remembered. Behind a reverse proxy the address is the proxy's until a trusted forwarded-for header is configured (a later phase), so every recipient shares one bucket there. Integer, 1 to %d. Consumed by `internal/app` (`endpoint.Config.RatePerMin`).", maxUnsubscribeRate)},
 		{Name: VarAdminMFAFreshSeconds, Default: "120",
 			Doc: fmt.Sprintf("How many seconds old the administrator's latest TOTP verification may be when they reveal a module 3 account's credentials (the break-glass route, `POST /v1/admin/m3/break-glass`): the platform reads the time of the newest `totp` entry of the access token's `amr` claim and compares it with its own clock; an older one, or a session with no such entry, is refused with `403 mfa_stale` and the screen asks for a new code (`/session/mfa/verify` mints a token with a fresh entry). Nothing is cached between reveals: every reveal needs its own fresh code. Integer, %d to %d. Consumed by `internal/app` (`breakglass.Config.MFAFresh`, which `internal/adminapi`'s break-glass route reads through `breakglass.Service`).", MinAdminMFAFreshSeconds, MaxAdminMFAFreshSeconds)},
+		{Name: VarAdminSessionHours, Default: "12", Doc: adminSessionHoursDoc},
+		{Name: VarAdminEnrolCodeMinutes, Default: "30", Doc: adminEnrolCodeDoc},
+		{Name: VarAdminEnrolAttempts, Default: "5", Doc: adminEnrolAttemptsDoc},
 		{Name: VarWebDir, Default: unsetMarker, Doc: webDirDoc},
 		{Name: VarPublicSupabaseAnonKey, Default: unsetMarker, Doc: webKeyDoc},
 		{Name: VarGoTrueURL, Default: unsetMarker, Doc: goTrueURLDoc},
 		{Name: VarGoTrueServiceKey, Default: unsetMarker, Secret: true, Doc: goTrueKeyDoc},
 		{Name: VarSessionMaxDays, Default: "30", Doc: sessionDoc},
+		{Name: VarAlertWebhookURL, Default: unsetMarker, Secret: true, Doc: alertWebhookURLDoc},
+		{Name: VarAlertWebhookSecret, Default: unsetMarker, Secret: true, Doc: alertWebhookSecretDoc},
+		{Name: VarAlertDedupeMinutes, Default: "30", Doc: alertDedupeDoc},
+		{Name: VarAlertTimeoutSeconds, Default: "5", Doc: alertTimeoutDoc},
+		{Name: VarBreakGlassAlertAfterMinutes, Default: "120", Doc: breakGlassAlertDoc},
+		{Name: VarBreakGlassProbeSeconds, Default: "60", Doc: breakGlassProbeDoc},
 		{Name: VarInstanceID, Default: instanceIDDefault,
 			Doc: fmt.Sprintf("Name of this platform instance, 1 to %d printable ASCII characters. With more than one instance running, only the one holding the leader lock runs the expiry and reconcile loops; the name is the application_name of the database session that holds it (pg_stat_activity) and appears in the loop log lines. Each instance needs its own. The default (hostname) means this machine's host name.", maxInstanceIDBytes)},
 	}
@@ -411,6 +433,7 @@ type Config struct {
 	JobSubmitConcurrency int           // the run calls to module 2 or 3 in flight at once in one batch (internal/app: jobengine.RegistryDeps.SubmitConcurrency)
 	JobStepTimeout       time.Duration // the bound of one job's step (internal/app: jobengine.Config.StepTimeout)
 	JobBackoffCap        time.Duration // the longest the engine leaves a job alone after a pass that made no progress on it (internal/app: jobengine.Config.BackoffCap)
+	CancelTarget         time.Duration // how long a job may stay cancelling before the engine flags it and raises the job_cancel_slow alert (internal/app: jobengine.Config.CancelTarget)
 	JobPauseMax          time.Duration // how long a job may stay paused before the engine cancels it (internal/app: jobengine.Config.PauseMax)
 	ContentRetention     time.Duration // how long after a send job ended the engine clears its rendered content (internal/app: jobengine.Config.RetentionAfter)
 	ImpersonationTTL     time.Duration // how long an administrator's read-only view as a user lasts (internal/app: adminapi.Deps.ImpersonationTTL)
@@ -421,12 +444,23 @@ type Config struct {
 
 	AdminMFAFresh time.Duration // how old the administrator's latest TOTP verification may be for the module 3 credential break-glass (internal/app: breakglass.Config.MFAFresh)
 
+	AdminSessionTTL    time.Duration // how long a verified administrator session counts (internal/app: session.Config.AdminSessionTTL)
+	AdminEnrolCodeTTL  time.Duration // how long an administrator's one-time enrolment code lasts (internal/app: adminapi.Deps.EnrolCodeTTL)
+	AdminEnrolAttempts int           // refused enrolment codes that lock an administrator and an address for fifteen minutes (internal/app: session.Config.EnrolAttempts)
+
 	WebDir                string // the directory of the built web app; "" means the app is not served (internal/app: webapp.New)
 	PublicSupabaseAnonKey string // the PUBLIC anon key the platform sends GoTrue as `apikey`; "" means not configured, and is required when WebDir is set (internal/app: gotrue.New)
 
 	GoTrueURL        string        // where GoTrue is, trailing slashes dropped; "" means not configured, and is required when WebDir is set (internal/app: gotrue.New)
 	GoTrueServiceKey Secret        // the service key of the admin invitation; "" means no invitation can be sent, and it needs GoTrueURL (internal/app: gotrue.New)
 	SessionMax       time.Duration // how long the browser's cookie lasts (internal/app: session.Config.MaxAge)
+
+	AlertWebhookURL      Secret        // where alerts are sent; "" means they are only logged (internal/app: alerts.WebhookConfig.URL; alerts.go)
+	AlertWebhookSecret   Secret        // signs every alert; "" means unsigned, and it needs AlertWebhookURL (internal/app: alerts.WebhookConfig.Secret)
+	AlertDedupe          time.Duration // the same alert key is raised at most once per this (internal/app: alerts.WebhookConfig.DedupeWindow)
+	AlertTimeout         time.Duration // one delivery attempt's budget (internal/app: alerts.WebhookConfig.Timeout)
+	BreakGlassAlertAfter time.Duration // how long module 3's break-glass route may be on before the alert (internal/app: breakglass.WatchConfig.AlertAfter)
+	BreakGlassProbe      time.Duration // how often module 3 is asked whether the route is mounted (internal/app: breakglass.WatchConfig.Every)
 
 	InstanceID string // this instance's name; "" means the default, the host name, which the service resolves (internal/entitlements ResolveInstanceID)
 }
@@ -708,6 +742,10 @@ func Load(getenv func(string) string) (Config, error) {
 			if n, ok := intIn(v.Name, raw, 1, maxJobBackoffCapSec); ok {
 				c.JobBackoffCap = time.Duration(n) * time.Second
 			}
+		case VarCancelTargetSeconds:
+			if n, ok := intIn(v.Name, raw, 1, maxCancelTargetSeconds); ok {
+				c.CancelTarget = time.Duration(n) * time.Second
+			}
 		case VarJobPauseMaxDays:
 			if n, ok := intIn(v.Name, raw, 1, maxJobPauseDays); ok {
 				c.JobPauseMax = time.Duration(n) * 24 * time.Hour
@@ -749,6 +787,18 @@ func Load(getenv func(string) string) (Config, error) {
 			if n, ok := intIn(v.Name, raw, MinAdminMFAFreshSeconds, MaxAdminMFAFreshSeconds); ok {
 				c.AdminMFAFresh = time.Duration(n) * time.Second
 			}
+		case VarAdminSessionHours:
+			if n, ok := intIn(v.Name, raw, MinAdminSessionHours, MaxAdminSessionHours); ok {
+				c.AdminSessionTTL = time.Duration(n) * time.Hour
+			}
+		case VarAdminEnrolCodeMinutes:
+			if n, ok := intIn(v.Name, raw, MinAdminEnrolCodeMinutes, MaxAdminEnrolCodeMinutes); ok {
+				c.AdminEnrolCodeTTL = time.Duration(n) * time.Minute
+			}
+		case VarAdminEnrolAttempts:
+			if n, ok := intIn(v.Name, raw, MinAdminEnrolAttempts, MaxAdminEnrolAttempts); ok {
+				c.AdminEnrolAttempts = n
+			}
 		case VarWebDir:
 			if raw != v.Default { // the default stands for "the app is not served" (see unsetMarker)
 				if !validWebDir(raw) {
@@ -786,6 +836,39 @@ func Load(getenv func(string) string) (Config, error) {
 			if n, ok := intIn(v.Name, raw, minSessionMaxDay, maxSessionMaxDay); ok {
 				c.SessionMax = time.Duration(n) * 24 * time.Hour
 			}
+		case VarAlertWebhookURL:
+			if raw != v.Default { // the default stands for "alerts are only logged"
+				u, why := loadAlertURL(raw)
+				if why != "" {
+					fail(v.Name, why)
+					continue
+				}
+				c.AlertWebhookURL = u
+			}
+		case VarAlertWebhookSecret:
+			if raw != v.Default {
+				if !alerts.ValidSecret(raw) {
+					fail(v.Name, fmt.Sprintf("must be %d to %d bytes of printable ASCII with no spaces", alerts.MinSecretBytes, alerts.MaxSecretBytes))
+					continue
+				}
+				c.AlertWebhookSecret = Secret(raw)
+			}
+		case VarAlertDedupeMinutes:
+			if n, ok := intIn(v.Name, raw, 1, maxAlertDedupeMinutes); ok {
+				c.AlertDedupe = time.Duration(n) * time.Minute
+			}
+		case VarAlertTimeoutSeconds:
+			if n, ok := intIn(v.Name, raw, 1, maxAlertTimeoutSec); ok {
+				c.AlertTimeout = time.Duration(n) * time.Second
+			}
+		case VarBreakGlassAlertAfterMinutes:
+			if n, ok := intIn(v.Name, raw, 0, maxBreakGlassAfterMin); ok {
+				c.BreakGlassAlertAfter = time.Duration(n) * time.Minute
+			}
+		case VarBreakGlassProbeSeconds:
+			if n, ok := intIn(v.Name, raw, MinBreakGlassProbeSeconds, maxBreakGlassProbeSec); ok {
+				c.BreakGlassProbe = time.Duration(n) * time.Second
+			}
 		case VarInstanceID:
 			if raw != v.Default { // the default stands for the host name, which Load does not read (see instanceIDDefault)
 				if !validInstanceID(raw) {
@@ -800,7 +883,7 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	if len(problems) == 0 { // the cross-check reads the fields the loop filled: it is only meaningful when every dial was valid
-		problems = webCrossCheck(c)
+		problems = append(webCrossCheck(c), alertsCrossCheck(c)...)
 	}
 	if len(problems) > 0 {
 		return Config{}, &Error{Problems: problems}
@@ -988,6 +1071,7 @@ func (c Config) attrs() []slog.Attr {
 		slog.Int("job_submit_concurrency", c.JobSubmitConcurrency),
 		slog.Duration("job_step_timeout", c.JobStepTimeout),
 		slog.Duration("job_backoff_cap", c.JobBackoffCap),
+		slog.Duration("cancel_target", c.CancelTarget),
 		slog.Duration("job_pause_max", c.JobPauseMax),
 		slog.Duration("content_retention", c.ContentRetention),
 		slog.Duration("impersonation_ttl", c.ImpersonationTTL),
@@ -995,11 +1079,20 @@ func (c Config) attrs() []slog.Attr {
 		slog.String("public_base_url", urlState(c.PublicBaseURL)),
 		slog.Int("unsubscribe_rate_per_min", c.UnsubscribeRatePerMin),
 		slog.Duration("admin_mfa_fresh", c.AdminMFAFresh),
+		slog.Duration("admin_session_ttl", c.AdminSessionTTL),
+		slog.Duration("admin_enrol_code_ttl", c.AdminEnrolCodeTTL),
+		slog.Int("admin_enrol_attempts", c.AdminEnrolAttempts),
 		slog.String("web_dir", urlState(c.WebDir)),
 		slog.String("public_supabase_anon_key", publicKeyState(c.PublicSupabaseAnonKey)), // public by design, but never needed in a log line: only whether it is set
 		slog.String("gotrue_url", urlState(c.GoTrueURL)),
 		slog.String("gotrue_service_key", secretState(c.GoTrueServiceKey)),
 		slog.Duration("session_max", c.SessionMax),
+		slog.String("alert_webhook_url", secretState(c.AlertWebhookURL)), // an address that may hold a token: only whether it is set
+		slog.String("alert_webhook_secret", secretState(c.AlertWebhookSecret)),
+		slog.Duration("alert_dedupe", c.AlertDedupe),
+		slog.Duration("alert_timeout", c.AlertTimeout),
+		slog.Duration("break_glass_alert_after", c.BreakGlassAlertAfter),
+		slog.Duration("break_glass_probe", c.BreakGlassProbe),
 		slog.String("instance_id", c.InstanceID),
 	}
 }

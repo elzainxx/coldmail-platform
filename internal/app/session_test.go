@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coldmail-platform/platform/internal/admin"
+	"github.com/coldmail-platform/platform/internal/auth"
 	"github.com/coldmail-platform/platform/internal/config"
 )
 
@@ -125,7 +126,7 @@ func TestRun_TheSessionRoutesAreServedWithTheAppAndTalkToTheConfiguredGoTrue(t *
 		}
 	}
 	l := find(on.logs.lines(t), "session routes mounted")
-	if l == nil || l["cookie_days"] != float64(30) || l["origin_pinned"] != true || l["invitations"] != false || l["routes"] != float64(8) {
+	if l == nil || l["cookie_days"] != float64(30) || l["origin_pinned"] != true || l["invitations"] != false || l["routes"] != float64(9) || l["admin_side"] != false {
 		t.Errorf("the start-up line = %v", l)
 	}
 	if find(off.logs.lines(t), "session routes mounted") != nil {
@@ -223,5 +224,49 @@ func TestNewSessionService_OnlyWhenTheAppIsServedAndAClientExists(t *testing.T) 
 	}
 	if !called {
 		t.Error("the job API's mount was not called")
+	}
+}
+
+// The admin side of the session routes (Phase 8, A2 and A3) is the job API's token verifier and the admin store's enrolment half, both or neither: with a key source the line says so and carries the two dials the
+// session service reads (PLATFORM_ADMIN_SESSION_HOURS and PLATFORM_ADMIN_ENROL_ATTEMPTS); without one it says the opposite and warns that nobody can enrol (the platform cannot tell who holds a token).
+func TestRun_TheSessionRoutesKnowWhoHoldsATokenOnlyWithAKeySource(t *testing.T) {
+	gt, _ := fakeAuth(t)
+	with := startApp(t, sessionEnv(t, builtApp(t), gt.URL+"/auth/v1", map[string]string{config.VarJWTSecret: randomSecret(t), config.VarAdminSessionHours: "6", config.VarAdminEnrolAttempts: "3"}))
+	without := startApp(t, sessionEnv(t, builtApp(t), gt.URL+"/auth/v1", nil))
+	for _, x := range []*running{with, without} {
+		if err := x.stop(t); err != nil {
+			t.Errorf("Run returned %v after the cancel", err)
+		}
+	}
+	l := find(with.logs.lines(t), "session routes mounted")
+	if l == nil || l["admin_side"] != true || l["admin_session_hours"] != float64(6) || l["admin_enrol_attempts"] != float64(3) {
+		t.Errorf("with a key source the start-up line = %v, want the admin side on with the two dials", l)
+	}
+	if find(with.logs.lines(t), "the session routes cannot tell who holds a token") != nil {
+		t.Error("with a key source the service warns that it cannot tell who holds a token")
+	}
+	l = find(without.logs.lines(t), "session routes mounted")
+	if l == nil || l["admin_side"] != false {
+		t.Errorf("with no key source the start-up line = %v, want the admin side off", l)
+	}
+	if find(without.logs.lines(t), "the session routes cannot tell who holds a token") == nil {
+		t.Error("with no key source the service does not warn that nobody can enrol")
+	}
+}
+
+func TestAdminSideOf_IsWholeOrEmpty(t *testing.T) {
+	if got := adminSideOf(apiDeps{}); got.Verifier != nil || got.Admins != nil {
+		t.Fatalf("with no verifier the admin side is %+v, want empty (and no typed nil in an interface)", got)
+	}
+	if got := adminSideOf(apiDeps{Admin: admin.New(nil)}); got.Verifier != nil || got.Admins != nil {
+		t.Fatalf("with no verifier but an admin store the admin side is %+v, want empty", got)
+	}
+	v, err := auth.New(auth.Options{HMACSecret: []byte(randomSecret(t))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := adminSideOf(apiDeps{Auth: v, Admin: admin.New(nil)})
+	if got.Verifier == nil || got.Admins == nil {
+		t.Fatalf("with both the admin side is %+v, want both", got)
 	}
 }

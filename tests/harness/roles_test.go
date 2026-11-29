@@ -174,6 +174,29 @@ var roleStatements = []roleStmt{
 	{"platform.impersonations", "TRUNCATE", `TRUNCATE platform.impersonations`, "23001", "append-only", ""},
 	{"platform.impersonations", "UPDATE(ended_at,ended_by,requests)", `UPDATE platform.impersonations SET requests = requests + 1, ended_at = now(), ended_by = 'admin' WHERE admin_id = {ADM}`, "", "", "platform_app"},
 	{"platform.impersonations", "UPDATE(ended_at,ended_by,requests,reason)", `UPDATE platform.impersonations SET requests = requests + 1, ended_at = now(), ended_by = 'admin', reason = 'sneaky' WHERE admin_id = {ADM}`, "23001", "never change", ""},
+
+	// platform_0024 (Phase 8, A2 and A3): the administrators' second factor. Seeded (roles_helpers_test.go): rolesAdm has a USED code, a verified (registered) factor and a live session; rolesAdm3 has a live code and
+	// nothing else. platform_app inserts a row of each and may update exactly the columns a rule needs (the codes: used_at and superseded_at, NEVER the hash; the factors: verified_at and removed_at; the sessions:
+	// verified_at, expires_at and revoked_at); platform_admin reads; nobody deletes or truncates (the triggers refuse the owner and the superuser too). A statement that also names a column of a row's identity is refused
+	// the role for privilege (42501) and the superuser by the guard trigger (23001).
+	{"platform.admin_enrolment_codes", "INSERT", `INSERT INTO platform.admin_enrolment_codes (admin_id, code_hash, expires_at, issued_by) VALUES ({ADM}, repeat('b', 64), now() + interval '30 minutes', {ADM3})`, "", "", ""},
+	{"platform.admin_enrolment_codes", "UPDATE", `UPDATE platform.admin_enrolment_codes SET code_hash = code_hash`, "23001", "never changes again", ""},
+	{"platform.admin_enrolment_codes", "DELETE", `DELETE FROM platform.admin_enrolment_codes`, "23001", "append-only", ""},
+	{"platform.admin_enrolment_codes", "TRUNCATE", `TRUNCATE platform.admin_enrolment_codes CASCADE`, "23001", "append-only", ""},
+	{"platform.admin_enrolment_codes", "UPDATE(used_at,superseded_at)", `UPDATE platform.admin_enrolment_codes SET superseded_at = now() WHERE admin_id = {ADM3}`, "", "", "platform_app"},
+	{"platform.admin_enrolment_codes", "UPDATE(used_at,superseded_at,code_hash)", `UPDATE platform.admin_enrolment_codes SET superseded_at = now(), code_hash = repeat('d', 64) WHERE admin_id = {ADM3}`, "23001", "never changes", ""},
+	{"platform.admin_factors", "INSERT", `INSERT INTO platform.admin_factors (factor_id, admin_id, code_id) VALUES (gen_random_uuid(), {ADM3}, (SELECT id FROM platform.admin_enrolment_codes WHERE admin_id = {ADM3} AND used_at IS NULL))`, "", "", ""},
+	{"platform.admin_factors", "UPDATE", `UPDATE platform.admin_factors SET code_id = code_id`, "", "", ""},
+	{"platform.admin_factors", "DELETE", `DELETE FROM platform.admin_factors`, "23001", "append-only", ""},
+	{"platform.admin_factors", "TRUNCATE", `TRUNCATE platform.admin_factors`, "23001", "append-only", ""},
+	{"platform.admin_factors", "UPDATE(verified_at,removed_at)", `UPDATE platform.admin_factors SET removed_at = now() WHERE admin_id = {ADM}`, "", "", "platform_app"},
+	{"platform.admin_factors", "UPDATE(verified_at,removed_at,created_at)", `UPDATE platform.admin_factors SET removed_at = now(), created_at = created_at - interval '1 day' WHERE admin_id = {ADM}`, "23001", "never change", ""},
+	{"platform.admin_sessions", "INSERT", `INSERT INTO platform.admin_sessions (session_id, admin_id, expires_at) VALUES (gen_random_uuid(), {ADM}, now() + interval '12 hours')`, "", "", ""},
+	{"platform.admin_sessions", "UPDATE", `UPDATE platform.admin_sessions SET admin_id = admin_id`, "", "", ""},
+	{"platform.admin_sessions", "DELETE", `DELETE FROM platform.admin_sessions`, "23001", "append-only", ""},
+	{"platform.admin_sessions", "TRUNCATE", `TRUNCATE platform.admin_sessions`, "23001", "append-only", ""},
+	{"platform.admin_sessions", "UPDATE(verified_at,expires_at,revoked_at)", `UPDATE platform.admin_sessions SET revoked_at = now() WHERE admin_id = {ADM}`, "", "", "platform_app"},
+	{"platform.admin_sessions", "UPDATE(verified_at,expires_at,revoked_at,session_id)", `UPDATE platform.admin_sessions SET revoked_at = now(), session_id = gen_random_uuid() WHERE admin_id = {ADM}`, "23001", "never change", ""},
 	{"platform.admin_audit", "INSERT", `INSERT INTO platform.admin_audit (admin_id, entry_type, action, target_type, target_id, reason) VALUES ({ADM}, 'action', 'roles-proof', 'user', 'x', 'proof')`, "", "", ""},
 	{"platform.admin_audit", "UPDATE", `UPDATE platform.admin_audit SET reason = 'edited'`, "23001", "append-only", ""},
 	{"platform.admin_audit", "DELETE", `DELETE FROM platform.admin_audit`, "23001", "append-only", ""},
@@ -212,6 +235,7 @@ var roleExpectations = map[string]map[string]string{
 		"platform.schema_migrations": "S", "platform.admins": "S", "platform.modules": "S", "platform.unit_costs": "S", "platform.unit_cost_history": "S",
 		"platform.jobs": "SIU", "platform.job_unit_prices": "SI", "platform.balances": "S", "platform.ledger": "SI", "platform.m3_entitlements": "S",
 		"platform.suppressions": "SID", "platform.suppression_removals": "S", "platform.impersonations": "SI", "platform.admin_audit": "SI", "platform.balance_drift": "S", "platform.reserve_overdrawn": "S", "platform.listable_users": "S", // suppressions: DELETE since platform_0022
+		"platform.admin_enrolment_codes": "SI", "platform.admin_factors": "SI", "platform.admin_sessions": "SI", // platform_0024: plus UPDATE of two, two and three columns (the column-level statements)
 		"platform.reserves": "S", "platform.m3_sync": "S", // m3_sync: plus UPDATE of nine columns (the column-level statement), which a table-level letter cannot say
 		"platform.job_transitions": "S", "platform.job_events": "SI",
 		"platform.job_rows": "SID", "platform.job_results": "SI", "platform.job_settlement_drift": "S", "platform.unit_reachability_history": "S", "platform.user_settings": "SI", "platform.user_settings_history": "S", // user_settings: plus UPDATE of two columns (the column-level statement); job_rows: plus UPDATE of eight columns (the column-level statement)
@@ -221,6 +245,7 @@ var roleExpectations = map[string]map[string]string{
 		"platform.schema_migrations": "S", "platform.admins": "S", "platform.modules": "S", "platform.unit_costs": "S", "platform.unit_cost_history": "S",
 		"platform.jobs": "S", "platform.job_unit_prices": "S", "platform.balances": "S", "platform.ledger": "SI", "platform.m3_entitlements": "S",
 		"platform.suppressions": "S", "platform.suppression_removals": "S", "platform.impersonations": "S", "platform.admin_audit": "SI", "platform.balance_drift": "S", "platform.reserve_overdrawn": "S", "platform.listable_users": "S",
+		"platform.admin_enrolment_codes": "S", "platform.admin_factors": "S", "platform.admin_sessions": "S",
 		"platform.reserves": "S", "platform.m3_sync": "S",
 		"platform.job_transitions": "S", "platform.job_events": "S",
 		"platform.job_rows": "S", "platform.job_results": "S", "platform.job_settlement_drift": "S", "platform.unit_reachability_history": "S", "platform.user_settings": "S", "platform.user_settings_history": "S",

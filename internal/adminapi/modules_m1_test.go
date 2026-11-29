@@ -46,7 +46,9 @@ func newM1Rig(t *testing.T, src M1NodeSource) *rig {
 	return &rig{t: t, m: m, api: a, admins: adm, mux: mux}
 }
 
-func m1Tok(r *rig) string { return r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2")) }
+func m1Tok(r *rig) string {
+	return r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2", "session_id", liveSession))
+}
 
 var m1Now = time.Date(2026, 11, 20, 13, 30, 0, 0, time.UTC)
 

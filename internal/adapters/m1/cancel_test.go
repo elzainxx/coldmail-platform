@@ -2,8 +2,10 @@ package m1
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/coldmail-platform/platform/internal/charge"
 	"github.com/coldmail-platform/platform/internal/config"
@@ -535,4 +538,40 @@ func containsString(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// TestCancel_TheAttemptHasItsOwnTimeoutFloor: a cancel of a big job is allowed longer than the 15 s default of one attempt (module 1 sweeps in bounded chunks and then reads the job's
+// status in the same call: ADR-0025), so with no deadline in the context the request carries cancelTimeoutFloor, and a caller's SHORTER deadline still wins. Control: the dial applies when
+// it is larger than the floor (a 90 s dial is a 90 s attempt), so the floor is a floor and not a replacement.
+func TestCancel_TheAttemptHasItsOwnTimeoutFloor(t *testing.T) {
+	deadline := func(dial time.Duration, ctx context.Context) time.Duration {
+		var got time.Time
+		hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			got, _ = r.Context().Deadline()
+			h := http.Header{}
+			h.Set("Content-Type", "application/json")
+			return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader(handStatus(testJob, "running", false, 10, 4, 4, 2, true, "cancelled"))), Request: r}, nil
+		})}
+		a, err := New("http://m1.invalid:8080", config.Secret(newToken(t)), hc, modclient.Options{Timeout: dial})
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, err := a.Cancel(ctx, testJob); err != nil {
+			t.Fatal(err)
+		}
+		if got.IsZero() {
+			t.Fatal("the request carried no deadline")
+		}
+		return got.Sub(start)
+	}
+	if d := deadline(15*time.Second, context.Background()); d < cancelTimeoutFloor-2*time.Second || d > cancelTimeoutFloor+2*time.Second {
+		t.Errorf("a 15 s dial and no caller deadline: the attempt's deadline is %s ahead, want about %s", d, cancelTimeoutFloor)
+	}
+	if d := deadline(90*time.Second, context.Background()); d < 88*time.Second || d > 92*time.Second {
+		t.Errorf("a 90 s dial: the attempt's deadline is %s ahead, want about 90s (the floor never shortens a larger dial)", d)
+	}
+	if d := deadline(15*time.Second, ctxFor(t, 5*time.Second)); d > 6*time.Second {
+		t.Errorf("the caller's 5 s deadline became %s ahead: it was replaced by a longer one", d)
+	}
 }

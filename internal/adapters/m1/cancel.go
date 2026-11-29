@@ -48,6 +48,7 @@ func (a *Adapter) Cancel(ctx context.Context, jobID string) (CancelResult, error
 	}
 	resp, err := a.c.Do(ctx, modclient.Request{
 		Module: modclient.M1, Route: routeCancel, Method: http.MethodPost, Path: "/v1/jobs/" + url.PathEscape(jobID) + "/cancel", Idempotent: true,
+		Timeout: max(a.timeout, cancelTimeoutFloor),
 	})
 	if err != nil {
 		return CancelResult{}, err

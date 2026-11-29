@@ -6,8 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/coldmail-platform/platform/internal/enrolcode"
 )
 
 // These tests need no database. They prove the validation, the ORDER of the steps and every refusal of create-first-admin against a fake
@@ -42,6 +46,7 @@ type fakeAdminTx struct {
 
 	committed  bool
 	userWrites []string
+	codeHashes []string // the enrolment codes written (hashes only)
 	adminNames []string
 }
 
@@ -130,6 +135,14 @@ func (f *fakeAdminTx) InsertAdmin(_ context.Context, _, name string) error {
 	return nil
 }
 
+func (f *fakeAdminTx) InsertEnrolmentCode(_ context.Context, _, hash string) (time.Time, error) {
+	if err := f.step("insert-code", fakeOwner); err != nil {
+		return time.Time{}, err
+	}
+	f.codeHashes = append(f.codeHashes, hash)
+	return time.Date(2026, 11, 29, 12, 30, 0, 0, time.UTC), nil
+}
+
 func (f *fakeAdminTx) Commit(context.Context) error {
 	if err := f.step("commit", ""); err != nil {
 		return err
@@ -142,7 +155,7 @@ func (f *fakeAdminTx) sequence() string { return strings.Join(f.calls, " > ") }
 
 // wroteSomething reports whether the fake saw any step that writes or ends the transaction successfully.
 func (f *fakeAdminTx) wroteSomething() bool {
-	return f.committed || len(f.userWrites) > 0 || len(f.adminNames) > 0
+	return f.committed || len(f.userWrites) > 0 || len(f.adminNames) > 0 || len(f.codeHashes) > 0
 }
 
 func validAdminInput() FirstAdminInput {
@@ -283,7 +296,7 @@ func TestParseFirstAdminArgs(t *testing.T) {
 
 // ---- the steps ----
 
-func TestCreateFirstAdmin_SuccessTakesTheStepsInOrderAndPrintsOneLine(t *testing.T) {
+func TestCreateFirstAdmin_SuccessTakesTheStepsInOrderAndPrintsTheCodeOnce(t *testing.T) {
 	f := newFakeAdminTx("boss@example.com")
 	var out bytes.Buffer
 	in := FirstAdminInput{AuthUserID: adminTestID, DisplayName: "  Ada Boss "}
@@ -291,16 +304,66 @@ func TestCreateFirstAdmin_SuccessTakesTheStepsInOrderAndPrintsOneLine(t *testing
 		t.Fatalf("createFirstAdmin: %v\ncalls: %s", err, f.sequence())
 	}
 	// The order is the contract: the role switch, the table lock, the admin check, then the login is read as the migrating identity and
-	// the writes run as the owner again (the existing user row is read first, then inserted if there is none), and the commit is last.
-	want := "as-owner > lock-admins > admin-exists > as-migrator > auth-email > as-owner > user-state > insert-user > insert-admin > commit"
+	// the writes run as the owner again (the existing user row is read first, then inserted if there is none), the first administrator's enrolment code is written with the admin, and the commit is last.
+	want := "as-owner > lock-admins > admin-exists > as-migrator > auth-email > as-owner > user-state > insert-user > insert-admin > insert-code > commit"
 	if got := f.sequence(); got != want {
 		t.Fatalf("calls:\n got  %s\n want %s", got, want)
 	}
-	if !f.committed || len(f.userWrites) != 1 || f.userWrites[0] != adminTestID || len(f.adminNames) != 1 || f.adminNames[0] != "Ada Boss" {
-		t.Errorf("writes: committed=%v users=%v admins=%q, want one user and one admin named %q, committed", f.committed, f.userWrites, f.adminNames, "Ada Boss")
+	if !f.committed || len(f.userWrites) != 1 || f.userWrites[0] != adminTestID || len(f.adminNames) != 1 || f.adminNames[0] != "Ada Boss" || len(f.codeHashes) != 1 {
+		t.Errorf("writes: committed=%v users=%v admins=%q codes=%d, want one user, one admin named %q and one code, committed", f.committed, f.userWrites, f.adminNames, len(f.codeHashes), "Ada Boss")
 	}
-	if wantOut := "create-first-admin: created admin " + adminTestID + " (Ada Boss) for boss@example.com\n"; out.String() != wantOut {
-		t.Errorf("output %q, want exactly %q", out.String(), wantOut)
+	// the output: the success line, byte for byte what it was, then the code ONCE with its end, then the one line of advice
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("output %q, want three lines (the success line, the code and one line of advice)", out.String())
+	}
+	if want := "create-first-admin: created admin " + adminTestID + " (Ada Boss) for boss@example.com"; lines[0] != want {
+		t.Errorf("the first line is %q, want exactly %q", lines[0], want)
+	}
+	m := codeLineRe.FindStringSubmatch(lines[1])
+	if m == nil || m[1] != "2026-11-29T12:30:00Z" {
+		t.Fatalf("the code line is %q, want the end the database gave and the code", lines[1])
+	}
+	canonical, ok := enrolcode.Normalize(m[2])
+	if !ok || f.codeHashes[0] != enrolcode.Hash(canonical) {
+		t.Errorf("the code printed (%q) is not the one whose hash was written", m[2])
+	}
+	if strings.Contains(out.String(), f.codeHashes[0]) || strings.Count(out.String(), m[2]) != 1 {
+		t.Errorf("the hash is printed, or the code is printed more than once: %q", out.String())
+	}
+	if !strings.Contains(lines[2], "cannot be shown again") || strings.Contains(lines[2], m[2]) {
+		t.Errorf("the advice line is %q", lines[2])
+	}
+}
+
+// codeLineRe is the line that shows the code: when it ends and the code (eight groups of four hexadecimal characters).
+var codeLineRe = regexp.MustCompile(`^create-first-admin: enrolment code \(shown once, single use, valid until (\S+)\): ([0-9A-F]{4}(?:-[0-9A-F]{4}){7})$`)
+
+// The code is shown only after the commit and only by a command that succeeded: a refusal and a failure at any step print nothing, so a code that was never written is never shown. (A code that was written and
+// whose commit then failed is not shown either: the transaction is gone with it.)
+func TestCreateFirstAdmin_TheCodeIsNeverShownWhenSomethingFailsAndEveryRunMakesAnotherCode(t *testing.T) {
+	failing := newFakeAdminTx(adminTestEmail)
+	failing.failAt, failing.failErr = "commit", errors.New("boom at commit")
+	var out bytes.Buffer
+	if err := createFirstAdmin(context.Background(), failing, validAdminInput(), &out); err == nil || out.Len() != 0 {
+		t.Fatalf("a failed commit: err = %v, printed %q", err, out.String())
+	}
+	if len(failing.codeHashes) != 1 || failing.committed {
+		t.Fatalf("the failing run wrote %d codes and committed = %v: the test did not reach the point it is about", len(failing.codeHashes), failing.committed)
+	}
+	// two runs, two different codes (the control that the code is drawn each time, not a constant)
+	seen := map[string]bool{}
+	for i := 0; i < 20; i++ {
+		f := newFakeAdminTx(adminTestEmail)
+		var o bytes.Buffer
+		if err := createFirstAdmin(context.Background(), f, validAdminInput(), &o); err != nil {
+			t.Fatal(err)
+		}
+		m := codeLineRe.FindStringSubmatch(strings.Split(o.String(), "\n")[1])
+		if m == nil || seen[m[2]] {
+			t.Fatalf("run %d printed %q (a repeat or not a code)", i, o.String())
+		}
+		seen[m[2]] = true
 	}
 }
 
@@ -353,7 +416,7 @@ func TestCreateFirstAdmin_RefusesBeforeWritingWhenAnAdminExists(t *testing.T) {
 	if !errors.Is(err, ErrAdminExists) {
 		t.Fatalf("err = %v, want ErrAdminExists", err)
 	}
-	for _, want := range []string{"already exists", "nothing was written", "FIRST", "Phase 7"} {
+	for _, want := range []string{"already exists", "nothing was written", "FIRST", "POST /v1/admin/admins"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal %q does not say %q", err, want)
 		}
@@ -438,8 +501,9 @@ func TestCreateFirstAdmin_AnExistingPlatformUserIsKeptAndANoteSaysIfItsEmailDiff
 	if err := createFirstAdmin(context.Background(), same, validAdminInput(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if want := "create-first-admin: created admin " + adminTestID + " (Ada Boss) for " + adminTestEmail + "\n"; out.String() != want {
-		t.Errorf("same email: output %q, want exactly %q", out.String(), want)
+	// the success line comes first, byte for byte what it was; the code and its advice follow (three lines in all, and the code only once)
+	if want := "create-first-admin: created admin " + adminTestID + " (Ada Boss) for " + adminTestEmail + "\n"; !strings.HasPrefix(out.String(), want) || strings.Count(out.String(), "\n") != 3 {
+		t.Errorf("same email: output %q, want the success line first and three lines in all", out.String())
 	}
 	if len(same.userWrites) != 0 || len(same.adminNames) != 1 || !same.committed {
 		t.Errorf("same email: users written %v, admins %v, committed %v; want no user written, one admin, committed", same.userWrites, same.adminNames, same.committed)
@@ -453,8 +517,8 @@ func TestCreateFirstAdmin_AnExistingPlatformUserIsKeptAndANoteSaysIfItsEmailDiff
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("different email: output %q, want a note and the success line", out.String())
+	if len(lines) != 4 {
+		t.Fatalf("different email: output %q, want a note, the success line, the code and its advice", out.String())
 	}
 	for _, want := range []string{"note", "old@example.com", adminTestEmail, "left as it is", adminTestID} {
 		if !strings.Contains(lines[0], want) {
@@ -462,7 +526,7 @@ func TestCreateFirstAdmin_AnExistingPlatformUserIsKeptAndANoteSaysIfItsEmailDiff
 		}
 	}
 	if want := "create-first-admin: created admin " + adminTestID + " (Ada Boss) for " + adminTestEmail; lines[1] != want {
-		t.Errorf("the last line is %q, want %q", lines[1], want)
+		t.Errorf("the success line (second, after the note) is %q, want %q", lines[1], want)
 	}
 	if strings.Count(out.String(), "created admin") != 1 {
 		t.Errorf("output %q has more than one success line", out.String())
@@ -510,8 +574,8 @@ func TestCreateFirstAdmin_RefusesAnInactiveExistingUserBeforeAnyWrite(t *testing
 	if err := createFirstAdmin(context.Background(), c, validAdminInput(), &out); err != nil || !c.committed || len(c.userWrites) != 0 || len(c.adminNames) != 1 {
 		t.Fatalf("control: err = %v, committed = %v, user writes %v, admins %v; want an active existing user used as it is", err, c.committed, c.userWrites, c.adminNames)
 	}
-	if want := "create-first-admin: created admin " + adminTestID + " (Ada Boss) for " + adminTestEmail + "\n"; !strings.HasSuffix(out.String(), want) {
-		t.Errorf("control: output %q does not end with the success line", out.String())
+	if want := "create-first-admin: created admin " + adminTestID + " (Ada Boss) for " + adminTestEmail + "\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("control: output %q does not hold the success line", out.String())
 	}
 
 	// The checks that come first still win: an existing admin is the refusal when the user is inactive too, and a missing login is.
@@ -558,7 +622,7 @@ func TestCreateFirstAdmin_ARowThatAppearsBetweenTheReadAndTheInsertIsJudgedToo(t
 // A database error at ANY step stops the command: the error comes back (so the command exits 1), nothing later runs, nothing is
 // committed and above all nothing is printed, because the success line is only ever printed after the commit.
 func TestCreateFirstAdmin_ADatabaseErrorAtAnyStepStopsItWithNothingPrinted(t *testing.T) {
-	steps := []string{"as-owner", "lock-admins", "admin-exists", "as-migrator", "auth-email", "user-state", "insert-user", "insert-admin", "commit"}
+	steps := []string{"as-owner", "lock-admins", "admin-exists", "as-migrator", "auth-email", "user-state", "insert-user", "insert-admin", "insert-code", "commit"}
 	for _, step := range steps {
 		f := newFakeAdminTx(adminTestEmail)
 		f.failAt, f.failErr = step, errors.New("boom at "+step)

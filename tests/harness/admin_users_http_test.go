@@ -59,7 +59,7 @@ func (h *aduHTTP) call(user, aal, method, path, body string) japResp {
 		h.t.Fatal(err)
 	}
 	if user != "" {
-		q.Header.Set("Authorization", "Bearer "+h.mint.Mint(h.mint.Good(user).With("aal", aal)))
+		q.Header.Set("Authorization", "Bearer "+h.mint.Mint(h.mint.Good(user).With("aal", aal, "session_id", adminTestSession)))
 	}
 	if body != "" {
 		q.Header.Set("Content-Type", "application/json")

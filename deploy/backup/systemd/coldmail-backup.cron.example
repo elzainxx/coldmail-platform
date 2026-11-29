@@ -1,0 +1,3 @@
+# coldmail-backup.cron.example — the same backup without systemd: one line for /etc/cron.d/coldmail-backup (the user name is the sixth field). Docs/backup-restore.md, section 4.
+# The environment file is read into the job's shell; output goes to a log the backup user can write. Nothing here is a real value.
+17 3 * * * coldmail-backup /bin/bash -c 'set -a; . /etc/coldmail/backup.env; set +a; exec /bin/bash /opt/coldmail/deploy/backup/dump.sh' >> /var/log/coldmail-backup.log 2>&1

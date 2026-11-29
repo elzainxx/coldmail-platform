@@ -71,10 +71,11 @@ func newAdminAPI(deps apiDeps, cfg config.Config, gt *gotrue.Client, ent *entitl
 	d := adminapi.Deps{
 		Verifier: deps.Auth, Resolver: apiResolver(deps.Tenants), Admins: deps.Admin, Store: deps.Admin, Logger: log,
 		Inviter: inviter, InviteRedirectURL: cfg.PublicBaseURL,
-		ImpersonationTTL: cfg.ImpersonationTTL,
-		BreakGlass:       bg,
-		JobMover:         deps.Jobs, ContentRetention: cfg.ContentRetention,
+		ImpersonationTTL: cfg.ImpersonationTTL, EnrolCodeTTL: cfg.AdminEnrolCodeTTL,
+		BreakGlass: bg,
+		JobMover:   deps.Jobs, ContentRetention: cfg.ContentRetention,
 		Modules: mods, Loops: adminapi.NewLoopStatus(adminapi.LoopSources{Entitlements: entHealth, Engine: engine}), StuckAfter: cfg.StuckJobAfter,
+		Alerts: deps.Alerts.Sender(), BreakGlassWatch: deps.Alerts.Watch(), // the test alert's engine and the break-glass watch's status (alerts.go); nil interfaces when there is none
 	}
 	a, err := adminapi.New(d)
 	if err != nil {

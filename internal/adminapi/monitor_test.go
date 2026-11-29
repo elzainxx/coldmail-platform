@@ -118,7 +118,7 @@ func newJMRig(t *testing.T, mod func(*Deps)) *jmRig {
 }
 
 func (r *jmRig) adminToken() string {
-	return r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2"))
+	return r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2", "session_id", liveSession))
 }
 
 func (r *jmRig) do(method, path, body string) *httptest.ResponseRecorder {

@@ -1,3 +1,8 @@
 # Minimum top-level test counts for the real-infrastructure integration tests (build tag `harness`; tests/harness/run.sh runs them INSIDE the private network
 # against a real Postgres and prints the verdict the floor gate reads). Same rules as floors-go.txt.
-go|github.com/coldmail-platform/platform/tests/harness|617
+go|github.com/coldmail-platform/platform/tests/harness|631
+#
+# The scope `restore` (Phase 8, chunk B3: tests/harness/restore/stage.sh, the tests tests/harness/restore_*_test.go) has tests of its own behind the build tags `harness` AND `restore`: the full run does not compile them, so they are not in the
+# count above. Its floor is the next line. It is a COMMENT to scripts/check-test-floors.sh (which reads the lines of the full run's package) and a DIRECTIVE to the scope itself (rs_floor in the stage): the scope reads the number, writes a
+# floors file of one package with it and runs this same gate on the PASS lines of its own run, and it is red if the stage names fewer tests than the number. Lowering it is a reviewed diff, like any floor.
+# scope|restore|6

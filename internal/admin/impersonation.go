@@ -231,11 +231,13 @@ func (s *Store) CurrentImpersonation(ctx context.Context, adminID string) (*Impe
 }
 
 // sqlResolve admits one request of an impersonation and counts it, in ONE statement: the row is the admin's own, is open, is inside its window by the database's clock, the admin is still active, and the target is
-// still an active user (the same view every list of users reads) who is not an administrator. The answer is the target's id.
+// still an active user (the same view every list of users reads) who is not an administrator, and (Phase 8) the administrator's session $3 has a live row (the request is an administrator's act like any other:
+// a signed-out administrator's token opens no window). The answer is the target's id.
 const sqlResolve = `UPDATE platform.impersonations i SET requests = i.requests + 1
 	FROM platform.admins a, platform.listable_users u
 	WHERE i.id = $1::uuid AND i.admin_id = $2::uuid AND i.ended_at IS NULL AND i.expires_at > now()
 	  AND a.id = i.admin_id AND a.disabled_at IS NULL
+	  AND EXISTS (SELECT 1 FROM platform.admin_sessions s WHERE s.session_id = $3::uuid AND s.admin_id = i.admin_id AND s.revoked_at IS NULL AND s.expires_at > now())
 	  AND u.id = i.user_id AND u.is_active
 	  AND NOT EXISTS (SELECT 1 FROM platform.admins t WHERE t.id = i.user_id)
 	RETURNING i.user_id::text`
@@ -247,7 +249,7 @@ func (s *Store) ResolveImpersonation(ctx context.Context, adminID, id string) (u
 	if !impUUID.MatchString(id) || !impUUID.MatchString(adminID) {
 		return "", false, nil
 	}
-	err = s.pool.QueryRow(ctx, sqlResolve, id, adminID).Scan(&userID)
+	err = s.pool.QueryRow(ctx, sqlResolve, id, adminID, sessionArg(ctx)).Scan(&userID)
 	switch {
 	case err == nil:
 		return userID, true, nil

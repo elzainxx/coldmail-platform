@@ -72,15 +72,28 @@ func TestAdminStore_EveryMethodRefusesADisabledAdminAndALoginThatIsNoAdministrat
 		t.Fatal(err)
 	}
 
+	callCtx := ctx // the context the table's calls carry: the harness's session, or (below) one of the sessions that is not live
 	table := map[string]func(adminID string) error{
-		"Store.ListJobs":   func(a string) error { _, _, err := e.admins.ListJobs(ctx, a, admin.JobFilter{}, "", 10); return err },
-		"Store.GetJob":     func(a string) error { _, err := e.admins.GetJob(ctx, a, send.ID); return err },
-		"Store.JobItems":   func(a string) error { _, err := e.admins.JobItems(ctx, a, send.ID, "", 10); return err },
-		"Store.JobContent": func(a string) error { _, err := e.admins.JobContent(ctx, a, send.ID); return err },
-		"Store.JobMessage": func(a string) error { _, err := e.admins.JobMessage(ctx, a, send.ID, 1); return err },
-		"Acting.Cancel":    func(a string) error { _, err := e.acting.Cancel(ctx, a, jc.ID, "the reason of the test"); return err },
-		"Acting.Pause":     func(a string) error { _, err := e.acting.Pause(ctx, a, js.ID, "the reason of the test"); return err },
-		"Acting.Resume":    func(a string) error { _, err := e.acting.Resume(ctx, a, jp.ID, "the reason of the test"); return err },
+		"Store.ListJobs": func(a string) error {
+			_, _, err := e.admins.ListJobs(callCtx, a, admin.JobFilter{}, "", 10)
+			return err
+		},
+		"Store.GetJob":     func(a string) error { _, err := e.admins.GetJob(callCtx, a, send.ID); return err },
+		"Store.JobItems":   func(a string) error { _, err := e.admins.JobItems(callCtx, a, send.ID, "", 10); return err },
+		"Store.JobContent": func(a string) error { _, err := e.admins.JobContent(callCtx, a, send.ID); return err },
+		"Store.JobMessage": func(a string) error { _, err := e.admins.JobMessage(callCtx, a, send.ID, 1); return err },
+		"Acting.Cancel": func(a string) error {
+			_, err := e.acting.Cancel(callCtx, a, jc.ID, "the reason of the test")
+			return err
+		},
+		"Acting.Pause": func(a string) error {
+			_, err := e.acting.Pause(callCtx, a, js.ID, "the reason of the test")
+			return err
+		},
+		"Acting.Resume": func(a string) error {
+			_, err := e.acting.Resume(callCtx, a, jp.ID, "the reason of the test")
+			return err
+		},
 	}
 
 	// THE TABLE IS COMPLETE: every exported method of the three files has a row, and every row is a method of them (and of the type it names)
@@ -125,6 +138,22 @@ func TestAdminStore_EveryMethodRefusesADisabledAdminAndALoginThatIsNoAdministrat
 		if got := e.jobStatus(j.id); got != j.status {
 			t.Errorf("a refused administrator moved job %s to %s (it was %s)", j.id, got, j.status)
 		}
+	}
+
+	// THE SESSION (Phase 8, A3): an ACTIVE administrator whose session is not live (none, revoked, expired, another administrator's, one the platform never saw) is refused by every method with ErrNoSession, and
+	// nothing is written. (admin_session_sweep_test.go does the same for every method of the store.)
+	for _, b := range aenSeedBadSessions(t, e.mnyEnv) {
+		callCtx = aenCtxOf(t, b.session)
+		for _, k := range rows {
+			if err := table[k](mnyAdminA); !errors.Is(err, admin.ErrNoSession) {
+				t.Errorf("%s with %s: err = %v, want ErrNoSession", k, b.name, err)
+			}
+		}
+	}
+	callCtx = ctx
+	e.requireWrites("every call with a session that is not live", before)
+	if e.auditCount() != nAudit {
+		t.Fatalf("a call with a session that is not live wrote %d audit row(s)", e.auditCount()-nAudit)
 	}
 
 	// THE CONTROL: the active administrator's call of every one of the same methods works (so the refusals above are the administrator check's and not a bad fixture's)

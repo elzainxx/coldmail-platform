@@ -396,7 +396,7 @@ func newModRig(t *testing.T, o modRigOpts) *modRig {
 	mux := http.NewServeMux()
 	a.Mount(mux)
 	r := &rig{t: t, m: mint, api: a, admins: adm, mux: mux}
-	return &modRig{rig: r, m2: m2, m3: m3, sink: sink, store: store, admin: mint.Mint(mint.Good(adminLogin).With("aal", "aal2"))}
+	return &modRig{rig: r, m2: m2, m3: m3, sink: sink, store: store, admin: mint.Mint(mint.Good(adminLogin).With("aal", "aal2", "session_id", liveSession))}
 }
 
 // req makes a request as the administrator; body is a JSON string ("" for none).

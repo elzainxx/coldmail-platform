@@ -23,6 +23,7 @@ const (
 	whyLogin        = "login_refused"
 	whyNotAdmin     = "not_an_administrator"
 	whyNoMFA        = "second_factor_not_verified"
+	whyNoSession    = "admin_session_not_live"
 )
 
 // aal2 is the assurance level of a session whose second factor (TOTP) was verified.
@@ -93,8 +94,12 @@ func (a *API) authenticated(next func(w http.ResponseWriter, r *http.Request, p 
 			a.refuse(w, r, whyLogin)
 			return
 		}
-		adm, err := a.admins.Authenticate(r.Context(), t.UserID)
-		if err != nil {
+		// The administrator check and the session check are ONE statement (admin.Store.Authenticate: the session is the context's). An administrator at aal1 and one whose session has no live row get the same
+		// 403 `mfa_required`: nothing tells a caller which of the two it was (the log does, in one word).
+		sctx := admin.WithSession(r.Context(), claims.SessionID)
+		adm, err := a.admins.Authenticate(sctx, t.UserID)
+		sessionLive := err == nil
+		if err != nil && !errors.Is(err, admin.ErrNoSession) {
 			if errors.Is(err, admin.ErrNotAdmin) {
 				a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNotAdmin, "method", r.Method, "path", r.URL.Path)
 				httpapi.WriteError(w, r, http.StatusForbidden, codeForbidden, messages[codeForbidden])
@@ -108,8 +113,13 @@ func (a *API) authenticated(next func(w http.ResponseWriter, r *http.Request, p 
 			httpapi.WriteError(w, r, http.StatusForbidden, codeMFARequired, messages[codeMFARequired])
 			return
 		}
-		p := principal{AdminID: adm.ID, DisplayName: adm.DisplayName, AuthUserID: t.AuthUserID, Claims: claims}
-		next(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)), p)
+		if !sessionLive {
+			a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNoSession, "method", r.Method, "path", r.URL.Path)
+			httpapi.WriteError(w, r, http.StatusForbidden, codeMFARequired, messages[codeMFARequired])
+			return
+		}
+		p := principal{AdminID: adm.ID, DisplayName: adm.DisplayName, AuthUserID: t.AuthUserID, SessionID: admin.SessionFrom(sctx), Claims: claims}
+		next(w, r.WithContext(context.WithValue(sctx, principalKey{}, p)), p)
 	})
 }
 

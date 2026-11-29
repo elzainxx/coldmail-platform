@@ -210,6 +210,23 @@ func TestAdminSweep_EveryMethodOfTheSliceRefusesACallerThatIsNoActiveAdministrat
 			t.Errorf("as %s the export streamed %d rows", who, exported-rows)
 		}
 	}
+
+	// THE SESSION (Phase 8, A3): an ACTIVE administrator whose session is not live (none, revoked, expired, another administrator's, one the platform never saw) is refused by every method of the slice with
+	// ErrNoSession, and nothing is written, asked of the login service or streamed. (admin_session_sweep_test.go does the same for every method of the store.)
+	for _, b := range aenSeedBadSessions(t, e.mnyEnv) {
+		before, calls, rows := e.world(), len(inv.seen()), exported
+		for _, m := range methods {
+			if err := m.call(aenCtxOf(t, b.session), mnyAdminA); !errors.Is(err, admin.ErrNoSession) {
+				t.Errorf("%s with %s: err = %v, want ErrNoSession", m.name, b.name, err)
+			}
+		}
+		if after := e.world(); after != before {
+			t.Errorf("with %s the sweep changed the world: %s -> %s", b.name, before, after)
+		}
+		if len(inv.seen()) != calls || exported != rows {
+			t.Errorf("with %s the login service was asked or the export streamed", b.name)
+		}
+	}
 }
 
 func aduDedupe(in []string) []string {

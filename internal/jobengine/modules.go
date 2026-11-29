@@ -84,6 +84,7 @@ type Registry struct {
 	log    *slog.Logger
 	optOut jobs.OptOutPolicySource // module 1's opt-out policy key (RegistryDeps.OptOutPolicy); nil: an opted-out job waits
 
+	walks        *walkMemory  // where the walks of module 1's results listing that were cut off had got to (walkmemory.go)
 	provisioned  sync.Map     // user id -> true: users whose module 1 caller row was ensured by this process (it is idempotent: this only spares the call)
 	pauseCapable sync.Map     // module id -> time.Time: when a describe last declared the module's per-campaign pause capability (see sendapiModule.requirePauseCapability)
 	unexpected   atomic.Int64 // module answers this platform did not understand (Contract, Internal, an error of no known kind)
@@ -91,7 +92,7 @@ type Registry struct {
 
 // NewRegistry builds the Registry.
 func NewRegistry(d RegistryDeps) *Registry {
-	r := &Registry{m1: d.M1, m2: d.M2, m3: d.M3, prov: d.Provisioner, conc: d.SubmitConcurrency, log: d.Log, optOut: d.OptOutPolicy}
+	r := &Registry{m1: d.M1, m2: d.M2, m3: d.M3, prov: d.Provisioner, conc: d.SubmitConcurrency, log: d.Log, optOut: d.OptOutPolicy, walks: newWalkMemory()}
 	switch {
 	case d.Scoper != nil:
 		r.scoper = d.Scoper

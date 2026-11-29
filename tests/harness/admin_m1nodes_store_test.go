@@ -52,6 +52,7 @@ func newM1sEnv(t *testing.T) *m1sEnv {
 		e.exec("INSERT INTO public.users (id, auth_user_id, email) VALUES ($1, $1, $2)", u.id, u.email)
 	}
 	e.exec("INSERT INTO platform.admins (id, display_name) VALUES ($1, 'M1 Admin'), ($2, 'M1 Disabled')", m1sAdmin, m1sDisabled)
+	e.exec(adminSessionSQL(m1sAdmin, m1sDisabled))
 	e.exec("UPDATE platform.admins SET disabled_at = now() WHERE id = $1", m1sDisabled)
 	return e
 }

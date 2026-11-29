@@ -103,6 +103,24 @@ var declaredClasses = map[string]privClass{
 		Grants:       map[string][]string{"platform_app": privSelectInsert, "platform_admin": privSelect},
 		ColumnGrants: map[string]map[string][]string{"platform_app": {"UPDATE": {"ended_at", "ended_by", "requests"}}},
 	},
+	// platform_0024 (Phase 8, A2 and A3): the administrators' second factor. The enrolment codes (platform_app inserts and may update exactly used_at and superseded_at, so NEVER the hash; platform_admin reads, like every table: a
+	// hash is a SHA-256 of 128 random bits), the factors the platform enrolled (platform_app inserts and may update verified_at and removed_at; platform_admin reads) and the sessions it verified (platform_app inserts
+	// and may update verified_at, expires_at and revoked_at; platform_admin reads). Nobody deletes or truncates any of them.
+	"admin_enrolment_codes": {
+		Owner:        "platform_owner",
+		Grants:       map[string][]string{"platform_app": privSelectInsert, "platform_admin": privSelect},
+		ColumnGrants: map[string]map[string][]string{"platform_app": {"UPDATE": {"used_at", "superseded_at"}}},
+	},
+	"admin_factors": {
+		Owner:        "platform_owner",
+		Grants:       map[string][]string{"platform_app": privSelectInsert, "platform_admin": privSelect},
+		ColumnGrants: map[string]map[string][]string{"platform_app": {"UPDATE": {"verified_at", "removed_at"}}},
+	},
+	"admin_sessions": {
+		Owner:        "platform_owner",
+		Grants:       map[string][]string{"platform_app": privSelectInsert, "platform_admin": privSelect},
+		ColumnGrants: map[string]map[string][]string{"platform_app": {"UPDATE": {"verified_at", "expires_at", "revoked_at"}}},
+	},
 	// platform_0005: what each reserve held, charged and released; written ONLY by the ledger trigger, so both roles read it and nothing else
 	"reserves": classOf(privSelect, privSelect),
 	// platform_0006: delivery of each entitlement to module 3. Both roles read it; platform_app may record what the reconcile loop observed (these nine columns, and no others (platform_0008 added observed_version and m3_version to the seven of platform_0006): want_suspended,
@@ -553,6 +571,11 @@ var functionExecuteAllowed = map[string][]string{
 	// ON PURPOSE and to nobody else (REVOKE ALL FROM PUBLIC, then GRANT EXECUTE ... TO platform_app): the service calls it from the admin store (start, end, current, a stale header) and from the periodic sweep. The grant is
 	// allowed here and never required; that platform_admin cannot call it is proven by behaviour (admin_impersonation_table_test.go, TheClosingFunctionIsTheApplicationsAndNobodyElses).
 	"impersonation_close_expired(uuid)": {"platform_app"},
+	// platform_0024 (Phase 8, A2): the two writers of platform.admins, SECURITY DEFINER (platform_app holds SELECT and nothing else on that table). The migration grants EXECUTE to platform_app ON PURPOSE and to nobody
+	// else (REVOKE ALL FROM PUBLIC, then GRANT EXECUTE ... TO platform_app): the admin store calls them to make an existing user an administrator, to switch one on again and to switch one off. The grant is allowed here and
+	// never required; that platform_admin cannot call them is proven by behaviour (admin_enrol_store_test.go).
+	"admin_grant(uuid, uuid, text)": {"platform_app"},
+	"admin_deactivate(uuid, uuid)":  {"platform_app"},
 }
 
 // functionGrantsFloor is the fewest functions schema platform holds since platform_0011: reject_mutation, jobs_guard, unit_costs_guard, unit_costs_record_history, ledger_apply_to_balance (the

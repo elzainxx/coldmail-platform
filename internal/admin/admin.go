@@ -4,6 +4,11 @@
 // ErrNotAdmin and nothing else happens. The database is the second wall: the trigger platform.admin_audit_require_active_admin refuses an audit row for a disabled admin (FOR SHARE, so a concurrent disabling
 // waits), and an admin action always writes its audit row in the same transaction.
 //
+// WHICH SESSION (Phase 8, A3). The same statement that reads the admin row asks whether the context's session (WithSession: the `session_id` claim of the verified aal2 token) has a LIVE row in
+// platform.admin_sessions for that admin, a row the platform wrote when it verified the administrator's second factor itself (Enrolment.CompleteVerification). A caller with no session, a revoked or expired one,
+// another administrator's or one the platform never saw gets ErrNoSession and nothing else happens. It is checked HERE, in Tx, once, so that no method can forget it (a test reads the source and fails for a
+// method that does not go through Tx, and the harness fails for one whose transaction does not ask).
+//
 // THE AUDIT ROW. WriteAuditIn is the ONLY writer of platform.admin_audit in Go (the trigger platform.ledger_audit_adjustment writes the audit row of an adjustment itself; callers write no second one). The
 // row's reason is NOT NULL and non-blank in the database, so every audited call has one (CleanReason checks 3 to 500 characters; the read-only kinds pass a fixed text). Details hold ids and counts only:
 // never an address, a secret, a template or a message.
@@ -46,6 +51,9 @@ var (
 	ErrAlreadyExists = errors.New("admin: already exists")
 	// ErrInviteUnavailable: invitations are not configured here (no GoTrue service key) or GoTrue could not be asked.
 	ErrInviteUnavailable = errors.New("admin: invitations are not available")
+	// ErrNoSession: the caller is an active administrator, but the session of the call has no live row in platform.admin_sessions (none was given, it was signed out, it ran out, it is another administrator's, or the
+	// platform never verified the second factor in it). Nothing was done.
+	ErrNoSession = errors.New("admin: no live administrator session")
 )
 
 // Inviter sends the Supabase invitation (GoTrue admin route, server side, with the service key). *gotrue.Client satisfies it. It returns the new login id; its errors are ErrAlreadyExists (the address has
@@ -87,25 +95,47 @@ func New(pool *pgxpool.Pool) *Store {
 // Pool is the pool the store runs on, for the files of this package that run their own statements.
 func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 
-const sqlActiveAdmin = `SELECT display_name FROM platform.admins WHERE id = $1::uuid AND disabled_at IS NULL`
+// sqlActiveAdmin is the administrator check of every call, with the session check in the same statement: the admin row (active) and whether the session $2 has a live row for this administrator (not
+// revoked, not past its end by the DATABASE'S clock). $2 is NULL for a call with no session, which makes the second column false.
+const sqlActiveAdmin = `SELECT a.display_name,
+	EXISTS (SELECT 1 FROM platform.admin_sessions s
+	        WHERE s.session_id = $2::uuid AND s.admin_id = a.id AND s.revoked_at IS NULL AND s.expires_at > now())
+	FROM platform.admins a WHERE a.id = $1::uuid AND a.disabled_at IS NULL`
 
-// Authenticate answers whether the platform user is an active administrator (the middleware's question). ErrNotAdmin for a user that is not one, an unknown id and a disabled admin.
+// Authenticate answers whether the platform user is an active administrator with a live session (the middleware's question; the session is the context's, see WithSession). ErrNotAdmin for a user that is not an
+// administrator, an unknown id and a disabled admin (judged first, whatever the session); ErrNoSession for an active administrator whose session has no live row.
 func (s *Store) Authenticate(ctx context.Context, userID string) (Admin, error) {
-	var a Admin
-	err := s.pool.QueryRow(ctx, sqlActiveAdmin, userID).Scan(&a.DisplayName)
+	var (
+		a    Admin
+		live bool
+	)
+	err := s.pool.QueryRow(ctx, sqlActiveAdmin, userID, sessionArg(ctx)).Scan(&a.DisplayName, &live)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Admin{}, ErrNotAdmin
 	case err != nil:
 		return Admin{}, s.fail(err)
+	case !live:
+		return Admin{}, ErrNoSession
 	}
 	a.ID = userID
 	return a, nil
 }
 
-// Tx runs fn in ONE transaction (read committed) after checking, inside it, that adminID is an active administrator. It is the entry of every store method of this package: no method reaches the
-// database without passing it. The rollback uses a context that outlives the caller's cancellation.
+// Tx runs fn in ONE transaction (read committed) after checking, inside it, that adminID is an active administrator (ErrNotAdmin) AND that the context's session has a live row for them (ErrNoSession). It is
+// the entry of every store method of this package: no method reaches the database without passing it. The rollback uses a context that outlives the caller's cancellation.
 func (s *Store) Tx(ctx context.Context, adminID string, fn func(tx pgx.Tx, a Admin) error) error {
+	return s.run(ctx, adminID, true, fn)
+}
+
+// txNoSession is Tx without the session check, for the ONE file that exists for a caller who has no session yet: enrolment.go, where an administrator enrols an authenticator and proves it, which is how a
+// session comes to have a row at all. Nothing else may call it (a test reads the source and fails for a call from any other file).
+func (s *Store) txNoSession(ctx context.Context, adminID string, fn func(tx pgx.Tx, a Admin) error) error {
+	return s.run(ctx, adminID, false, fn)
+}
+
+// run is the body of both: the transaction, the administrator check and, when needSession, the session check, in the one statement sqlActiveAdmin.
+func (s *Store) run(ctx context.Context, adminID string, needSession bool, fn func(tx pgx.Tx, a Admin) error) error {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return s.fail(err)
@@ -116,11 +146,15 @@ func (s *Store) Tx(ctx context.Context, adminID string, fn func(tx pgx.Tx, a Adm
 		_ = tx.Rollback(rb)
 	}()
 	a := Admin{ID: adminID}
-	if err := tx.QueryRow(ctx, sqlActiveAdmin, adminID).Scan(&a.DisplayName); err != nil {
+	var live bool
+	if err := tx.QueryRow(ctx, sqlActiveAdmin, adminID, sessionArg(ctx)).Scan(&a.DisplayName, &live); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotAdmin
 		}
 		return s.fail(err)
+	}
+	if needSession && !live {
+		return ErrNoSession
 	}
 	if err := fn(tx, a); err != nil {
 		return err

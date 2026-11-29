@@ -22,6 +22,10 @@
 # would hold of an empty set. And a short lease margin: the drainer leases a batch of ten items and a STOP leaves them leased until the lease runs out (the outage proof stops this container in the middle of
 # a job), so a stranded batch is picked up within about a minute of the restart, not two. One control plane drains the queue: in the scope `m1` is never started; a full run that includes this stage must stop `m1` first.
 #
+# STAGE J8 (a cancel of a job of 100000 rows, Phase 8 chunk A1) runs on these same instances and sets nothing here: the cancel target the scenario program asserts is the DEFAULT of the dial the engine reads, and
+# the instances run with that default (a selftest holds this file to setting no such dial, and to keeping the debug level and the default step timeout, so that the engine's slow-step and walk lines exist and the
+# time a step is given is the one a deployment has).
+#
 # NO service here publishes a port (the exposure check lists them all; docker inspect is the second instrument). The network is the base file's `private`, which is `internal: true`.
 
 x-jobs-issuer: &jobs-issuer "https://jobs.harness.example.test/auth/v1"

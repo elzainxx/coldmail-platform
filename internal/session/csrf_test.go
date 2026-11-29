@@ -181,33 +181,37 @@ func TestCSRF_OnlyTheTwoCookieRoutesHaveTheWallsAndNoOtherRouteTakesTheCookie(t 
 func TestCSRF_NoPreflightIsEverAnsweredAndAWrongVerbIsTheCatchAlls405(t *testing.T) {
 	e := newEnv(t)
 	for _, route := range Routes() {
-		path := strings.TrimPrefix(route, "POST ")
+		method, path, _ := strings.Cut(route, " ")
+		allow, other := "POST", http.MethodGet // the verb that is not the route's
+		if method == http.MethodGet {
+			allow, other = "GET, HEAD", http.MethodPost // a GET route is a HEAD route too
+		}
 		// a CORS preflight: the catch-all's 405, with no Access-Control header (a browser then never sends the real request cross-site)
 		r := e.build(req{method: http.MethodOptions, path: path, noWalls: true})
 		r.Header.Set("Origin", "https://evil.example")
-		r.Header.Set("Access-Control-Request-Method", "POST")
+		r.Header.Set("Access-Control-Request-Method", method)
 		r.Header.Set("Access-Control-Request-Headers", "x-platform-csrf")
 		rec := httptest.NewRecorder()
 		e.handler.ServeHTTP(rec, r)
-		if rec.Code != 405 || rec.Header().Get("Allow") != "POST" {
-			t.Errorf("OPTIONS %s = %d, Allow %q; want 405 and Allow: POST", path, rec.Code, rec.Header().Get("Allow"))
+		if rec.Code != 405 || rec.Header().Get("Allow") != allow {
+			t.Errorf("OPTIONS %s = %d, Allow %q; want 405 and Allow: %s", path, rec.Code, rec.Header().Get("Allow"), allow)
 		}
 		for k := range rec.Header() {
 			if strings.HasPrefix(strings.ToLower(k), "access-control-") {
 				t.Errorf("OPTIONS %s answered %s", path, k)
 			}
 		}
-		// a GET is the same refusal and carries nothing of a session
+		// the other verb is the same refusal and carries nothing of a session
 		g := httptest.NewRecorder()
-		e.handler.ServeHTTP(g, e.build(req{method: http.MethodGet, path: path, noWalls: true}))
+		e.handler.ServeHTTP(g, e.build(req{method: other, path: path, noWalls: true}))
 		if g.Code != 405 || len(g.Header().Values("Set-Cookie")) != 0 {
-			t.Errorf("GET %s = %d", path, g.Code)
+			t.Errorf("%s %s = %d", other, path, g.Code)
 		}
-		// the control: the POST of the same path is a route (it is not the catch-all's 404 or 405)
+		// the control: the route's own verb on the same path is a route (it is not the catch-all's 404 or 405)
 		p := httptest.NewRecorder()
-		e.handler.ServeHTTP(p, e.build(req{path: path, noWalls: true}))
+		e.handler.ServeHTTP(p, e.build(req{method: method, path: path, noWalls: true}))
 		if p.Code == 404 || p.Code == 405 {
-			t.Errorf("POST %s = %d: the route is not mounted", path, p.Code)
+			t.Errorf("%s %s = %d: the route is not mounted", method, path, p.Code)
 		}
 	}
 }

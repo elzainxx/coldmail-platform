@@ -261,6 +261,8 @@ type createOpts struct {
 	// stage J7 (optout.go): the user opts out of the vendor fallback before the job is created, and the good addresses of a module 1 list are routed to the vendor stage
 	optOut    bool
 	vendorTag string
+	// stage J8 (bigcancel.go): a list of 100,000 lines is a body of several megabytes the platform classifies and stores row by row; the create and the preview are given this long each (zero: two minutes)
+	httpTimeout time.Duration
 }
 
 // addSendFlags declares the flags of a send job on a create or a setup.
@@ -316,7 +318,11 @@ func createJob(ctx context.Context, d *db, sg *signer, o createOpts) (job, user 
 // it (rows, and pending = rows - malformed - repeats). It returns the job and the preview's answer. fields, when it is not nil, is parallel to lines: the merge data of each line (nil or empty for a line
 // that has none); a module 1 job passes nil.
 func apiDraft(ctx context.Context, sg *signer, o createOpts, user string, lines []string, fields []map[string]string, content map[string]string) (string, jobBody, error) {
-	hc := httpClient(2 * time.Minute)
+	timeout := 2 * time.Minute
+	if o.httpTimeout > 0 {
+		timeout = o.httpTimeout
+	}
+	hc := httpClient(timeout)
 	tok := sg.mint(user, time.Now())
 	if fields != nil && len(fields) != len(lines) {
 		return "", jobBody{}, failf(exitFail, "the scenario holds merge data for %d line(s) of a list of %d", len(fields), len(lines))
@@ -404,6 +410,8 @@ type confirmOpts struct {
 	scheduledIn int
 	expect      string
 	retry       bool
+	// stage J8: the confirm of a job of 100,000 rows holds the whole reserve and freezes the list in one request; it is given this long (zero: 90 seconds)
+	timeout time.Duration
 }
 
 // confirmRef is the idempotency key of the scenario's confirm of a job when the caller gives none: one per job, so a retry is the same key.
@@ -430,7 +438,11 @@ func confirmJob(ctx context.Context, d *db, sg *signer, o confirmOpts) error {
 	if o.scheduledIn > 0 {
 		body["scheduled_start"] = time.Now().UTC().Add(time.Duration(o.scheduledIn) * time.Second).Format(time.RFC3339)
 	}
-	a, err := call(ctx, httpClient(90*time.Second), o.api, http.MethodPost, "/v1/jobs/"+o.job+"/confirm", sg.mint(h.User, time.Now()), map[string]string{"Idempotency-Key": ref}, body)
+	timeout := 90 * time.Second
+	if o.timeout > 0 {
+		timeout = o.timeout
+	}
+	a, err := call(ctx, httpClient(timeout), o.api, http.MethodPost, "/v1/jobs/"+o.job+"/confirm", sg.mint(h.User, time.Now()), map[string]string{"Idempotency-Key": ref}, body)
 	var te *transportError
 	switch {
 	case errors.As(err, &te):

@@ -42,6 +42,7 @@ type fakeImp struct {
 	authErr    error
 	resolveErr error
 	asks       []string
+	sessions   []string // the administrator session each ask carried in its context (admin.SessionFrom)
 
 	// the audit of a look at content: the rows the database would hold (with the deduplication of five minutes by the fake's own clock), how often the middleware asked, and what to answer
 	now        time.Time
@@ -69,7 +70,7 @@ func newFakeImp() *fakeImp {
 }
 
 // AuditImpersonatedView answers as the database's statement does: a row unless the same look (administrator, window, route, target) is already on record inside the last five minutes of the fake's clock.
-func (f *fakeImp) AuditImpersonatedView(_ context.Context, adminID string, v admin.ImpersonatedView) error {
+func (f *fakeImp) AuditImpersonatedView(ctx context.Context, adminID string, v admin.ImpersonatedView) error {
 	f.mu.Lock()
 	hook := f.onAudit
 	f.mu.Unlock()
@@ -80,6 +81,7 @@ func (f *fakeImp) AuditImpersonatedView(_ context.Context, adminID string, v adm
 	defer f.mu.Unlock()
 	f.auditCalls++
 	f.asks = append(f.asks, "audit:"+adminID+":"+v.Route+":"+v.TargetID)
+	f.sessions = append(f.sessions, "audit:"+admin.SessionFrom(ctx))
 	if f.auditErr != nil {
 		return f.auditErr
 	}
@@ -113,10 +115,11 @@ func (f *fakeImp) auditAsks() int {
 	return f.auditCalls
 }
 
-func (f *fakeImp) Authenticate(_ context.Context, userID string) (admin.Admin, error) {
+func (f *fakeImp) Authenticate(ctx context.Context, userID string) (admin.Admin, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asks = append(f.asks, "authenticate:"+userID)
+	f.sessions = append(f.sessions, "authenticate:"+admin.SessionFrom(ctx))
 	if f.authErr != nil {
 		return admin.Admin{}, f.authErr
 	}
@@ -126,10 +129,11 @@ func (f *fakeImp) Authenticate(_ context.Context, userID string) (admin.Admin, e
 	return admin.Admin{ID: userID, DisplayName: "Ada"}, nil
 }
 
-func (f *fakeImp) ResolveImpersonation(_ context.Context, adminID, id string) (string, bool, error) {
+func (f *fakeImp) ResolveImpersonation(ctx context.Context, adminID, id string) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asks = append(f.asks, "resolve:"+adminID+":"+id)
+	f.sessions = append(f.sessions, "resolve:"+admin.SessionFrom(ctx))
 	if f.resolveErr != nil {
 		return "", false, f.resolveErr
 	}
@@ -301,6 +305,7 @@ func TestImpersonation_EveryFailedCheckIsTheSame403AndReachesNoStore(t *testing.
 		{"an administrator at aal1", loginAdm, "aal1", []string{impID1}, nil, 403, "impersonation_invalid"},
 		{"a token with no aal claim", loginAdm, "", []string{impID1}, nil, 403, "impersonation_invalid"},
 		{"an administrator who was disabled a moment ago", loginAdm, "aal2", []string{impID1}, func(r *impRig) { r.imp.admins[userAdm] = false }, 403, "impersonation_invalid"},
+		{"an administrator whose session the platform has no live row for (signed out, or never verified)", loginAdm, "aal2", []string{impID1}, func(r *impRig) { r.imp.authErr = admin.ErrNoSession }, 403, "impersonation_invalid"},
 	}
 	for _, c := range cases {
 		r := newImpRig(t)
@@ -713,5 +718,42 @@ func TestImpersonation_EveryStoreRefusalOfAWriteIsTheSame403(t *testing.T) {
 		if resp.StatusCode == http.StatusForbidden && strings.Contains(string(body), "impersonation_read_only") {
 			t.Errorf("control: %s with a store that answers normally was refused as read-only: %s", c.name, body)
 		}
+	}
+}
+
+// A view as a user is an administrator's act like any other: the session of the administrator's token (its session_id claim) is carried in the context of every question the middleware asks the admin store
+// (Authenticate, ResolveImpersonation, AuditImpersonatedView), because that store asks the database for the session's live row. A token with no session claim carries none, and the store then refuses it.
+func TestImpersonation_TheSessionOfTheAdministratorsTokenReachesEveryQuestionOfTheAdminStore(t *testing.T) {
+	r := newImpRig(t)
+	const sid = "5e55e550-0000-4000-8000-0000000000a9"
+	tok := r.mint.Mint(r.mint.Good(loginAdm).With("aal", "aal2", "session_id", sid))
+	resp, body := r.do(req{method: http.MethodGet, path: "/v1/jobs/" + jobIDA + "/results", token: tok, header: http.Header{"X-Impersonation": {impID1}}})
+	_ = body
+	if resp.StatusCode == http.StatusForbidden {
+		t.Fatalf("the legal view was refused: %d %s", resp.StatusCode, body)
+	}
+	r.imp.mu.Lock()
+	got := append([]string(nil), r.imp.sessions...)
+	r.imp.mu.Unlock()
+	want := map[string]bool{"authenticate:" + sid: false, "resolve:" + sid: false}
+	for _, g := range got {
+		if _, ok := want[g]; ok {
+			want[g] = true
+		} else if strings.HasSuffix(g, ":") {
+			t.Errorf("a question of the admin store carried no session: %q (all: %v)", g, got)
+		}
+	}
+	for k, seen := range want {
+		if !seen {
+			t.Errorf("the admin store was never asked %q (asked: %v)", k, got)
+		}
+	}
+	// the control: a token with no session claim carries none, so a real store would refuse it (the fake records what it was given)
+	r2 := newImpRig(t)
+	r2.view(loginAdm, impID1, http.MethodGet, "/v1/jobs/"+jobIDA, nil)
+	r2.imp.mu.Lock()
+	defer r2.imp.mu.Unlock()
+	if len(r2.imp.sessions) == 0 || r2.imp.sessions[0] != "authenticate:" {
+		t.Errorf("a token with no session claim: the admin store was asked with %v, want an empty session", r2.imp.sessions)
 	}
 }

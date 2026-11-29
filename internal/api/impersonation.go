@@ -91,6 +91,7 @@ const (
 	whyImpHeader        = "impersonation_header_not_exactly_one"
 	whyImpNoMFA         = "impersonation_second_factor_not_verified"
 	whyImpNotAdmin      = "impersonation_caller_not_an_administrator"
+	whyImpNoSession     = "impersonation_admin_session_not_live"
 	whyImpRow           = "impersonation_row_not_valid_for_the_caller"
 )
 
@@ -117,9 +118,14 @@ func (a *API) impersonate(w http.ResponseWriter, r *http.Request, claims auth.Cl
 	case claims.AAL != aal2:
 		return refuse(whyImpNoMFA)
 	}
+	// the administrator's session rides in the context for the admin store (Authenticate, ResolveImpersonation, AuditImpersonatedView ask for its live row): a signed-out administrator's token opens no view as a user
+	r = r.WithContext(admin.WithSession(r.Context(), claims.SessionID))
 	if _, err := a.imp.Authenticate(r.Context(), t.UserID); err != nil {
-		if errors.Is(err, admin.ErrNotAdmin) {
+		switch {
+		case errors.Is(err, admin.ErrNotAdmin):
 			return refuse(whyImpNotAdmin)
+		case errors.Is(err, admin.ErrNoSession):
+			return refuse(whyImpNoSession)
 		}
 		a.fail(w, r, err) // the database could not be asked: not a refusal of the header
 		return principal{}, actor.Info{}, false
