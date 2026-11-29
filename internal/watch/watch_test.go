@@ -570,7 +570,7 @@ func TestRun_PassesAtOnceThenEveryTickAndStopsWhenItsContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { r.w.Run(ctx); close(done) }()
-	waitUntil(t, "the first pass", func() bool { return r.el.ensured == 1 && r.st.calls() > 0 })
+	waitUntil(t, "the first pass", func() bool { r.el.mu.Lock(); n := r.el.ensured; r.el.mu.Unlock(); return n == 1 && r.st.calls() > 0 })
 	ticks <- time.Now()
 	waitUntil(t, "the second pass", func() bool { r.el.mu.Lock(); defer r.el.mu.Unlock(); return r.el.ensured == 2 })
 	cancel()

@@ -335,6 +335,9 @@
         "processing_paused": {
           "type": "boolean"
         },
+        "remaining": {
+          "type": "integer"
+        },
         "status": {
           "type": "string",
           "vocabulary": "job_status"
@@ -404,7 +407,8 @@
         "totals",
         "processing_paused",
         "cancel_requested",
-        "cancel_outcome"
+        "cancel_outcome",
+        "remaining"
       ],
       "type": "object"
     },

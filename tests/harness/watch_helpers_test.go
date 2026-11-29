@@ -228,3 +228,22 @@ func (s *wchStack) requireNoKind(t *testing.T, kind string) {
 		t.Fatalf("%d alerts of kind %s arrived with nothing wrong in the database: %v", len(got), kind, wchKeys(got))
 	}
 }
+
+// stepDown gives the leader lock up, as a stopped instance does. Only ONE instance of a database leads, and an instance that took the lock in an earlier step of a test keeps it until it steps down: a watch built
+// after it is a STANDBY, which judges nothing (that is what the watch is for), so a test that builds a second stack to judge a condition steps the first one down first.
+func (s *wchStack) stepDown(t *testing.T) {
+	t.Helper()
+	rctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := s.leader.Release(rctx); err != nil {
+		t.Fatalf("%s could not give the leader lock up: %v", s.name, err)
+	}
+}
+
+// requireLeading fails, naming the cause, when this stack's watch is not the leader after its pass: a test that expects an alert from it must know that it was the one allowed to raise it.
+func (s *wchStack) requireLeading(t *testing.T) {
+	t.Helper()
+	if st := s.w.Status(); !st.Leading {
+		t.Fatalf("%s is a standby: another instance of this database holds the leader lock (an earlier stack of the test that did not step down?), so it judges no condition", s.name)
+	}
+}

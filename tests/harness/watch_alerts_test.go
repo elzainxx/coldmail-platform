@@ -33,6 +33,7 @@ func TestWatch_ADriftInTheLiveBooksReachesTheWebhookOnceAndSigned(t *testing.T) 
 	e.fund(mnyUserA, "m1", 25)
 	s.tick(t)
 	s.flush(t)
+	s.requireLeading(t)
 	s.requireNoKind(t, alerts.KindBalanceDrift)
 	if st := s.w.Status(); st.DriftCheckedAt.IsZero() || len(st.Drift) != 0 {
 		t.Fatalf("the live check did not run, or found rows in clean books: %+v", st)
@@ -132,6 +133,7 @@ func TestWatch_AStaleEventTheEngineWroteIsToldOncePerEvent(t *testing.T) {
 	s2 := newWchStack(t, e, "watch-stale-2", watch.Config{}, nil)
 	s2.tick(t)
 	s2.flush(t)
+	s2.requireLeading(t)
 	if n := len(s2.recv.ofKind(alerts.KindJobStale)); n != 2 {
 		t.Fatalf("a new leader told %d stale events, want the two of the catch-up window", n)
 	}
@@ -151,16 +153,19 @@ func TestWatch_AWantedModule3StateThatDoesNotConvergeIsToldAfterTheDialAndNotBef
 	young := newWchStack(t, e, "watch-m3-young", watch.Config{M3SyncAfter: time.Hour}, nil)
 	young.tick(t)
 	young.flush(t)
+	young.requireLeading(t)
 	young.requireNoKind(t, alerts.KindM3SyncStuck)
 	if st := young.w.Status(); st.M3.Users != 0 || st.M3CheckedAt.IsZero() {
 		t.Fatalf("status %+v: the check must have run and found nothing yet", st.M3)
 	}
+	young.stepDown(t) // the first stack took the leader lock at its first pass: the next one can judge only when it has given it up
 
 	// the dial's time has passed
 	time.Sleep(700 * time.Millisecond)
 	old := newWchStack(t, e, "watch-m3-old", watch.Config{M3SyncAfter: 500 * time.Millisecond}, nil)
 	old.tick(t)
 	old.flush(t)
+	old.requireLeading(t)
 	a := old.requireN(t, "m3_sync_stuck", 1)
 	if a.Kind != alerts.KindM3SyncStuck || a.Severity != "warning" || a.Detail["users"] != float64(1) || a.Detail["after_minutes"] != float64(0) {
 		t.Fatalf("the alert is %+v", a)
@@ -171,13 +176,18 @@ func TestWatch_AWantedModule3StateThatDoesNotConvergeIsToldAfterTheDialAndNotBef
 	old.tick(t)
 	old.flush(t)
 	old.requireN(t, "m3_sync_stuck", 1)
+	old.stepDown(t)
 
 	// the control: module 3 was SEEN in the wanted state (the very convergence the platform's rule allows): the same pass, with the same dial, says nothing
 	e.exec(`UPDATE platform.m3_sync SET observed = 'active', observed_at = now(), observed_version = want_version, converged_version = want_version WHERE user_id = $1`, user)
 	conv := newWchStack(t, e, "watch-m3-conv", watch.Config{M3SyncAfter: 500 * time.Millisecond}, nil)
 	conv.tick(t)
 	conv.flush(t)
+	conv.requireLeading(t) // it WAS allowed to raise the alert, and found nothing to raise it for
 	conv.requireNoKind(t, alerts.KindM3SyncStuck)
+	if st := conv.w.Status(); st.M3.Users != 0 || st.M3CheckedAt.IsZero() {
+		t.Fatalf("status %+v: the check must have run and found the converged state converged", st.M3)
+	}
 }
 
 // ---- the leader --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -276,24 +286,56 @@ func TestWatch_AStandbyDoesNotJudgeTheBooksTheLeaderDoes(t *testing.T) {
 func TestWatch_TheServersConnectionsAreReadAndJudgedAtTheThreshold(t *testing.T) {
 	e := newJeEnv(t)
 	store := watch.PGStore{Pool: e.pool}
-	c, err := store.Connections(testCtx(t))
-	if err != nil || c.Used < 1 || c.Max < c.Used {
-		t.Fatalf("Connections = %+v, %v: want at least this test's own backend and a limit above it", c, err)
+	read := func() watch.DBConns {
+		t.Helper()
+		c, err := store.Connections(testCtx(t))
+		if err != nil || c.Used < 1 || c.Max < c.Used {
+			t.Fatalf("Connections = %+v, %v: want at least this test's own backend and a limit above it", c, err)
+		}
+		return c
 	}
-	// 100 percent of the limit is not reached by a test database: nothing is raised (the control)
+	c := read()
+
+	// the control: at 100 percent of the limit nothing is raised (this test's database is nowhere near its limit); the stack takes the leader lock, so it WAS the one allowed to raise it
 	calm := newWchStack(t, e, "watch-conn-calm", watch.Config{DBConnPercent: 100}, nil)
 	calm.tick(t)
 	calm.flush(t)
+	calm.requireLeading(t)
 	calm.requireNoKind(t, alerts.KindDBConnectionsNear)
-	// one percent of it certainly is: the alert arrives, with the numbers and not a thing more
+	if st := calm.w.Status(); st.DB.Max != c.Max || st.DBCheckedAt.IsZero() {
+		t.Fatalf("the check did not read the server's limit: %+v against %+v", st.DB, c)
+	}
+	calm.stepDown(t)
+
+	// the seed is derived from the numbers the database gives, so that it is deterministic: the dial at 1 percent is crossed when the backends in use are at least a hundredth of max_connections; if the
+	// test's own sessions are fewer than that, open idle sessions until they are not (and wait until the server counts them)
+	need := (c.Max+99)/100 - c.Used
+	if need > 40 {
+		t.Fatalf("max_connections is %d and %d backends are in use: a hundredth of the limit needs %d more sessions, which is more than a test should open; this harness's database has a limit the proof was not written for", c.Max, c.Used, need)
+	}
+	for i := int64(0); i < need; i++ {
+		dial(t, e.s.DSN, nil)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for c = read(); c.Used*100 < c.Max; c = read() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the server counts %d backends of a limit of %d after %d more sessions were opened", c.Used, c.Max, need)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// one percent is crossed: the alert arrives, with the numbers and not a thing more
 	busy := newWchStack(t, e, "watch-conn-busy", watch.Config{DBConnPercent: 1}, nil)
 	busy.tick(t)
 	busy.flush(t)
+	busy.requireLeading(t)
 	a := busy.requireN(t, "db_connections_near:server", 1)
 	if a.Kind != alerts.KindDBConnectionsNear || a.Severity != "warning" || a.Detail["scope"] != "server" || a.Detail["threshold_percent"] != float64(1) {
 		t.Fatalf("the alert is %+v", a)
 	}
-	if in, _ := a.Detail["in_use"].(float64); in < 1 {
-		t.Errorf("the alert says %v connections are in use", a.Detail["in_use"])
+	in, _ := a.Detail["in_use"].(float64)
+	max, _ := a.Detail["max"].(float64)
+	if in < 1 || max != float64(c.Max) || in*100 < max {
+		t.Errorf("the alert says %v of %v connections are in use (the server's limit is %d)", a.Detail["in_use"], a.Detail["max"], c.Max)
 	}
 }
