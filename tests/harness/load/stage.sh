@@ -69,7 +69,7 @@ LOAD_M1_DRAIN_BATCH_NOTE="module 1's drainer leases a batch and settles it one i
 # the browser and two big jobs); the first runner run prints the real figures (LOAD PAGES, the table) and the lead sets this number from them, with the reason beside it.
 LOAD_P95_MS=3000
 LOAD_PAGES_ROUNDS=5; LOAD_PAGES_SPACING_S=90; LOAD_PAGES_CONCURRENCY=4     # each of the 20 users loads each page 5 times (a round each, 90 s apart: the loads are spread over the run), 4 loads at once
-LOAD_CANCEL_MARGIN_S=60                                   # (4): the dial's target (PLATFORM_CANCEL_TARGET_SECONDS, default 60) plus this many seconds for the load: the engine steps jobs one after another and module 1 is busy
+LOAD_CANCEL_MARGIN_S=60                                   # (4): the dial's target (PLATFORM_CANCEL_TARGET_SECONDS, default 60) plus this many seconds for the load: module 1 is busy settling 100,000 other rows, the cancel waits for its own job's running step, and the engine runs up to PLATFORM_JOB_STEP_CONCURRENCY steps at once with a lane of its own for a cancel
 LOAD_FAIR_SLACK_S=120                                     # (3): the engine's own lag added to every fairness bound
 
 # ── the time budget: the harness job's limit is 90 minutes; the scope plans for about 62 of them after stage 4b, and every wait is bounded by what is left ──────────────────────────────────────────────────────────────

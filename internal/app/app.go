@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
@@ -124,7 +125,7 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 		return err
 	}
 
-	pool, err := openPool(ctx, cfg.DatabaseURL)
+	pool, err := openPool(ctx, cfg.DatabaseURL, cfg.JobStepConcurrency, log)
 	if err != nil {
 		return err
 	}
@@ -397,7 +398,7 @@ func serverConfig(cfg config.Config) server.ServerConfig {
 // openPool parses the connection string and creates the pool WITHOUT connecting (pgxpool opens
 // connections on demand; MinConns is 0). A string pgx cannot parse is reported as a configuration error
 // on PLATFORM_DATABASE_URL, with the driver's message scrubbed of the string and its credentials.
-func openPool(ctx context.Context, dsn config.Secret) (*pgxpool.Pool, error) {
+func openPool(ctx context.Context, dsn config.Secret, stepConcurrency int, log *slog.Logger) (*pgxpool.Pool, error) {
 	pc, err := pgxpool.ParseConfig(dsn.Reveal())
 	if err != nil {
 		return nil, &config.Error{Problems: []config.Problem{{
@@ -405,10 +406,12 @@ func openPool(ctx context.Context, dsn config.Secret) (*pgxpool.Pool, error) {
 			Reason: "is not a usable connection string: " + dsnscrub.Scrub(err, dsn.Reveal()).Error(),
 		}}}
 	}
+	sizing := sizePool(pc, dsn.Reveal(), stepConcurrency) // the engine's steps each need a connection: dbpool.go
 	pool, err := pgxpool.NewWithConfig(ctx, pc)
 	if err != nil {
 		return nil, fmt.Errorf("create database pool: %w", dsnscrub.Scrub(err, dsn.Reveal()))
 	}
+	logPool(log, sizing, stepConcurrency)
 	return pool, nil
 }
 

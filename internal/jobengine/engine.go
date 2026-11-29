@@ -31,6 +31,15 @@ const (
 	DefaultHaltedPoll = 5 * time.Second
 )
 
+// The concurrency of the engine's steps (Phase 8, chunk E1; PLATFORM_JOB_STEP_CONCURRENCY). DefaultStepConcurrency is the engine's OWN default (a zero Config field): one step at a time, as the engine ran
+// until Phase 8; the PLATFORM dial defaults to 4 (internal/config) and a test pins that the two are not confused. MaxStepConcurrency is the most the dial may say (internal/config pins its upper bound to this).
+// cancelLaneSlots is the size of the cancel lane: the steps of CANCELLING jobs run in a pool of their own, beside the general slots, so that a cancel never waits for a free general slot (concurrent engine only).
+const (
+	DefaultStepConcurrency = 1
+	MaxStepConcurrency     = 32
+	cancelLaneSlots        = 2
+)
+
 // Config is what the engine needs. A zero field means its default; a negative one is refused by New, except SettleEvery, where a negative value means "observe a running job at every tick"
 // (for the tests: a zero must not read as "never throttle" when the injected clock does not move).
 type Config struct {
@@ -62,6 +71,12 @@ type Config struct {
 	// HaltedPoll is the longest wait between two looks at a job that is waiting only because its module is halted by a switch (Phase 8 B1: halt.go). Zero means DefaultHaltedPoll; a negative value is refused. It
 	// only shortens the backoff of such a job (never more than the backoff would give), and not at all when the backoff is switched off.
 	HaltedPoll time.Duration
+	// StepConcurrency is how many job steps may run at once (Phase 8, chunk E1: one customer's big job must not stop everybody else's, and a cancel must not queue behind other jobs' work). Zero or 1 is the
+	// engine as it was: one step at a time, in the order the work came, no cancel lane. 2 to MaxStepConcurrency: up to that many steps at once in the general slots, and the steps of `cancelling` jobs in a lane
+	// of their own (cancelLaneSlots) that is started first in every pass; Run then no longer waits for the steps of a pass to end before it looks at the work again (a job whose step is still running is
+	// skipped, never stepped twice at once). Tick stays synchronous either way. A negative value or one above MaxStepConcurrency is refused. Every step already runs under the per-(user, module) money lock
+	// and is idempotent (internal/jobs), so two steps of two jobs of one user only take turns; the database pool must hold the steps (Docs/config-reference.md says how many connections that is).
+	StepConcurrency int
 }
 
 func (c Config) withDefaults() (Config, error) {
@@ -77,6 +92,9 @@ func (c Config) withDefaults() (Config, error) {
 		if n < 0 {
 			return Config{}, fmt.Errorf("jobengine: Config.%s must not be negative, got %d", name, n)
 		}
+	}
+	if c.StepConcurrency < 0 || c.StepConcurrency > MaxStepConcurrency {
+		return Config{}, fmt.Errorf("jobengine: Config.StepConcurrency must be between 0 (the default, %d) and %d, got %d", DefaultStepConcurrency, MaxStepConcurrency, c.StepConcurrency)
 	}
 	for m, d := range c.StaleAfter {
 		if d <= 0 {
@@ -114,6 +132,9 @@ func (c Config) withDefaults() (Config, error) {
 	}
 	if c.HaltedPoll == 0 {
 		c.HaltedPoll = DefaultHaltedPoll
+	}
+	if c.StepConcurrency == 0 {
+		c.StepConcurrency = DefaultStepConcurrency
 	}
 	return c.withSweepDefaults()
 }
@@ -204,9 +225,11 @@ type Stats struct {
 	Panics     int64 // steps that panicked (logged; the loop went on)
 	Refused    int64 // jobs failed because the module refused them for good
 	Halted     int64 // steps that handed a halted module no row (the panic switch or a kill switch, halt.go)
+	Skipped    int64 // jobs a pass found due and did not step because a step of the same job was running, or had ended after the pass read the work (the reading is older than the job; concurrent.go)
 }
 
-// Engine is the job engine. Tick is one pass; Run ticks until its context ends. It is safe for one goroutine to Tick at a time (two engines are two instances).
+// Engine is the job engine. Tick is one pass; Run ticks until its context ends. It is safe for one goroutine to Tick (or Run) at a time (two engines are two instances). With Config.StepConcurrency above 1 the
+// steps of a pass run on their own goroutines (concurrent.go); with 1 or 0 they run one after the other on the caller's.
 type Engine struct {
 	st   store
 	mods Modules
@@ -225,12 +248,20 @@ type Engine struct {
 	refusals map[string]time.Time // job id -> when the engine last flagged a refusal of a job whose rows the module holds (memory only)
 	holds    map[string]holdMemo  // job id -> what the module last said about holding the job's campaign, and when the engine told the store (memory only: it only spares a statement)
 
+	// the steps that are running (concurrent.go): inflight is the job ids whose step is running now; endedAt is, for a concurrent engine, the sequence number of the last step of each job that ended since the
+	// last pass began (see stepSeq). Both under mu. general and lane are the slots of the concurrent engine (a nil general is the sequential engine).
+	inflight map[string]struct{}
+	endedAt  map[string]uint64
+	general  chan struct{}
+	lane     chan struct{}
+	stepSeq  atomic.Uint64 // counts the steps that ended: a pass notes it before it reads the work, and does not step a job whose last step ended after that (the reading is older than the job's own)
+
 	// the two housekeeping steps of sweep.go: the pause limit and the content retention. New sets pl and ret from the job store; an engine built without them (the unit tests of the passes over jobs) skips both.
 	pl     pauseLimiter
 	ret    contentRetainer
 	sweeps sweepState
 
-	ticks, standby, steps, waits, conflicts, unexpected, panics, refused, haltedSteps atomic.Int64
+	ticks, standby, steps, waits, conflicts, unexpected, panics, refused, haltedSteps, skipped atomic.Int64
 
 	// what the admin console's health screen reads (Activity): written by Run and Tick, read by anyone, and nothing the engine decides by.
 	looping  atomic.Bool
@@ -285,13 +316,19 @@ func newEngine(st store, mods Modules, gate Gate, log *slog.Logger, now func() t
 	if now == nil {
 		now = time.Now
 	}
-	return &Engine{st: st, mods: mods, gate: gate, log: log, now: now, cfg: cfg, alerts: alerts.Nop, lastObs: map[string]observed{}, flagged: map[string]time.Time{}, refusals: map[string]time.Time{}, holds: map[string]holdMemo{}}, nil
+	e := &Engine{st: st, mods: mods, gate: gate, log: log, now: now, cfg: cfg, alerts: alerts.Nop, lastObs: map[string]observed{}, flagged: map[string]time.Time{}, refusals: map[string]time.Time{}, holds: map[string]holdMemo{},
+		inflight: map[string]struct{}{}, endedAt: map[string]uint64{}}
+	if cfg.StepConcurrency > 1 {
+		e.general = make(chan struct{}, cfg.StepConcurrency)
+		e.lane = make(chan struct{}, cancelLaneSlots)
+	}
+	return e, nil
 }
 
 // Stats returns the counters.
 func (e *Engine) Stats() Stats {
 	return Stats{Ticks: e.ticks.Load(), Standby: e.standby.Load(), Steps: e.steps.Load(), Waits: e.waits.Load(), Conflicts: e.conflicts.Load(),
-		Unexpected: e.unexpected.Load(), Panics: e.panics.Load(), Refused: e.refused.Load(), Halted: e.haltedSteps.Load()}
+		Unexpected: e.unexpected.Load(), Panics: e.panics.Load(), Refused: e.refused.Load(), Halted: e.haltedSteps.Load(), Skipped: e.skipped.Load()}
 }
 
 // Activity is what the engine lets the outside see of its rhythm, for the admin console's health screen: whether Run is going and when the last pass began. A standby instance's engine runs and ticks
@@ -312,13 +349,19 @@ func (e *Engine) Activity() Activity {
 	return a
 }
 
-// Run ticks until ctx ends, waiting Config.Tick between ticks, and returns nil. Nothing a tick does ends it.
+// Run ticks until ctx ends, waiting Config.Tick between ticks, and returns nil. Nothing a tick does ends it. With Config.StepConcurrency above 1 the loop is CONTINUOUS (concurrent.go): a pass starts the steps
+// and does not wait for them, so a long step never keeps the next pass from looking at the work, and Run returns only after every step it started has ended.
 func (e *Engine) Run(ctx context.Context) error {
 	e.looping.Store(true)
 	defer e.looping.Store(false)
-	e.log.InfoContext(ctx, "job engine started", "tick", e.cfg.Tick.String())
+	e.log.InfoContext(ctx, "job engine started", "tick", e.cfg.Tick.String(), "step_concurrency", e.cfg.StepConcurrency)
+	var steps sync.WaitGroup // the steps a continuous pass started and did not wait for
 	for ctx.Err() == nil {
-		e.Tick(ctx)
+		if e.general != nil {
+			e.passConcurrent(ctx, &steps, false)
+		} else {
+			e.Tick(ctx)
+		}
 		t := time.NewTimer(e.cfg.Tick)
 		select {
 		case <-ctx.Done():
@@ -326,13 +369,21 @@ func (e *Engine) Run(ctx context.Context) error {
 		case <-t.C:
 		}
 	}
+	steps.Wait() // a step never outlives Run: each one ends with ctx (it runs under it), and Run says it has stopped only when none is left
 	e.log.Info("job engine stopped")
 	return nil
 }
 
-// Tick is one pass: ask the gate (a standby does nothing else), read the work, and run each job's step in turn. A step that fails, times out or panics is logged and counted and the next job's
-// step runs; a context that ends stops the pass at once. After the jobs, the two housekeeping steps run when their cadence says so (sweep.go: the pause limit and the content retention).
+// Tick is one pass: ask the gate (a standby does nothing else), read the work, and run each job's step; a step that fails, times out or panics is logged and counted and the next job's step runs, and a context that
+// ends stops the pass at once. After the jobs, the two housekeeping steps run when their cadence says so (sweep.go: the pause limit and the content retention). Tick is SYNCHRONOUS: it returns when every step it
+// started has ended. With StepConcurrency 1 (the default of the engine) the steps run in turn, in the order the work came; above 1 they run on a pool of that many workers (the steps of cancelling jobs first and
+// in a lane of their own: concurrent.go), a job without a free worker waits for one, so every due job gets its step in the pass.
 func (e *Engine) Tick(ctx context.Context) {
+	if e.general != nil {
+		var steps sync.WaitGroup
+		e.passConcurrent(ctx, &steps, true)
+		return
+	}
 	e.lastTick.Store(e.now().UnixNano())
 	if !e.leads(ctx) {
 		e.standby.Add(1)
@@ -349,7 +400,7 @@ func (e *Engine) Tick(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		e.safely(ctx, j)
+		e.runClaimed(ctx, j)
 	}
 	e.sweep(ctx) // after the pass over the due jobs, never before it: the pause limit and the content retention (sweep.go)
 }

@@ -131,7 +131,7 @@ func newModuleRegistry(pool *pgxpool.Pool, cfg config.Config, a moduleAdapters, 
 	})
 }
 
-// engineConfig is the consumer of the job engine's dials: every PLATFORM_JOB_* dial but the switch (newJobEngine reads that one) and the concurrency (newModuleRegistry reads that one).
+// engineConfig is the consumer of the job engine's dials: every PLATFORM_JOB_* dial but the switch (newJobEngine reads that one) and the submit concurrency (newModuleRegistry reads that one).
 func engineConfig(cfg config.Config) jobengine.Config {
 	return jobengine.Config{
 		Tick:        cfg.JobTick,
@@ -141,12 +141,13 @@ func engineConfig(cfg config.Config) jobengine.Config {
 			jobs.ModuleSendManaged: cfg.JobStaleAfterM2,
 			jobs.ModuleSendBYO:     cfg.JobStaleAfterM3,
 		},
-		SubmitBatch:    cfg.JobSubmitBatch,
-		SubmitBatchFor: map[string]int{jobs.ModuleVerify: moduleOneBatch},
-		StepTimeout:    cfg.JobStepTimeout,
-		BackoffCap:     cfg.JobBackoffCap,
-		HaltedPoll:     cfg.SwitchReconcile, // PLATFORM_SWITCH_RECONCILE_SECONDS (Phase 8 B1): a job waiting on a halted module is looked at again within it (jobengine halt.go)
-		CancelTarget:   cfg.CancelTarget,    // PLATFORM_CANCEL_TARGET_SECONDS (Phase 8 A1): a job cancelling for longer is flagged and alerted (jobengine cancelslow.go)
+		SubmitBatch:     cfg.JobSubmitBatch,
+		SubmitBatchFor:  map[string]int{jobs.ModuleVerify: moduleOneBatch},
+		StepTimeout:     cfg.JobStepTimeout,
+		StepConcurrency: cfg.JobStepConcurrency, // PLATFORM_JOB_STEP_CONCURRENCY (Phase 8 E1): up to this many jobs' steps at once, a cancel lane beside them (jobengine concurrent.go); the pool is sized for it (dbpool.go)
+		BackoffCap:      cfg.JobBackoffCap,
+		HaltedPoll:      cfg.SwitchReconcile, // PLATFORM_SWITCH_RECONCILE_SECONDS (Phase 8 B1): a job waiting on a halted module is looked at again within it (jobengine halt.go)
+		CancelTarget:    cfg.CancelTarget,    // PLATFORM_CANCEL_TARGET_SECONDS (Phase 8 A1): a job cancelling for longer is flagged and alerted (jobengine cancelslow.go)
 		// the two housekeeping rules (internal/jobengine sweep.go): the pause limit (PLATFORM_JOB_PAUSE_MAX_DAYS) and the content retention (PLATFORM_CONTENT_RETENTION_DAYS)
 		PauseMax:       cfg.JobPauseMax,
 		RetentionAfter: cfg.ContentRetention,

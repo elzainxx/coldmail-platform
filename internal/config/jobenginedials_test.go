@@ -12,10 +12,10 @@ import (
 	"github.com/coldmail-platform/platform/internal/jobs"
 )
 
-// The nine dials of the job engine (Phase 4 B9; CLAUDE.md: "every dial is seeded with a consumer at the commit that seeds it"): PLATFORM_JOB_ENGINE_ENABLED, _TICK_MS, _SETTLE_INTERVAL_SEC,
-// _STALE_AFTER_MIN_M1, _M2 and _M3, _SUBMIT_BATCH, _SUBMIT_CONCURRENCY and _STEP_TIMEOUT_SEC. Load reads them into Config.JobEngineEnabled, JobTick, JobSettleInterval, JobStaleAfterM1/M2/M3,
-// JobSubmitBatch, JobSubmitConcurrency and JobStepTimeout; internal/app builds the engine and its registry from them (engineConfig, registryDeps) and internal/app's jobengine_test.go proves each
-// value arrives. What is proved HERE is what each variable may say, and that its default and bounds agree with what the consumer can take.
+// The dials of the job engine (Phase 4 B9; CLAUDE.md: "every dial is seeded with a consumer at the commit that seeds it"): PLATFORM_JOB_ENGINE_ENABLED, _TICK_MS, _SETTLE_INTERVAL_SEC,
+// _STALE_AFTER_MIN_M1, _M2 and _M3, _SUBMIT_BATCH, _SUBMIT_CONCURRENCY, _STEP_TIMEOUT_SEC, _BACKOFF_CAP_SEC and (Phase 8 E1) _STEP_CONCURRENCY. Load reads them into Config.JobEngineEnabled, JobTick,
+// JobSettleInterval, JobStaleAfterM1/M2/M3, JobSubmitBatch, JobSubmitConcurrency, JobStepTimeout, JobBackoffCap and JobStepConcurrency; internal/app builds the engine and its registry from them
+// (engineConfig, registryDeps) and internal/app's jobengine_test.go proves each value arrives. What is proved HERE is what each variable may say, and that its default and bounds agree with what the consumer can take.
 
 type engineDial struct {
 	name   string
@@ -36,12 +36,13 @@ func engineDials() []engineDial {
 		{config.VarJobSubmitConcurrency, "8", 1, 64, func(c config.Config) time.Duration { return time.Duration(c.JobSubmitConcurrency) }, 1},
 		{config.VarJobStepTimeoutSec, "120", 5, 3600, func(c config.Config) time.Duration { return c.JobStepTimeout }, time.Second},
 		{config.VarJobBackoffCapSec, "60", 1, 600, func(c config.Config) time.Duration { return c.JobBackoffCap }, time.Second},
+		{config.VarJobStepConcurrency, "4", 1, 32, func(c config.Config) time.Duration { return time.Duration(c.JobStepConcurrency) }, 1},
 	}
 }
 
 func TestJobEngineDials_DefaultsEdgesAndRefusalsAreAsDocumented(t *testing.T) {
-	if len(engineDials()) != 9 {
-		t.Fatalf("%d numeric engine dials, there are nine", len(engineDials()))
+	if len(engineDials()) != 10 {
+		t.Fatalf("%d numeric engine dials, there are ten", len(engineDials()))
 	}
 	for _, d := range engineDials() {
 		load := func(v *string) (config.Config, error) {
@@ -138,6 +139,15 @@ func TestJobEngineDials_TheDefaultsAreTheEnginesOwnAndTheBoundsWhatItCanTake(t *
 	if capDial.name != config.VarJobBackoffCapSec || time.Duration(capDial.hi)*time.Second != jobengine.MaxBackoffCap || jobengine.MaxBackoffCap != jobs.MaxPollBackoff {
 		t.Errorf("the backoff cap dial's highest value is %d seconds, the engine takes at most %s and the store %s", capDial.hi, jobengine.MaxBackoffCap, jobs.MaxPollBackoff)
 	}
+	// The step concurrency (Phase 8 E1): the dial's range is the engine's (a value the dial takes that the engine refuses would stop the process at start-up with a message that names no variable), and
+	// its default is NOT the engine's, on purpose: the dial runs four steps at once, a zero Config field is the old engine, one at a time. Pinned both ways so nobody "fixes" one to match the other.
+	stepDial := ds[9]
+	if stepDial.name != config.VarJobStepConcurrency || stepDial.hi != jobengine.MaxStepConcurrency || stepDial.lo != 1 {
+		t.Errorf("the step concurrency dial takes %d to %d, the engine takes 1 to %d", stepDial.lo, stepDial.hi, jobengine.MaxStepConcurrency)
+	}
+	if cfg.JobStepConcurrency != 4 || jobengine.DefaultStepConcurrency != 1 {
+		t.Errorf("the step concurrency dial defaults to %d (want 4) and the engine's own default is %d (want 1: a zero Config is the one-at-a-time engine)", cfg.JobStepConcurrency, jobengine.DefaultStepConcurrency)
+	}
 }
 
 // A dial the owner reads says what it does, what its range is and where it is consumed.
@@ -151,6 +161,7 @@ func engineDialDocMissing(name, doc string) []string {
 		config.VarJobStaleAfterMinM3:   {"module 3 job", "`stale` event", "never failed or expired for being slow", "1 to 10080", "jobengine.Config.StaleAfter"},
 		config.VarJobSubmitBatch:       {"module 2 or module 3", "Module 1 takes a job's whole list in one request", "1 to 5000", "jobengine.Config.SubmitBatch"},
 		config.VarJobSubmitConcurrency: {"in flight at once", "first row of a batch always goes alone", "1 to 64", "jobengine.RegistryDeps.SubmitConcurrency"},
+		config.VarJobStepConcurrency:   {"never stepped twice at once", "lane of their own of 2 slots", "`1` is the engine as it was before Phase 8", "plus 12", "1 to 32", "jobengine.Config.StepConcurrency"},
 		config.VarJobStepTimeoutSec:    {"ONE job", "PLATFORM_MODULE_TIMEOUT_MS", "5 to 3600", "jobengine.Config.StepTimeout"},
 		config.VarJobBackoffCapSec:     {"no progress", "doubles", "a quarter of the module's staleness limit", "refuses a wait of more than 600 seconds", "1 to 600", "jobengine.Config.BackoffCap"},
 	}[name]
@@ -187,7 +198,7 @@ func TestJobEngineDials_TheMeaningSaysWhatTheOwnerMustKnow(t *testing.T) {
 			t.Errorf("a Meaning without %q was reported as missing %q", first, m)
 		}
 	}
-	if seen != 10 {
-		t.Fatalf("found %d of the ten engine dials in Vars(): the check looked at the wrong thing", seen)
+	if seen != 11 {
+		t.Fatalf("found %d of the eleven engine dials in Vars(): the check looked at the wrong thing", seen)
 	}
 }

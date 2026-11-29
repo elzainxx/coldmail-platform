@@ -9,7 +9,7 @@ go|github.com/coldmail-platform/platform/internal/adapters/m2|23
 go|github.com/coldmail-platform/platform/internal/adapters/m3|53
 go|github.com/coldmail-platform/platform/internal/adapters/sendapi|78
 go|github.com/coldmail-platform/platform/internal/api|160
-go|github.com/coldmail-platform/platform/internal/app|110
+go|github.com/coldmail-platform/platform/internal/app|113
 go|github.com/coldmail-platform/platform/internal/auth|33
 go|github.com/coldmail-platform/platform/internal/auth/authtest|6
 go|github.com/coldmail-platform/platform/internal/charge|31
@@ -21,7 +21,7 @@ go|github.com/coldmail-platform/platform/internal/csvsafe|4
 go|github.com/coldmail-platform/platform/internal/entitlements|64
 go|github.com/coldmail-platform/platform/internal/faultpoint|1
 go|github.com/coldmail-platform/platform/internal/httpapi|30
-go|github.com/coldmail-platform/platform/internal/jobengine|134
+go|github.com/coldmail-platform/platform/internal/jobengine|155
 go|github.com/coldmail-platform/platform/internal/jobengine/jobenginetest|22
 go|github.com/coldmail-platform/platform/internal/jobs|142
 go|github.com/coldmail-platform/platform/internal/logging|18

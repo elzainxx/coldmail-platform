@@ -508,6 +508,20 @@ The container memory limits of the bundle add up to 3.3 GB (caddy 256 MB, platfo
 
 The limits that are set by configuration: one job holds at most `PLATFORM_JOB_MAX_ROWS` (100000) rows, the largest page of results is `PLATFORM_RESULTS_PAGE_MAX` (1000), a list is at most 64 MiB (the edge allows a body of 65 MiB for job creation), the engine looks at no more than a hundred due jobs per pass and hands module 2 and module 3 their rows in batches of `PLATFORM_JOB_SUBMIT_BATCH` (500).
 
+**How many jobs move at once, and the connections that costs.** The engine runs `PLATFORM_JOB_STEP_CONCURRENCY` job steps at once (4 by default, 1 to 32), each of a different job, so one customer's big job does not hold up everybody else's, and the steps of jobs that are `cancelling` run in a lane of their own of 2 slots that is started first, so a cancel does not wait for a free slot. `1` is the engine as it was before Phase 8, one step at a time. Every running step needs a database connection while it works, and the pool is the process's own (one per instance; only the leader runs steps). Counted from the code:
+
+| What holds a connection | Connections |
+|---|---|
+| the leader's session (taken once, kept while the instance leads) | 1 |
+| the engine's pass (read the work, housekeeping), one statement at a time | 1 |
+| the general steps (`PLATFORM_JOB_STEP_CONCURRENCY`; a step has one connection at a time and never takes a second while it holds one) | 4 by default |
+| the cancel lane | 2 |
+| the other loops of the leader (entitlements, switches, the watch) | about 3 |
+| the HTTP API (requests that reach the database at the same time) | about 5 |
+| **The pool wants** | **the steps plus 12: 16 by default** |
+
+A `PLATFORM_DATABASE_URL` that does not say `pool_max_conns` gets that (never fewer than 16, and the driver's own number when it is higher); the start-up log says `database pool` with the size. A string that does say `pool_max_conns` is left as written, and the log warns (`the database pool named by pool_max_conns in PLATFORM_DATABASE_URL is smaller than the job engine wants`) when it is below the table: the steps then wait for a connection (each step is still bounded by `PLATFORM_JOB_STEP_TIMEOUT_SEC`, and nothing deadlocks), which brings the old one-job-at-a-time delay back. Before you raise the dial, or set a smaller pool because the database server's own limit is tight (every module has a pool of its own on the same server: the `db_connections_near` alert in section 6 says when it is near), add the numbers up: steps plus 12 must fit the server's limit together with what the three modules hold. Two jobs of one customer for one module still take turns inside the database (the same lock every money change takes, bounded by `PLATFORM_MONEY_LOCK_TIMEOUT_MS`); jobs of different customers or modules do not wait for each other.
+
 **Measured on the runner (Phase 8 load test).** To be filled by the lead from the `load` scope's recorded numbers; empty cells mean not yet measured. The runner is a shared machine of a different size from your VPS: use these as relative numbers, not promises.
 
 | What | Size of the test | Measured | Where the evidence is |

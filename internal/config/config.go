@@ -96,6 +96,7 @@ const (
 	VarJobStaleAfterMinM3   = "PLATFORM_JOB_STALE_AFTER_MIN_M3"
 	VarJobSubmitBatch       = "PLATFORM_JOB_SUBMIT_BATCH"
 	VarJobSubmitConcurrency = "PLATFORM_JOB_SUBMIT_CONCURRENCY"
+	VarJobStepConcurrency   = "PLATFORM_JOB_STEP_CONCURRENCY"
 	VarJobStepTimeoutSec    = "PLATFORM_JOB_STEP_TIMEOUT_SEC"
 	VarJobBackoffCapSec     = "PLATFORM_JOB_BACKOFF_CAP_SEC"
 
@@ -183,6 +184,7 @@ const (
 	maxJobStaleMin       = 10080
 	maxJobSubmitBatch    = 5000
 	maxJobSubmitConc     = 64
+	maxJobStepConc       = 32 // jobengine.MaxStepConcurrency; pinned equal by a test (config cannot import the engine)
 	minJobStepTimeoutSec = 5
 	maxJobStepTimeoutSec = 3600
 	maxJobBackoffCapSec  = 600 // jobs.MaxPollBackoff, which the database keeps as its own wall (platform.jobs_engine_schedule); pinned equal by a test
@@ -340,6 +342,8 @@ func Vars() []Var {
 			Doc: fmt.Sprintf("How many rows one submit call of the engine offers module 2 or module 3 (one run call each; a module that takes fewer is asked for the rest at the next pass). Module 1 takes a job's whole list in one request and ignores this dial. Integer, 1 to %d. Consumed by `internal/app` (`jobengine.Config.SubmitBatch`).", maxJobSubmitBatch)},
 		{Name: VarJobSubmitConcurrency, Default: "8",
 			Doc: fmt.Sprintf("How many run calls to module 2 or module 3 one submit batch has in flight at once; the first row of a batch always goes alone, and the batch stops at the first answer that says the module is busy or cannot answer. Integer, 1 to %d. Consumed by `internal/app` (`jobengine.RegistryDeps.SubmitConcurrency`).", maxJobSubmitConc)},
+		{Name: VarJobStepConcurrency, Default: "4",
+			Doc: fmt.Sprintf("How many job steps the engine runs at once, each of a different job (a job is never stepped twice at once), so that one customer's big job does not hold up everybody else's: a pass starts a step for every due job that has a free slot and does not wait for the steps to end, and the next pass reads the work again. The steps of jobs that are `cancelling` run in a lane of their own of 2 slots, beside these, and are started first in every pass, so a cancel never waits for a free slot. `1` is the engine as it was before Phase 8: one step at a time, in order, no lane. Every running step needs a database connection: the pool of `PLATFORM_DATABASE_URL` must hold this many plus 12 (the default pool does: see \"The job engine's dials\"). Integer, 1 to %d. Consumed by `internal/app` (`jobengine.Config.StepConcurrency`).", maxJobStepConc)},
 		{Name: VarJobStepTimeoutSec, Default: "120",
 			Doc: fmt.Sprintf("The most seconds the engine spends on ONE job in one pass: a module that hangs costs a job this much, then the engine goes on to the next job and tries this one again at the next pass. Keep it above `PLATFORM_MODULE_TIMEOUT_MS` (module 1's bulk submit is given at least two minutes). Integer, %d to %d. Consumed by `internal/app` (`jobengine.Config.StepTimeout`).", minJobStepTimeoutSec, maxJobStepTimeoutSec)},
 		{Name: VarJobBackoffCapSec, Default: "60",
@@ -433,6 +437,7 @@ type Config struct {
 	JobStaleAfterM3      time.Duration // the same for module 3
 	JobSubmitBatch       int           // the rows one submit call offers module 2 or 3 (internal/app: jobengine.Config.SubmitBatch)
 	JobSubmitConcurrency int           // the run calls to module 2 or 3 in flight at once in one batch (internal/app: jobengine.RegistryDeps.SubmitConcurrency)
+	JobStepConcurrency   int           // the job steps the engine runs at once (internal/app: jobengine.Config.StepConcurrency, and the size of the database pool it needs)
 	JobStepTimeout       time.Duration // the bound of one job's step (internal/app: jobengine.Config.StepTimeout)
 	JobBackoffCap        time.Duration // the longest the engine leaves a job alone after a pass that made no progress on it (internal/app: jobengine.Config.BackoffCap)
 	CancelTarget         time.Duration // how long a job may stay cancelling before the engine flags it and raises the job_cancel_slow alert (internal/app: jobengine.Config.CancelTarget)
@@ -762,6 +767,10 @@ func Load(getenv func(string) string) (Config, error) {
 		case VarJobSubmitConcurrency:
 			if n, ok := intIn(v.Name, raw, 1, maxJobSubmitConc); ok {
 				c.JobSubmitConcurrency = n
+			}
+		case VarJobStepConcurrency:
+			if n, ok := intIn(v.Name, raw, 1, maxJobStepConc); ok {
+				c.JobStepConcurrency = n
 			}
 		case VarJobStepTimeoutSec:
 			if n, ok := intIn(v.Name, raw, minJobStepTimeoutSec, maxJobStepTimeoutSec); ok {
@@ -1116,6 +1125,7 @@ func (c Config) attrs() []slog.Attr {
 		slog.Duration("job_stale_after_m3", c.JobStaleAfterM3),
 		slog.Int("job_submit_batch", c.JobSubmitBatch),
 		slog.Int("job_submit_concurrency", c.JobSubmitConcurrency),
+		slog.Int("job_step_concurrency", c.JobStepConcurrency),
 		slog.Duration("job_step_timeout", c.JobStepTimeout),
 		slog.Duration("job_backoff_cap", c.JobBackoffCap),
 		slog.Duration("cancel_target", c.CancelTarget),
