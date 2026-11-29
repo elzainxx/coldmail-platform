@@ -339,6 +339,16 @@ func TestSwitchesHalt_AResumeIsRefusedAndAPauseACancelAreNot(t *testing.T) {
 		t.Fatalf("pausing a running job: %+v, %v", p, err)
 	}
 
+	// the jobs the halt must NOT stop are made BEFORE it (a confirm during a halt is refused: that is the other test): a running job to pause, a running job to cancel, a confirmed job to cancel
+	uP, jP, fpP := mk("m2")
+	e.confirm(uP, jP.ID, fpP)
+	jobWalkTo(t, e.admin, jP.ID, "running")
+	uK, jK, fpK := mk("m2")
+	e.confirm(uK, jK.ID, fpK)
+	jobWalkTo(t, e.admin, jK.ID, "running")
+	uF, jF, fpF := mk("m2")
+	e.confirm(uF, jF.ID, fpF)
+
 	h.set("m2", "kill_m2")
 	before := e.writes()
 	for _, c := range []struct{ what, user, job, from string }{{"a job paused before its start", uS, jS.ID, "scheduled"}, {"a job paused while running", uR, jR.ID, "running"}} {
@@ -358,23 +368,15 @@ func TestSwitchesHalt_AResumeIsRefusedAndAPauseACancelAreNot(t *testing.T) {
 	}
 
 	// what a halt never stops
-	uP, jP, fpP := mk("m2")
-	e.confirm(uP, jP.ID, fpP)
-	jobWalkTo(t, e.admin, jP.ID, "running")
 	if p, err := e.jobs.Pause(ctx, uP, jP.ID); err != nil || p.Status != "paused" {
 		t.Fatalf("a pause of a running job while halted: %+v, %v", p, err)
 	}
 	if c, err := e.jobs.Cancel(ctx, uR, jR.ID); err != nil || c.Status != "cancelling" {
 		t.Fatalf("the cancel of a paused-while-running job while halted: %+v, %v", c, err)
 	}
-	uK, jK, fpK := mk("m2")
-	e.confirm(uK, jK.ID, fpK)
-	jobWalkTo(t, e.admin, jK.ID, "running")
 	if c, err := e.jobs.Cancel(ctx, uK, jK.ID); err != nil || c.Status != "cancelling" {
 		t.Fatalf("the cancel of a running job while halted: %+v, %v", c, err)
 	}
-	uF, jF, fpF := mk("m2")
-	e.confirm(uF, jF.ID, fpF)
 	if c, err := e.jobs.Cancel(ctx, uF, jF.ID); err != nil || c.Status != "cancelled" {
 		t.Fatalf("the cancel of a confirmed job while halted: %+v, %v", c, err)
 	}

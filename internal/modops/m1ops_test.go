@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -638,9 +639,12 @@ func TestAdmin_M1IsConfiguredByTheAddressAndTheKeyAndTheHealthRowSaysSo(t *testi
 func TestFromConfig_EachModuleIsGivenItsOwnOperatorKeyAndNoOther(t *testing.T) {
 	const k2, k3 = "operator-key-of-module-two-canary-canary", "operator-key-of-module-three-canary-canary"
 	var seen2, seen3 []string
+	var mu sync.Mutex // the fake servers answer on their own goroutines: the slices are shared with the test (the first runner run's race detector said so)
 	other := func(seen *[]string) *httptest.Server {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
 			*seen = append(*seen, r.Header.Get("Authorization"))
+			mu.Unlock()
 			writeFake(w, 200, map[string]any{"items": []any{}, "next_cursor": nil})
 		}))
 		t.Cleanup(srv.Close)
@@ -672,6 +676,8 @@ func TestFromConfig_EachModuleIsGivenItsOwnOperatorKeyAndNoOther(t *testing.T) {
 			t.Fatalf("%s: %v", m, err)
 		}
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if len(seen2) != 1 || seen2[0] != "Bearer "+k2 || len(seen3) != 1 || seen3[0] != "Bearer "+k3 {
 		t.Errorf("module 2 was presented %v and module 3 %v, want only their own keys", seen2, seen3)
 	}

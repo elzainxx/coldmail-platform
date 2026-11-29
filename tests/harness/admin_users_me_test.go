@@ -3,6 +3,7 @@
 package harness
 
 import (
+	"fmt"
 	"testing"
 )
 
@@ -19,8 +20,9 @@ func TestAdminUsersMe_IsAdminIsTheActiveAdminRowOfThePrincipalAndNothingElse(t *
 
 	// nobody is an administrator yet: the flag is there for every user and is false
 	for name, user := range map[string]string{"A": A, "B": B} {
-		if m := me(user); m["is_admin"] != false || len(m) != 2 {
-			t.Fatalf("GET /v1/me as %s = %v, want is_admin false and nothing else but the address", name, m)
+		// Phase 8 added `halted` and `halted_modules` (the panic switch, B1): nothing is halted here; the members are exactly these four
+		if m := me(user); m["is_admin"] != false || m["halted"] != false || fmt.Sprint(m["halted_modules"]) != "[]" || len(m) != 4 {
+			t.Fatalf("GET /v1/me as %s = %v, want is_admin false, halted false, no halted modules and nothing else but the address", name, m)
 		}
 	}
 

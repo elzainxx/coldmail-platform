@@ -288,7 +288,7 @@ func downStepAfter(t *testing.T, c *pgx.Conn, v string) {
 	switch v {
 	case "0025":
 		// the two tables (and with them the four switches, the history, the triggers and the CHECKs), the two writers and the two trigger functions are gone; platform.admins, the audit log and everything of 0025 and below are untouched
-		requireRelations(t, c, relationsThrough("0000", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025"), when)
+		requireRelations(t, c, relationsThrough("0000", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024"), when)
 		switchObjects(t, c, false, when)
 		adminEnrolObjects(t, c, true, when)
 		impersonationObjects(t, c, true, when)
