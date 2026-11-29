@@ -35,11 +35,21 @@ const (
 	balancesPath = "/v1/balances"
 )
 
+// HaltView says which modules the platform's switches halt (Phase 8 B1). *switches.Store satisfies it; it never errors (a switch that cannot be read counts as engaged). The user is told only WHETHER and WHICH
+// module: never a reason, never who threw the switch.
+type HaltView interface {
+	HaltedModules() []string
+}
+
 // meView is the answer of GET /v1/me. Members are only ever added.
 type meView struct {
 	Email string `json:"email"`
 	// IsAdmin is true only for the platform user that has an active row in platform.admins (Phase 7), false for everyone else. It is read for the principal alone.
 	IsAdmin bool `json:"is_admin"`
+	// Halted is true when at least one module is halted by the panic switch or a kill switch (Phase 8 B1): new work is paused, so the app shows a banner and offers no Start. HaltedModules says which ("m1", "m2",
+	// "m3"; all three while the panic is engaged; empty, never null, when none is). Nothing else of a switch is said to a user.
+	Halted        bool     `json:"halted"`
+	HaltedModules []string `json:"halted_modules"`
 }
 
 func (a *API) me(w http.ResponseWriter, r *http.Request, p principal) {
@@ -64,7 +74,11 @@ func (a *API) me(w http.ResponseWriter, r *http.Request, p principal) {
 		a.fail(w, r, err)
 		return
 	}
-	a.writeJSON(w, r, http.StatusOK, meView{Email: email, IsAdmin: isAdmin})
+	halted := []string{}
+	if a.halted != nil {
+		halted = append(halted, a.halted.HaltedModules()...)
+	}
+	a.writeJSON(w, r, http.StatusOK, meView{Email: email, IsAdmin: isAdmin, Halted: len(halted) > 0, HaltedModules: halted})
 }
 
 // The states module 3 is reported in. They are the platform's own words for what it last SAW module 3 hold the user in (platform.m3_sync.observed): "unknown" is what it says before it has seen

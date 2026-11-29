@@ -16,6 +16,9 @@
 # secret: the `jobs` scope confirms no send job), so the two secrets of this scope are never one value. The public address is a fixed documentation name (.test, RFC 2606): no request is ever made to it, it
 # only appears in the links of the messages (an anchor, so that the instances and the scenario program cannot be given two).
 #
+# THE PANIC SWITCH (Phase 8 chunk B1, stage SJ-P of send-stage.sh): the platform halts module 2 and module 3 through their operator APIs (their config dial dispatch_mode), so both instances are also given module 2's OPERATOR key
+# (PLATFORM_M2_ADMIN_TOKEN, the same H_M2_ADMIN_KEY the scenario program holds as SENDJOBS_M2_ADMIN_KEY; module 3's operator token is the jobs overlay's) and, from the jobs overlay, the two-second reconcile of the switches.
+#
 # Keep jobs-b in step with jobs-a. NO port is published here (the exposure check lists the services; docker inspect is the second instrument).
 
 x-sj-public-base: &sj-public-base "https://platform.example.test"
@@ -24,6 +27,7 @@ services:
   jobs-a:
     environment:
       PLATFORM_M2_URL: http://m2:8080
+      PLATFORM_M2_ADMIN_TOKEN: ${H_M2_ADMIN_KEY:?}
       PLATFORM_M2_SERVICE_TOKEN: ${H_M2_TOKEN:?}
       PLATFORM_M3_SERVICE_TOKEN: ${H_M3_TOKEN:?}
       PLATFORM_JOB_STALE_AFTER_MIN_M2: "1"
@@ -34,6 +38,7 @@ services:
   jobs-b:
     environment:
       PLATFORM_M2_URL: http://m2:8080
+      PLATFORM_M2_ADMIN_TOKEN: ${H_M2_ADMIN_KEY:?}
       PLATFORM_M2_SERVICE_TOKEN: ${H_M2_TOKEN:?}
       PLATFORM_M3_SERVICE_TOKEN: ${H_M3_TOKEN:?}
       PLATFORM_JOB_STALE_AFTER_MIN_M2: "1"

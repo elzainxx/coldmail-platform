@@ -328,6 +328,136 @@ verdict "sj_secret_leak: the unsubscribe secret in the instance's log is red, na
 out="$(leak_run 'engine' 'control up' 'verify ok' "" "" nounsub)"; rc=$?
 verdict "sj_secret_leak: a scan that does not know the unsubscribe secret (sj_mint did not run) is red" 1 "the senders' unsubscribe secret is not known to the leak scan" "$out" "$rc"
 
+# ── sj_p_summary (SJ-P, Phase 8 B1): every assertion of every round of every sender once, and nothing else ──
+STG="$HERE/send-stage.sh"; COMPOSE="$HARNESS/docker-compose.sendjobs.yml"   # the consistency section below names them again
+pnames() { ( SJ_MODS="${1:-m2 m3}"; . "$HERE/stage.sh" >/dev/null 2>&1; . "$HERE/send-stage.sh" >/dev/null 2>&1; SJ_MODS="${1:-m2 m3}"; sj_p_expected ); }
+np2="$(pnames "m2 m3" | wc -l | tr -d ' ')"; np1="$(pnames m2 | wc -l | tr -d ' ')"
+[ "$np1" -ge 20 ] && [ "$np2" = $((2 * np1)) ] || { echo "selftest: RED — send-stage.sh expects $np1 SJ-P assertions for one sender and $np2 for two: three rounds of seven and six more each"; exit 1; }
+psum() { # <mods> [mode: all (default) | none | missing:<m>:<round>:<name> | twice:<m>:<round>:<name> | extra]
+  ( set -u; W="$T/sp"; rm -rf "$W"; mkdir -p "$W"; WORK="$W"; export WORK; src; SJ_MODS="$1"
+    local m r p mode="${2:-all}"
+    case "$mode" in
+      none) ;;
+      *) : > "$W/sj-p.log"
+         while read -r m r p; do
+           case "$mode" in missing:*) [ "$m:$r:$p" != "${mode#missing:}" ] || continue;; esac
+           echo "SJ P OK $m $r $p" >> "$W/sj-p.log"
+           case "$mode" in twice:*) [ "$m:$r:$p" != "${mode#twice:}" ] || echo "SJ P OK $m $r $p" >> "$W/sj-p.log";; esac
+         done < <(sj_p_expected)
+         [ "$mode" != extra ] || echo "SJ P OK m2 panic an_assertion_nobody_listed" >> "$W/sj-p.log";;
+    esac
+    sj_p_summary ) 2>&1
+}
+out="$(psum "m2 m3")"; rc=$?
+verdict "sj_p_summary: two senders, every assertion of every round once" 0 "SJ-P: $np2 of $np2 assertions held" "$out" "$rc"
+out="$(psum m3)"; rc=$?
+verdict "sj_p_summary: one sender (sendjobs-m3)" 0 "SJ-P: $np1 of $np1 assertions held" "$out" "$rc"
+out="$(psum m2 none)"; rc=$?
+verdict "sj_p_summary: SJ-P never ran (no log)" 1 "no SJ-P line was kept" "$out" "$rc"
+i=0
+for pr in $(pnames m2 | tr ' ' ':'); do
+  i=$((i+1))
+  out="$(psum m2 "missing:$pr")"; rc=$?
+  verdict "sj_p_summary: 'SJ P OK $(printf '%s' "$pr" | tr ':' ' ')' is missing" 1 "SJ-P printed 'SJ P OK $(printf '%s' "$pr" | tr ':' ' ')' 0 time(s)" "$out" "$rc"
+done
+pr="$(pnames m3 | head -1 | tr ' ' ':')"
+out="$(psum m3 "missing:$pr")"; rc=$?
+verdict "sj_p_summary: a line of module 3's list is missing too (the list is per sender)" 1 "SJ-P printed 'SJ P OK $(printf '%s' "$pr" | tr ':' ' ')' 0 time(s)" "$out" "$rc"
+out="$(psum "m2 m3" "twice:$(pnames m2 | head -1 | tr ' ' ':')")"; rc=$?
+verdict "sj_p_summary: a line printed twice" 1 "2 time(s)" "$out" "$rc"
+out="$(psum m2 extra)"; rc=$?
+verdict "sj_p_summary: a line the stage does not know" 1 "SJ-P printed $((np1 + 1)) 'SJ P OK' line(s), want exactly $np1" "$out" "$rc"
+
+# ── sj_panic and its rounds (SJ-P), against stand-ins for the scenario program, the instance and the sink ──
+cat > "$T/p-env.sh" <<'EOF'
+# stand-ins for what sj_panic calls: the scenario program (jobs_scn: it prints the facts the stage reads and records every call), the instance, the end of a job. A scenario command whose arguments contain P_FAIL_AT fails
+# (exit 1) with the reason "stand-in failure"; the control's hold (--seconds 10) fails for ITS reason, as the real instrument does on a module that is working.
+JOBS_API_A="http://jobs-a:8080"
+: > "$WORK/p-trace.log"; : > "$WORK/p-scn.log"
+sj_up() { echo "up $1 [${2:-}]" >> "$WORK/p-trace.log"; }
+jobs_cid() { echo "cid-$1"; }
+jobs_wait_terminal() { echo "terminal $1" >> "$WORK/p-trace.log"; }
+sleep() { echo "sleep $*" >> "$WORK/p-trace.log"; }
+docker() { echo "docker $*" >> "$WORK/p-trace.log"; }
+DC() { echo "DC $*" >> "$WORK/p-trace.log"; return 0; }
+N=0
+jobs_scn() {
+  echo "$*" >> "$WORK/p-scn.log"
+  JOBS_RC=0; JOBS_ERR=""; JOBS_OUT=""
+  case "$*" in *"${P_FAIL_AT:-@@never@@}"*) JOBS_RC=1; JOBS_ERR="stand-in failure"; return 1;; esac
+  local n
+  case "$1" in
+    admin-new) JOBS_OUT='{"fact":"admin","admin":"aaaaaaaa-0000-4000-8000-000000000001","session":"bbbbbbbb-0000-4000-8000-000000000002","name":"x"}';;
+    setup) N=$((N + 1)); JOBS_OUT="{\"fact\":\"created\",\"job\":\"00000000-0000-4000-8000-0000000000$(printf '%02d' "$N")\",\"pending\":${P_PENDING:-21}}"$'\n''{"fact":"confirm","outcome":"ok","status":"confirmed"}';;
+    switch-wait) JOBS_OUT="{\"fact\":\"switch_waited\",\"module\":\"m2\",\"seconds\":${P_SECS:-3.2},\"desired\":\"accept_and_defer\",\"observed\":\"accept_and_defer\"}";;
+    module-dial) JOBS_OUT='{"fact":"module_dial","module":"m2","dial":"dispatch_mode","value":"accept_and_defer","seconds":1.5}';;
+    halt-quiet) JOBS_OUT='{"fact":"halt_quiet","module":"m2","seconds":12.1,"still_for_s":10,"fields":"status=running sink_msgs=4"}';;
+    halt-grow) JOBS_OUT='{"fact":"halt_grew","field":"sink_msgs","from":3,"to":5,"seconds":6.2}';;
+    halt-hold)
+      case "$*" in
+        *"--seconds 10 "*) JOBS_RC=1; JOBS_ERR="FAIL halt_holds: 3.0 s into the window the counters are no longer what they were at its start"; return 1;;
+      esac
+      JOBS_OUT='{"fact":"hold","module":"m2","seconds":30.1,"polls":16,"unchanged":true,"fields":"status=running sink_msgs=4"}';;
+    verify)
+      JOBS_OUT="$(for n in "${SJ_VERIFY_OKS[@]}"; do echo "OK $n"; done; echo '{"fact":"rendered","job":"j","compared":7,"distinct":7,"stored":9,"expected":9,"messages":7}'; echo '{"fact":"verify","status":"succeeded","pending":21,"sent":19,"bounced":2,"cancelled":0,"failed_items":0,"charge_rows":21,"sink_messages":19}')";;
+  esac
+  return 0
+}
+EOF
+prun() { # <module> -> the output of sj_panic and its summary over the stand-ins, then the traces
+  ( set -u; W="$T/pr"; rm -rf "$W"; mkdir -p "$W"; WORK="$W"; export WORK; src; SJ_MODS="$1"; . "$T/p-env.sh"
+    ( sj_panic "$1"; echo "RC-OF-P: $?"; sj_p_summary ) 2>&1
+    echo "TRACE: $(tr '\n' '|' < "$W/p-trace.log")"
+    echo "SWITCHES: $(sed -n 's/^switch .*--name \([a-z_0-9]*\) --action \([a-z]*\).*/\1 \2/p' "$W/p-scn.log" | tr '\n' '|')"
+    echo "PLOG: $(grep -c '^SJ P OK ' "$W/sj-p.log") lines" ) 2>&1
+}
+out="$(prun m2)"; rc=$?
+verdict "sj_panic m2: with everything answering it ends green" 0 "RC-OF-P: 0" "$out" "$rc"
+verdict "sj_panic m2: ... every assertion of every round once, and the summary agrees" 0 "SJ-P: $np1 of $np1 assertions held" "$out" "$rc"
+verdict "sj_panic m2: ... one instance (jobs-b is stopped), re-created without a fault before the first round" 0 "DC stop -t 10 jobs-b|up jobs-a []|" "$out" "$rc"
+verdict "sj_panic m2: ... the switches are thrown in the order of the three rounds: the panic (and its repeat), the control's kill switch of module 3, module 2's own kill switch, the panic with the restart" 0 "SWITCHES: panic engage|panic engage|panic release|panic release|kill_m3 engage|kill_m3 release|kill_m2 engage|kill_m2 release|panic engage|panic release|" "$out" "$rc"
+pscn="$T/pr/p-scn.log"
+verdict "sj_panic m2: ... every switch is thrown through the scenario program's admin command as the administrator its admin-new made (once: one administrator for the scope)" 0 "all-as-the-admin" "$([ "$(grep -c '^admin-new' "$pscn")" = 1 ] && [ "$(grep -c '^switch ' "$pscn")" = 10 ] && [ "$(grep '^switch ' "$pscn" | grep -c -- '--api http://jobs-a:8080 --admin aaaaaaaa-0000-4000-8000-000000000001 --session bbbbbbbb-0000-4000-8000-000000000002 ')" = 10 ] && echo all-as-the-admin || echo WRONG)" 0
+verdict "sj_panic m2: ... the first engage of each round waits for the job's own results (the switch lands in the middle of the job); the repeats do not" 0 "three-when" "$([ "$(grep '^switch ' "$pscn" | grep -c -- '--action engage .*--when-job')" = 3 ] && [ "$(grep '^switch ' "$pscn" | grep -- '--expect-status 409' | grep -c -- '--when-job')" = 0 ] && [ "$(grep -c -- '--expect-status 409 --expect-code conflict' "$pscn")" = 2 ] && echo three-when || echo WRONG)" 0
+verdict "sj_panic m2: ... the sender's list is the panic list (24 lines held 3 s a message at the sink, two bounces, a blank text template) and three jobs are made" 0 "three-jobs" "$([ "$(grep -c -- 'setup --api http://jobs-a:8080 --module m2 --rows 24 --bad 2 --dup 1 --bounce 2 --hold-ms 3000 --tag panic-' "$pscn")" = 3 ] && echo three-jobs || echo WRONG)" 0
+verdict "sj_panic m2: ... the module's own dial is read at the module (halting after each engage, serving after each release)" 0 "own-dial" "$([ "$(grep -c -- 'module-dial --module m2 --expect accept_and_defer' "$pscn")" -ge 4 ] && [ "$(grep -c -- 'module-dial --module m2 --expect serving' "$pscn")" = 3 ] && echo own-dial || echo WRONG)" 0
+verdict "sj_panic m2: ... the window is held three times for 30 s, the instrument's control once for 10 s on a module that is working" 0 "windows" "$([ "$(grep -c -- 'halt-hold .*--seconds 30 ' "$pscn")" = 3 ] && [ "$(grep -c -- 'halt-hold .*--seconds 10 ' "$pscn")" = 1 ] && echo windows || echo WRONG)" 0
+verdict "sj_panic m2: ... the control's hold runs while ONLY the other module's kill switch is engaged (it is engaged before it and released after it)" 0 "control-bracketed" "$(a="$(grep -n 'name kill_m3 --action engage' "$pscn" | cut -d: -f1)"; b="$(grep -n -- '--seconds 10 ' "$pscn" | cut -d: -f1)"; c="$(grep -n 'name kill_m3 --action release' "$pscn" | cut -d: -f1)"; [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && echo control-bracketed || echo "$a $b $c")" 0
+verdict "sj_panic m2: ... the restart round SIGKILLs the instance and re-creates it, with the switch engaged" 0 "docker kill -s KILL cid-jobs-a|up jobs-a []|" "$out" "$rc"
+verdict "sj_panic m2: ... a dial is changed BY HAND once (set to serving) and the platform is given 40 s to put it back" 0 "one-hand-edit" "$([ "$(grep -c -- 'module-dial --module m2 --set serving' "$pscn")" = 1 ] && grep -q -- 'module-dial --module m2 --expect accept_and_defer --wait 40' "$pscn" && echo one-hand-edit || echo WRONG)" 0
+verdict "sj_panic m2: ... the in-flight send is waited out and the platform's report compared with the module's (results = the module's terminal items) before every window" 0 "quiet-compares" "$([ "$(grep -c -- 'halt-quiet .*results_module=@module_terminal' "$pscn")" = 4 ] && echo quiet-compares || echo WRONG)" 0
+verdict "sj_panic m2: ... each job is waited for and verified by the senders' invariants (three), kept out of the matrix's counts (no run is counted, no OK line is kept in sj-ok.log)" 0 "three-verifies" "$([ "$(grep -c '^terminal ' "$T/pr/p-trace.log")" = 3 ] && [ "$(grep -c -- 'verify --job [0-9a-f-]* --path normal' "$pscn")" = 3 ] && [ ! -s "$T/pr/sj-ok.log" ] && echo three-verifies || echo WRONG)" 0
+out="$(prun m3)"; rc=$?
+verdict "sj_panic m3: with everything answering it ends green" 0 "RC-OF-P: 0" "$out" "$rc"
+verdict "sj_panic m3: ... the control is module 2's kill switch" 0 "SWITCHES: panic engage|panic engage|panic release|panic release|kill_m2 engage|kill_m2 release|kill_m3 engage|kill_m3 release|panic engage|panic release|" "$out" "$rc"
+verdict "sj_panic m3: ... module 3's own dial is the one read at the module" 0 "module-dial --module m3 --expect accept_and_defer" "$(cat "$T/pr/p-scn.log")" 0
+for at in "switch-wait" "module-dial --module m2 --expect accept_and_defer" "halt-quiet" "halt-state" "halt-hold" "halt-grow" "verify"; do
+  out="$(P_FAIL_AT="$at" prun m2)"; rc=$?
+  verdict "sj_panic: a scenario command that fails ($at) stops the stage with its reason" 0 "the scenario program exited 1: stand-in failure" "$out" "$rc" "RC-OF-P: 0"
+done
+out="$(P_FAIL_AT="--seconds 30" prun m2)"; rc=$?
+verdict "sj_panic: a window in which the sink, the module or the platform moved is red, naming it, and no release follows" 0 "SJ-P m2 panic: the sink, the module or the platform moved while the switch was engaged" "$out" "$rc" "SJ P OK m2 panic release_puts_the_module_back"
+verdict "sj_panic: ... (no release of any switch was made after the failed window)" 0 "SWITCHES: panic engage|panic engage|" "$out" "$rc" "panic release"
+out="$(P_SECS=45 prun m2)"; rc=$?
+verdict "sj_panic: a module that needs more than 30 s to converge on the halt is red" 0 "took 45 s to converge on the halt" "$out" "$rc" "RC-OF-P: 0"
+out="$(P_FAIL_AT="--seconds 10" prun m2)"; rc=$?
+verdict "sj_panic: the control's hold that does NOT fail (the instrument cannot go red on a module that is working) is red" 0 "stand-in failure" "$out" "$rc" "RC-OF-P: 0"
+out="$(P_PENDING=20 prun m2)"; rc=$?
+verdict "sj_panic: a job with another number of pending rows than the list says is red" 0 "the job has 20 pending rows, want 21" "$out" "$rc" "RC-OF-P: 0"
+# the lists and the text of the stage
+psrc="$( . "$HERE/stage.sh" >/dev/null 2>&1; . "$HERE/send-stage.sh" >/dev/null 2>&1; declare -f sj_p_round )"
+pn="$(pnames m2 | awk '{print $3}' | sort -u)"
+miss=""; for p in $( . "$HERE/stage.sh" >/dev/null 2>&1; . "$HERE/send-stage.sh" >/dev/null 2>&1; printf '%s\n' "${SJ_P_COMMON[@]}" ); do printf '%s\n' "$psrc" | grep -qE "sj_p_ok \"[\$]m\" \"?[\$]?round\"? $p( |;|$)" || miss="$miss $p"; done
+for e in $( . "$HERE/stage.sh" >/dev/null 2>&1; . "$HERE/send-stage.sh" >/dev/null 2>&1; printf '%s\n' "${SJ_P_EXTRA[@]}" ); do printf '%s\n' "$psrc" | grep -qE "sj_p_ok \"[\$]m\" [^ ]+ ${e#*:}( |;|$)" || miss="$miss ${e#*:}"; done
+verdict "consistency: every assertion of SJ-P's lists is printed by a call of sj_p_ok in sj_p_round (a name added to the list and never printed is red)" 0 "all-printed" "$([ -z "$miss" ] && echo all-printed || echo "never printed:$miss")" 0
+pcalls="$(printf '%s\n' "$psrc" | grep -oE 'sj_p_ok "\$m" [^ ]+ [a-z0-9_]+' | awk '{print $4}' | sort -u)"
+verdict "consistency: sj_p_round prints no assertion the lists do not name" 0 "same-names" "$([ -n "$pcalls" ] && [ "$pcalls" = "$pn" ] && echo same-names || printf 'printed: %s\nlisted: %s' "$(printf '%s' "$pcalls" | tr '\n' ' ')" "$(printf '%s' "$pn" | tr '\n' ' ')")" 0
+verdict "consistency: SJ-P throws the switches only through the scenario program's admin route (jobs_sw) and writes no SQL of its own" 0 "api-only" "$(printf '%s\n' "$psrc" | grep -qiE 'psql|INSERT INTO|UPDATE platform|platform\.switch' && echo SQL || echo api-only)" 0
+verdict "consistency: SJ-P's window is at least 20 s by default, is the number the hold is given, and the sink holds a message for longer than the platform's reconcile (2 s)" 0 "window" "$(w="$( . "$HERE/stage.sh" >/dev/null 2>&1; . "$STG" >/dev/null 2>&1; echo "$SJ_P_WINDOW" )"; h="$( . "$HERE/stage.sh" >/dev/null 2>&1; . "$STG" >/dev/null 2>&1; echo "$SJ_P_HOLD_MS" )"; [ "$w" -ge 20 ] && [ "$h" -ge 2000 ] && printf '%s\n' "$psrc" | grep -q -- 'halt-hold --job "\$job" --seconds "\$SJ_P_WINDOW"' && echo window || echo "$w $h")" 0
+verdict "consistency: the senders' overlay gives both instances module 2's OPERATOR key (the platform halts module 2 through its admin API) and the scenario program the same key under its own name" 0 "operator-wired" "$([ "$(grep -c 'PLATFORM_M2_ADMIN_TOKEN: ${H_M2_ADMIN_KEY:?}' "$COMPOSE")" = 2 ] && [ "$(grep -c '^      SENDJOBS_M2_ADMIN_KEY: ${H_M2_ADMIN_KEY:?}' "$COMPOSE")" = 1 ] && grep -q 'PLATFORM_M3_ADMIN_TOKEN: ${H_M3_ADMIN_KEY:?}' "$HERE/../docker-compose.jobs.yml" && grep -q 'PLATFORM_SWITCH_RECONCILE_SECONDS: "2"' "$HERE/../docker-compose.jobs.yml" && echo operator-wired || echo WRONG)" 0
+verdict "consistency: SJ-P runs after the outage of each sender and its summary after the matrix's own, in sj_run (its log is emptied at the start of the run)" 0 "ordered" "$(sed -n '/^sj_run() {/,/^}/p' "$STG" | grep -q ': > "\$WORK/sj-p.log"' && sed -n '/^sj_run() {/,/^}/p' "$STG" | grep -oE '^ +sj_[a-z_0-9]+' | tr -d ' ' | tr '\n' ' ' | grep -q 'sj_infra sj_control sj_kills sj_outage sj_panic sj_summary sj_p_summary sj_secret_leak sj_exposure' && echo ordered || echo WRONG)" 0
+verdict "consistency: SJ-P's verifies are not counted by the matrix (SJ_RUNS_PER_MODULE stays the control, seven kills and the outage)" 0 "not-counted" "$([ "$(sed -n '/^sj_p_verify() {/,/^}/p' "$STG" | grep -c 'SJ_VERIFIED')" = 0 ] && [ "$(sed -n '/^sj_p_verify() {/,/^}/p' "$STG" | grep -c 'sj-ok.log')" = 0 ] && echo not-counted || echo WRONG)" 0
+
 # ── sj_not_checked ──
 out="$( WORK="$T"; src; sj_not_checked )"; rc=$?
 verdict "sj_not_checked: says the leader kill is not repeated for the senders" 0 "the TWO-INSTANCE leader kill is NOT repeated for the senders" "$out" "$rc"
@@ -335,7 +465,7 @@ verdict "sj_not_checked: ends with one grep-able line" 0 "line-ok" "$(printf '%s
 
 # ── the wiring of the stage: its text is read (it needs Docker to run) ──
 wire="$( WORK="$T"; src; declare -f sj_run sj_scope_run sj_outage sj_control )"
-verdict "sj_run: per sender the control, the kills and the outage, then the summary, the leak scan and the exposure check" 0 "line-ok" "$(printf '%s\n' "$wire" | sed -n '/^sj_run ()/,/^}/p' | grep -oE '^ +(sj_[a-z_0-9]+)' | tr -d ' ' | tr '\n' ' ' | grep -q 'sj_infra sj_control sj_kills sj_outage sj_summary sj_secret_leak sj_exposure' && echo line-ok || echo WRONG-ORDER)" 0
+verdict "sj_run: per sender the control, the kills and the outage, then the summary, the leak scan and the exposure check" 0 "line-ok" "$(printf '%s\n' "$wire" | sed -n '/^sj_run ()/,/^}/p' | grep -oE '^ +(sj_[a-z_0-9]+)' | tr -d ' ' | tr '\n' ' ' | grep -q 'sj_infra sj_control sj_kills sj_outage sj_panic sj_summary sj_p_summary sj_secret_leak sj_exposure' && echo line-ok || echo WRONG-ORDER)" 0
 verdict "sj_scope_run: calls sj_run and ends the run" 0 "exit 0" "$(printf '%s\n' "$wire" | sed -n '/^sj_scope_run ()/,/^}/p')" 0
 verdict "sj_outage: the module is proven gone, a stale event awaited, the module started, the job verified, the control read" 0 "line-ok" "$(o="$(printf '%s\n' "$wire" | sed -n '/^sj_outage ()/,/^}/p')"; for w in 'sj_gone' 'events_stale' 'm2w_outage_worker' 'sj_m3_workers' 'sj_verify "SJ-O $m" "$JOB" normal' 'SJ_CONTROL_JOB'; do printf '%s' "$o" | grep -qF -- "$w" || { echo "missing $w"; exit 0; }; done; echo line-ok)" 0
 verdict "sj_control: the control is verified and its job kept for the outage's pairing" 0 'SJ_CONTROL_JOB="$JOB"' "$wire" 0
@@ -359,7 +489,7 @@ verdict "consistency: the overlay publishes no port" 0 "none" "$(grep -qE '^[[:s
 verdict "consistency: the overlay builds nothing and pulls nothing (it only adds environment to services of the other files)" 0 "none" "$(grep -qE '^[[:space:]]*(image|build):' "$COMPOSE" && echo "an image or a build" || echo none)" 0
 verdict "consistency: the overlay touches exactly jobs-a, jobs-b and jobscenario" 0 "three" "$([ "$(grep -E '^  [a-z0-9-]+:$' "$COMPOSE" | tr -d ' :' | tr '\n' ' ')" = "jobs-a jobs-b jobscenario " ] && echo three || grep -E '^  [a-z0-9-]+:$' "$COMPOSE" | tr '\n' ' ')" 0
 blk() { awk -v s="  $1:" '$0==s {p=1; next} p && /^  [a-z0-9]/ {p=0} p' "$COMPOSE" | grep -E '^      [A-Z]'; }
-verdict "consistency: both instances get the same senders' lines (module 2's URL and token, module 3's token, the two staleness limits at one minute, the unsubscribe secret and address)" 0 "same" "$([ -n "$(blk jobs-a)" ] && [ "$(blk jobs-a)" = "$(blk jobs-b)" ] && [ "$(blk jobs-a | wc -l | tr -d ' ')" = 7 ] && blk jobs-a | grep -q 'PLATFORM_JOB_STALE_AFTER_MIN_M2: "1"' && blk jobs-a | grep -q 'PLATFORM_JOB_STALE_AFTER_MIN_M3: "1"' && blk jobs-a | grep -q 'PLATFORM_M2_SERVICE_TOKEN: ${H_M2_TOKEN:?}' && echo same || echo DIFFERENT)" 0
+verdict "consistency: both instances get the same senders' lines (module 2's URL and token, module 3's token, the two staleness limits at one minute, the unsubscribe secret and address)" 0 "same" "$([ -n "$(blk jobs-a)" ] && [ "$(blk jobs-a)" = "$(blk jobs-b)" ] && [ "$(blk jobs-a | wc -l | tr -d ' ')" = 8 ] && blk jobs-a | grep -q 'PLATFORM_M2_ADMIN_TOKEN: ${H_M2_ADMIN_KEY:?}' && blk jobs-a | grep -q 'PLATFORM_JOB_STALE_AFTER_MIN_M2: "1"' && blk jobs-a | grep -q 'PLATFORM_JOB_STALE_AFTER_MIN_M3: "1"' && blk jobs-a | grep -q 'PLATFORM_M2_SERVICE_TOKEN: ${H_M2_TOKEN:?}' && echo same || echo DIFFERENT)" 0
 missing=""; nvars=0
 for v in $(grep -ohE '"SENDJOBS_[A-Z0-9_]+"' "$HERE"/../jobscenario/*.go | tr -d '"' | sort -u); do
   nvars=$((nvars+1)); blk jobscenario | grep -q "^      $v:" || missing="$missing $v"

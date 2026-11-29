@@ -3,6 +3,7 @@ package modops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -36,6 +37,8 @@ import (
 // M1Ops is the operator client of module 1. Build it with Admin.M1. It is safe for concurrent use.
 type M1Ops struct {
 	c *modclient.Client
+	// log receives one DEBUG line when module 1's answer is refused (refuse): the route and the member, never the body. nil logs nothing.
+	log *slog.Logger
 }
 
 // Format, String, GoString and LogValue render an M1Ops without anything it holds (see Ops.Format).
@@ -160,8 +163,10 @@ type M1ConfigEntry struct {
 	Secret        bool            `json:"secret"`
 	Description   string          `json:"description"`
 	Constraint    string          `json:"constraint"`
-	Override      *M1Override     `json:"override"`
-	UpdatedAt     *string         `json:"updated_at"`
+	// Allowed lists the accepted words of an enumerated dial (module 1 sends `allowed` for those only); empty, never null, for every other.
+	Allowed   []string    `json:"allowed"`
+	Override  *M1Override `json:"override"`
+	UpdatedAt *string     `json:"updated_at"`
 }
 
 // M1ConfigResult is the answer of a dial write: the dial as module 1 holds it now (read back) and module 1's record of the change.
@@ -304,6 +309,7 @@ var m1ConfigShape = modclient.Object(
 	modclient.Opt("secret", modclient.Bool),
 	modclient.Opt("description", modclient.Str.OrNull()),
 	modclient.Opt("constraint", modclient.Str.OrNull()),
+	modclient.Opt("allowed", modclient.ArrayOf(modclient.Str).OrNull()),
 	modclient.Req("override", modclient.Object(
 		modclient.Opt("set_by", modclient.Str.OrNull()),
 		modclient.Opt("set_by_id", modclient.Str.OrNull()),
@@ -430,9 +436,13 @@ func m1Stamp(p *string) *string {
 	return &s
 }
 
-func (w m1WireNode) node() (M1Node, bool) {
-	if !ValidM1NodeID(w.ID) || w.Warmup.Count < 0 || w.Warmup.Cap < 0 || w.Warmup.GlobalCap < 0 || w.Warmup.EffectiveCap < 0 || w.Warmup.Ceiling < 0 || (w.Warmup.CapOverride != nil && *w.Warmup.CapOverride < 0) {
-		return M1Node{}, false
+// node builds the console's node from module 1's. The second result is "" when it did, else the name of the member that was refused (never its value).
+func (w m1WireNode) node() (M1Node, string) {
+	switch {
+	case !ValidM1NodeID(w.ID):
+		return M1Node{}, "id"
+	case w.Warmup.Count < 0 || w.Warmup.Cap < 0 || w.Warmup.GlobalCap < 0 || w.Warmup.EffectiveCap < 0 || w.Warmup.Ceiling < 0 || (w.Warmup.CapOverride != nil && *w.Warmup.CapOverride < 0):
+		return M1Node{}, "warmup"
 	}
 	n := M1Node{
 		ID: w.ID, Label: m1Text(w.Label, 100), State: word(&w.State), Status: m1Word(w.Status), Configured: w.Configured, Registered: w.Registered, ConfiguredEnabled: w.ConfiguredEnabled,
@@ -451,7 +461,7 @@ func (w m1WireNode) node() (M1Node, bool) {
 		}
 		n.LastAudit.Failed = append(n.LastAudit.Failed, word(&f))
 	}
-	return n, true
+	return n, ""
 }
 
 type m1WireOperation struct {
@@ -465,12 +475,20 @@ type m1WireOperation struct {
 	After    json.RawMessage `json:"after"`
 }
 
-func (w m1WireOperation) operation() (M1Operation, bool) {
-	if len(w.Before) > maxM1State || len(w.After) > maxM1State || !m1TargetRe.MatchString(w.Target) || len(w.Action) > 40 {
-		return M1Operation{}, false
+// operation builds the console's operation; the second result is "" or the name of the member refused.
+func (w m1WireOperation) operation() (M1Operation, string) {
+	switch {
+	case len(w.Before) > maxM1State:
+		return M1Operation{}, "before"
+	case len(w.After) > maxM1State:
+		return M1Operation{}, "after"
+	case !m1TargetRe.MatchString(w.Target):
+		return M1Operation{}, "target"
+	case len(w.Action) > 40:
+		return M1Operation{}, "action"
 	}
 	op := M1Operation{ID: m1Text(w.ID, 64), Action: m1Dotted(w.Action), Target: w.Target, At: m1Stamp(w.At), Outcome: word(&w.Outcome), Replayed: w.Replayed, Before: compactOrNull(w.Before), After: compactOrNull(w.After)}
-	return op, true
+	return op, ""
 }
 
 // compactOrNull is the JSON without insignificant white space; an absent or unreadable document is null.
@@ -495,6 +513,7 @@ type m1WireConfig struct {
 	Secret        bool            `json:"secret"`
 	Description   *string         `json:"description"`
 	Constraint    *string         `json:"constraint"`
+	Allowed       []string        `json:"allowed"`
 	Override      *struct {
 		SetBy   *string `json:"set_by"`
 		SetByID *string `json:"set_by_id"`
@@ -505,16 +524,44 @@ type m1WireConfig struct {
 	UpdatedAt *string `json:"updated_at"`
 }
 
-var m1EnvNameRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,99}$`)
+// m1EnvNameRe is what the `env` of a dial may look like: an environment variable name, or the one family pattern module 1 lists (`TM_NODE_*`: the node list is a family of variables, not one). `env` is for
+// the screen to show; a value that is none of these is dropped, never a reason to refuse the whole answer.
+var m1EnvNameRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,99}\*?$`)
 
-func (w m1WireConfig) entry() (M1ConfigEntry, bool) {
-	if !ValidKey(w.Key) || !valueType.MatchString(w.ValueType) || (w.Source != "env" && w.Source != "override") ||
-		len(w.Value) > maxConfigValueBytes || len(w.DefaultValue) > maxConfigValueBytes || len(w.EnvValue) > maxConfigValueBytes || (w.Env != "" && !m1EnvNameRe.MatchString(w.Env)) {
-		return M1ConfigEntry{}, false
+// maxM1Allowed bounds the accepted words of an enumerated dial (the longest in module 1 has three).
+const maxM1Allowed = 32
+
+// entry builds the console's dial from module 1's. The second result is "" when it did, else the name of the member that was refused (never its value). WHAT IS REFUSED: a dial that cannot be named (key), typed
+// (value_type) or placed (source), and a value of a size no dial has; everything that is only text for the screen (env, description, constraint, the words of an override) is cleaned and kept, or dropped.
+func (w m1WireConfig) entry() (M1ConfigEntry, string) {
+	switch {
+	case !ValidKey(w.Key):
+		return M1ConfigEntry{}, "key"
+	case !valueType.MatchString(w.ValueType):
+		return M1ConfigEntry{}, "value_type"
+	case w.Source != "env" && w.Source != "override":
+		return M1ConfigEntry{}, "source"
+	case len(w.Value) > maxConfigValueBytes:
+		return M1ConfigEntry{}, "value"
+	case len(w.DefaultValue) > maxConfigValueBytes:
+		return M1ConfigEntry{}, "default_value"
+	case len(w.EnvValue) > maxConfigValueBytes:
+		return M1ConfigEntry{}, "env_value"
 	}
 	e := M1ConfigEntry{
-		Key: w.Key, Env: w.Env, Value: compactOrNull(w.Value), DefaultValue: compactOrNull(w.DefaultValue), EnvValue: compactOrNull(w.EnvValue), EnvSet: w.EnvSet,
-		ValueType: w.ValueType, Source: w.Source, Reloadable: w.Reloadable, RestartReason: m1Text(w.RestartReason, 500), Secret: w.Secret, UpdatedAt: m1Stamp(w.UpdatedAt),
+		Key: w.Key, Value: compactOrNull(w.Value), DefaultValue: compactOrNull(w.DefaultValue), EnvValue: compactOrNull(w.EnvValue), EnvSet: w.EnvSet,
+		ValueType: w.ValueType, Source: w.Source, Reloadable: w.Reloadable, RestartReason: m1Text(w.RestartReason, 500), Secret: w.Secret, UpdatedAt: m1Stamp(w.UpdatedAt), Allowed: []string{},
+	}
+	if m1EnvNameRe.MatchString(w.Env) {
+		e.Env = w.Env
+	}
+	for i, a := range w.Allowed {
+		if i == maxM1Allowed {
+			break
+		}
+		if s := cleanText(a, 64); s != "" {
+			e.Allowed = append(e.Allowed, s)
+		}
 	}
 	if w.Description != nil {
 		e.Description = cleanText(*w.Description, 500)
@@ -541,7 +588,7 @@ func (w m1WireConfig) entry() (M1ConfigEntry, bool) {
 		}
 		e.Override = o
 	}
-	return e, true
+	return e, ""
 }
 
 // ---- the actor and the body of a write ---------------------------------------------------------------------------------------------------------------------------------------
@@ -598,12 +645,45 @@ func (o *M1Ops) call(ctx context.Context, req modclient.Request, resource bool) 
 	req.Module = modclient.M1
 	resp, err := o.c.Do(ctx, req)
 	if err != nil {
+		var me *modclient.Error
+		if o.log != nil && errors.As(err, &me) && me.Kind == modclient.Contract {
+			// the answer broke the contract before it was read as a document (not JSON, the wrong content type, too large, a redirect, a method it does not serve): modclient's own sentence says which; never the body
+			o.log.Debug("module 1 answered outside the contract", "route", req.Route, "status", me.Status, "why", me.Message)
+		}
 		return nil, translateM1(err, resource)
 	}
 	return resp, nil
 }
 
 func m1Contract() *M1Error { return newM1Error(M1CodeModuleError) }
+
+// refuse is how every check of module 1's answer fails: the answer is not the documented one, so the call is a module_error and nothing of it is used. The reason is written to the log at DEBUG level, because a
+// 502 `module_error` with no module code says nothing about WHICH member broke the contract and the next failure must name it: the route and the path of the member (`items[12].value_type`, a member of the
+// documented shape or the member this client refused). NEVER the body, a value, an address or the key.
+func (o *M1Ops) refuse(route, member string) *M1Error {
+	if o.log != nil {
+		o.log.Debug("module 1 answered outside the documented shape", "route", route, "member", member)
+	}
+	return m1Contract()
+}
+
+// refuseDecode is refuse for the shape check itself: modclient's error carries the path of the first member that broke the shape and a sentence made of member paths and the JSON types found, no value.
+func (o *M1Ops) refuseDecode(route string, err error) *M1Error {
+	member, why := "(body)", "the answer does not fit the type the client decodes into"
+	var me *modclient.Error
+	if errors.As(err, &me) {
+		if me.Key != "" {
+			member = me.Key
+		}
+		if me.Message != "" {
+			why = me.Message
+		}
+	}
+	if o.log != nil {
+		o.log.Debug("module 1 answered outside the documented shape", "route", route, "member", member, "why", why)
+	}
+	return m1Contract()
+}
 
 // Nodes lists every node module 1 holds or is configured with (GET /v1/admin/nodes: not paginated), ordered by id.
 func (o *M1Ops) Nodes(ctx context.Context) ([]M1Node, error) {
@@ -614,15 +694,21 @@ func (o *M1Ops) Nodes(ctx context.Context) ([]M1Node, error) {
 	var w struct {
 		Items []m1WireNode `json:"items"`
 	}
-	if err := modclient.Decode(resp, &w, modclient.Object(modclient.Req("items", modclient.ArrayOf(m1NodeShape)))); err != nil || len(w.Items) > maxM1Nodes {
-		return nil, m1Contract()
+	if err := modclient.Decode(resp, &w, modclient.Object(modclient.Req("items", modclient.ArrayOf(m1NodeShape)))); err != nil {
+		return nil, o.refuseDecode("m1.admin.nodes.list", err)
+	}
+	if len(w.Items) > maxM1Nodes {
+		return nil, o.refuse("m1.admin.nodes.list", "items (more nodes than module 1 has)")
 	}
 	out := make([]M1Node, 0, len(w.Items))
 	seen := map[string]bool{}
-	for _, it := range w.Items {
-		n, ok := it.node()
-		if !ok || seen[n.ID] {
-			return nil, m1Contract()
+	for i, it := range w.Items {
+		n, bad := it.node()
+		if bad != "" {
+			return nil, o.refuse("m1.admin.nodes.list", fmt.Sprintf("items[%d].%s", i, bad))
+		}
+		if seen[n.ID] {
+			return nil, o.refuse("m1.admin.nodes.list", fmt.Sprintf("items[%d].id (a repeat)", i))
 		}
 		seen[n.ID] = true
 		out = append(out, n)
@@ -649,19 +735,22 @@ func (o *M1Ops) node(ctx context.Context, id string) (M1Node, *M1Error) {
 	}
 	var w m1WireNode
 	if err := modclient.Decode(resp, &w, m1NodeShape); err != nil {
-		return M1Node{}, m1Contract()
+		return M1Node{}, o.refuseDecode("m1.admin.nodes.get", err)
 	}
-	n, ok := w.node()
-	if !ok || n.ID != id { // the module answered for another node: nothing it says is about the one that was asked for
-		return M1Node{}, m1Contract()
+	n, bad := w.node()
+	if bad != "" {
+		return M1Node{}, o.refuse("m1.admin.nodes.get", bad)
+	}
+	if n.ID != id { // the module answered for another node: nothing it says is about the one that was asked for
+		return M1Node{}, o.refuse("m1.admin.nodes.get", "id (another node)")
 	}
 	return n, nil
 }
 
 // decodeResult reads `{<resource>, "operation"}` with the resource under key.
-func decodeResult(resp *modclient.Response, key string, resource modclient.Shape, v any) *M1Error {
+func (o *M1Ops) decodeResult(route string, resp *modclient.Response, key string, resource modclient.Shape, v any) *M1Error {
 	if err := modclient.Decode(resp, v, modclient.Object(modclient.Req(key, resource), modclient.Req("operation", m1OperationShape))); err != nil {
-		return m1Contract()
+		return o.refuseDecode(route, err)
 	}
 	return nil
 }
@@ -714,25 +803,37 @@ func (o *M1Ops) nodeAction(ctx context.Context, id, action string, who M1Actor, 
 	if e != nil {
 		return M1NodeResult{}, e
 	}
-	return o.nodeResult(resp, id, "node."+action, want)
+	return o.nodeResult("m1.admin.nodes."+action, resp, id, "node."+action, want)
 }
 
-// nodeResult decodes and verifies the answer of a node write.
-func (o *M1Ops) nodeResult(resp *modclient.Response, id, wantAction string, want func(M1Node) bool) (M1NodeResult, *M1Error) {
+// nodeResult decodes and verifies the answer of a node write. route is the call's label (for the DEBUG line of a refused answer).
+func (o *M1Ops) nodeResult(route string, resp *modclient.Response, id, wantAction string, want func(M1Node) bool) (M1NodeResult, *M1Error) {
 	var w struct {
 		Node      m1WireNode      `json:"node"`
 		Operation m1WireOperation `json:"operation"`
 	}
-	if e := decodeResult(resp, "node", m1NodeShape, &w); e != nil {
+	if e := o.decodeResult(route, resp, "node", m1NodeShape, &w); e != nil {
 		return M1NodeResult{}, e
 	}
-	n, ok1 := w.Node.node()
-	op, ok2 := w.Operation.operation()
-	if !ok1 || !ok2 {
-		return M1NodeResult{}, m1Contract()
+	n, bad := w.Node.node()
+	if bad != "" {
+		return M1NodeResult{}, o.refuse(route, "node."+bad)
 	}
-	if n.ID != id || op.Target != id || op.Action != wantAction || op.Outcome != M1OutcomeApplied || op.ID == nil || !want(n) {
-		return M1NodeResult{}, m1Unverified()
+	op, bad := w.Operation.operation()
+	if bad != "" {
+		return M1NodeResult{}, o.refuse(route, "operation."+bad)
+	}
+	switch {
+	case n.ID != id:
+		return M1NodeResult{}, o.unverified(route, "node.id")
+	case op.Target != id:
+		return M1NodeResult{}, o.unverified(route, "operation.target")
+	case op.Action != wantAction:
+		return M1NodeResult{}, o.unverified(route, "operation.action")
+	case op.Outcome != M1OutcomeApplied || op.ID == nil:
+		return M1NodeResult{}, o.unverified(route, "operation.outcome")
+	case !want(n):
+		return M1NodeResult{}, o.unverified(route, "node (the state the move makes true)")
 	}
 	return M1NodeResult{Node: n, Operation: op}, nil
 }
@@ -770,7 +871,7 @@ func (o *M1Ops) setWarmupCap(ctx context.Context, id string, capValue *int, who 
 	if capValue == nil {
 		action = "node.warmup_cap.clear"
 	}
-	return o.nodeResult(resp, id, action, func(n M1Node) bool {
+	return o.nodeResult("m1.admin.nodes.warmup_cap", resp, id, action, func(n M1Node) bool {
 		switch {
 		case capValue == nil:
 			return n.Warmup.CapOverride == nil
@@ -789,15 +890,21 @@ func (o *M1Ops) Config(ctx context.Context) ([]M1ConfigEntry, error) {
 	var w struct {
 		Items []m1WireConfig `json:"items"`
 	}
-	if err := modclient.Decode(resp, &w, modclient.Object(modclient.Req("items", modclient.ArrayOf(m1ConfigShape)))); err != nil || len(w.Items) > maxM1Entries {
-		return nil, m1Contract()
+	if err := modclient.Decode(resp, &w, modclient.Object(modclient.Req("items", modclient.ArrayOf(m1ConfigShape)))); err != nil {
+		return nil, o.refuseDecode("m1.admin.config.list", err)
+	}
+	if len(w.Items) > maxM1Entries {
+		return nil, o.refuse("m1.admin.config.list", "items (more dials than module 1 has)")
 	}
 	out := make([]M1ConfigEntry, 0, len(w.Items))
 	seen := map[string]bool{}
-	for _, it := range w.Items {
-		en, ok := it.entry()
-		if !ok || seen[en.Key] {
-			return nil, m1Contract()
+	for i, it := range w.Items {
+		en, bad := it.entry()
+		if bad != "" {
+			return nil, o.refuse("m1.admin.config.list", fmt.Sprintf("items[%d].%s", i, bad))
+		}
+		if seen[en.Key] {
+			return nil, o.refuse("m1.admin.config.list", fmt.Sprintf("items[%d].key (a repeat)", i))
 		}
 		seen[en.Key] = true
 		out = append(out, en)
@@ -824,11 +931,14 @@ func (o *M1Ops) getConfig(ctx context.Context, key string) (M1ConfigEntry, *M1Er
 	}
 	var w m1WireConfig
 	if err := modclient.Decode(resp, &w, m1ConfigShape); err != nil {
-		return M1ConfigEntry{}, m1Contract()
+		return M1ConfigEntry{}, o.refuseDecode("m1.admin.config.get", err)
 	}
-	en, ok := w.entry()
-	if !ok || en.Key != key {
-		return M1ConfigEntry{}, m1Contract()
+	en, bad := w.entry()
+	if bad != "" {
+		return M1ConfigEntry{}, o.refuse("m1.admin.config.get", bad)
+	}
+	if en.Key != key {
+		return M1ConfigEntry{}, o.refuse("m1.admin.config.get", "key (another dial)")
 	}
 	return en, nil
 }
@@ -867,7 +977,7 @@ func (o *M1Ops) setConfig(ctx context.Context, key string, value json.RawMessage
 	if e != nil {
 		return M1ConfigResult{}, e
 	}
-	op, e := o.configOperation(resp, key, "config.set")
+	op, e := o.configOperation("m1.admin.config.update", resp, key, "config.set")
 	if e != nil {
 		return M1ConfigResult{}, e
 	}
@@ -903,7 +1013,7 @@ func (o *M1Ops) clearConfig(ctx context.Context, key string, who M1Actor, reason
 	if e != nil {
 		return M1ConfigResult{}, e
 	}
-	op, e := o.configOperation(resp, key, "config.clear")
+	op, e := o.configOperation("m1.admin.config.clear", resp, key, "config.clear")
 	if e != nil {
 		return M1ConfigResult{}, e
 	}
@@ -914,22 +1024,34 @@ func (o *M1Ops) clearConfig(ctx context.Context, key string, who M1Actor, reason
 	return M1ConfigResult{Config: back, Operation: op}, nil
 }
 
-// configOperation decodes `{config, operation}` and checks the operation is the action asked, on the dial asked, applied or unchanged.
-func (o *M1Ops) configOperation(resp *modclient.Response, key, wantAction string) (M1Operation, *M1Error) {
+// configOperation decodes `{config, operation}` and checks the operation is the action asked, on the dial asked, applied or unchanged. route is the call's label (for the DEBUG line of a refused answer).
+func (o *M1Ops) configOperation(route string, resp *modclient.Response, key, wantAction string) (M1Operation, *M1Error) {
 	var w struct {
 		Config    m1WireConfig    `json:"config"`
 		Operation m1WireOperation `json:"operation"`
 	}
-	if e := decodeResult(resp, "config", m1ConfigShape, &w); e != nil {
+	if e := o.decodeResult(route, resp, "config", m1ConfigShape, &w); e != nil {
 		return M1Operation{}, e
 	}
-	en, ok1 := w.Config.entry()
-	op, ok2 := w.Operation.operation()
-	if !ok1 || !ok2 || en.Key != key {
-		return M1Operation{}, m1Contract()
+	en, bad := w.Config.entry()
+	if bad != "" {
+		return M1Operation{}, o.refuse(route, "config."+bad)
 	}
-	if op.Target != key || op.Action != wantAction || (op.Outcome != M1OutcomeApplied && op.Outcome != M1OutcomeUnchanged) || (op.Outcome == M1OutcomeApplied && op.ID == nil) {
-		return M1Operation{}, m1Unverified()
+	op, bad := w.Operation.operation()
+	if bad != "" {
+		return M1Operation{}, o.refuse(route, "operation."+bad)
+	}
+	switch {
+	case en.Key != key:
+		return M1Operation{}, o.refuse(route, "config.key (another dial)")
+	case op.Target != key:
+		return M1Operation{}, o.unverified(route, "operation.target")
+	case op.Action != wantAction:
+		return M1Operation{}, o.unverified(route, "operation.action")
+	case op.Outcome != M1OutcomeApplied && op.Outcome != M1OutcomeUnchanged:
+		return M1Operation{}, o.unverified(route, "operation.outcome")
+	case op.Outcome == M1OutcomeApplied && op.ID == nil:
+		return M1Operation{}, o.unverified(route, "operation.id")
 	}
 	return op, nil
 }
@@ -996,8 +1118,11 @@ func (o *M1Ops) audit(ctx context.Context, action, target, cursor string, limit 
 		} `json:"items"`
 		NextCursor *string `json:"next_cursor"`
 	}
-	if err := modclient.Decode(resp, &w, m1AuditShape); err != nil || len(w.Items) > MaxLimit {
-		return M1AuditPage{}, m1Contract()
+	if err := modclient.Decode(resp, &w, m1AuditShape); err != nil {
+		return M1AuditPage{}, o.refuseDecode("m1.admin.audit.list", err)
+	}
+	if len(w.Items) > MaxLimit {
+		return M1AuditPage{}, o.refuse("m1.admin.audit.list", "items (more rows than the limit)")
 	}
 	page := M1AuditPage{Items: make([]M1AuditEntry, 0, len(w.Items))}
 	str := func(p *string, max int) string {
@@ -1006,9 +1131,14 @@ func (o *M1Ops) audit(ctx context.Context, action, target, cursor string, limit 
 		}
 		return ""
 	}
-	for _, it := range w.Items {
-		if len(it.Before) > maxM1State || len(it.After) > maxM1State || !m1TargetRe.MatchString(it.Target) {
-			return M1AuditPage{}, m1Contract()
+	for i, it := range w.Items {
+		switch {
+		case len(it.Before) > maxM1State:
+			return M1AuditPage{}, o.refuse("m1.admin.audit.list", fmt.Sprintf("items[%d].before", i))
+		case len(it.After) > maxM1State:
+			return M1AuditPage{}, o.refuse("m1.admin.audit.list", fmt.Sprintf("items[%d].after", i))
+		case !m1TargetRe.MatchString(it.Target):
+			return M1AuditPage{}, o.refuse("m1.admin.audit.list", fmt.Sprintf("items[%d].target", i))
 		}
 		en := M1AuditEntry{
 			ID: cleanText(it.ID, 64), At: str(&it.At, 40), Action: m1Dotted(it.Action), Target: it.Target, RequestedBy: str(it.RequestedBy, 100), RequestedByID: str(it.RequestedByID, 64),
@@ -1033,7 +1163,15 @@ func (o *M1Ops) nextM1Cursor(p *string) (string, *M1Error) {
 		return "", nil
 	}
 	if !cursorRe.MatchString(*p) {
-		return "", m1Contract()
+		return "", o.refuse("m1.admin.audit.list", "next_cursor")
 	}
 	return *p, nil
+}
+
+// unverified is the failure of a write module 1 acknowledged and whose own answer does not show it: the member that disagrees is named in the DEBUG line (never a value).
+func (o *M1Ops) unverified(route, member string) *M1Error {
+	if o.log != nil {
+		o.log.Debug("module 1 acknowledged a write its answer does not show", "route", route, "member", member)
+	}
+	return m1Unverified()
 }

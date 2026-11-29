@@ -41,7 +41,9 @@ Roadmap: [`coldmail-platform-build-plan.md`](coldmail-platform-build-plan.md). P
 
 ### Part B and C
 
-(filled while building)
+(filled while building; decisions 1 to 7 are Part A's)
+
+8. **The panic switch and the kill switches (B1).** Four rows of the database (`platform.switches`, migration 0025): `panic` halts every module, `kill_m1`, `kill_m2`, `kill_m3` halt one. They are written only by `platform.switch_set` (an active administrator; one transaction with the `switch.engage` / `switch.release` audit row; a repeat is a 409) and, for a module's remembered value, `platform.switch_prior_set`; the history is a trigger's; `check-switch-writers` keeps the Go side to that. A switch engaged means: the engine submits nothing further and starts nothing for the module (observing, recording, settling, cancelling, completing and expiring go on), a confirm or resume of its jobs is `503 platform_halted`, and the leader's reconcile loop drives the module's own dial to `accept_and_defer` (module 1 `frontdoor_mode`, modules 2 and 3 `dispatch_mode`: accept, claim nothing, finish and report what is claimed), recording what the dial held first, reading every push back, restoring on release and never loosening a stricter rung an operator set. A read error is never "not engaged". A confirmed job that cannot start during a halt expires free at its start deadline (an owner-visible consequence of a halt longer than `PLATFORM_JOB_MAX_START_DELAY_MIN`). The reconcile pushes act for nobody (the administrator's audited engage is the decision); module 1 records them under that administrator's name.
 
 ## Findings and things noticed
 

@@ -306,8 +306,9 @@ type rigCfg struct {
 	pageMax    int
 	wrap       func(http.Handler) http.Handler
 	mint       func(testing.TB) *authtest.Minter
-	noSettings bool // build the API with no settings store: its two routes are not mounted
-	noAccount  bool // build the API with no account service: GET /v1/me and GET /v1/balances are not mounted
+	noSettings bool     // build the API with no settings store: its two routes are not mounted
+	noAccount  bool     // build the API with no account service: GET /v1/me and GET /v1/balances are not mounted
+	halted     HaltView // the switches' view of GET /v1/me (halt_test.go); nil: nothing is halted
 }
 
 func withoutSettings() rigOpt { return func(c *rigCfg) { c.noSettings = true } }
@@ -347,6 +348,7 @@ func newRig(t *testing.T, opts ...rigOpt) *rig {
 	} else {
 		deps.Account = r.account
 	}
+	deps.Halted = cfg.halted
 	r.api, err = New(deps)
 	if err != nil {
 		t.Fatal(err)

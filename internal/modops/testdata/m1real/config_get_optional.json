@@ -1,0 +1,1 @@
+{"key":"external_daily_cap","env":"TM_EXTERNAL_DAILY_CAP","value":null,"default_value":null,"env_value":null,"env_set":false,"value_type":"integer","source":"env","reloadable":true,"restart_reason":null,"secret":false,"description":"Vendor cost units per day; unset means not enforced.","constraint":"integer \u003e 0","override":null,"updated_at":null}

@@ -26,6 +26,10 @@
 # the instances run with that default (a selftest holds this file to setting no such dial, and to keeping the debug level and the default step timeout, so that the engine's slow-step and walk lines exist and the
 # time a step is given is the one a deployment has).
 #
+# STAGE J9 (the panic switch and the kill switch of module 1, Phase 8 chunk B1) needs three things here: module 1's OPERATOR key (a fourth credential minted by jobs_mint: the instances hold the key as PLATFORM_M1_OPERATOR_KEY, module 1
+# holds only its SHA-256 as TM_OPERATOR_KEY_HASHES, the scenario program holds the key to read and set module 1's own dial by hand), the platform's reconcile of the switches shortened to two seconds (the default is five),
+# and nothing else: the administrator who throws the switches is made by the scenario program (admin-new) and the platform's own admin routes are mounted by the JWT secret the instances already have.
+#
 # NO service here publishes a port (the exposure check lists them all; docker inspect is the second instrument). The network is the base file's `private`, which is `internal: true`.
 
 x-jobs-issuer: &jobs-issuer "https://jobs.harness.example.test/auth/v1"
@@ -59,6 +63,8 @@ services:
       PLATFORM_M1_URL: http://m1j:8080
       PLATFORM_M1_KEY_SECRET: ${H_JOBS_M1_KEY_SECRET:?}
       PLATFORM_M1_KEY_VERSION: "1"
+      PLATFORM_M1_OPERATOR_KEY: ${H_JOBS_M1_OPERATOR_KEY:?}   # module 1's operator key: the switches halt module 1 through its operator API (stage J9)
+      PLATFORM_SWITCH_RECONCILE_SECONDS: "2"                # the loop that puts the modules' dials where the switches say, every two seconds (the default is five)
       PLATFORM_JWT_SECRET: ${H_JOBS_JWT_SECRET:?}
       PLATFORM_JWT_ISSUER: *jobs-issuer
       PLATFORM_JWT_AUDIENCE: authenticated
@@ -101,6 +107,8 @@ services:
       PLATFORM_M1_URL: http://m1j:8080
       PLATFORM_M1_KEY_SECRET: ${H_JOBS_M1_KEY_SECRET:?}
       PLATFORM_M1_KEY_VERSION: "1"
+      PLATFORM_M1_OPERATOR_KEY: ${H_JOBS_M1_OPERATOR_KEY:?}   # module 1's operator key: the switches halt module 1 through its operator API (stage J9)
+      PLATFORM_SWITCH_RECONCILE_SECONDS: "2"                # the loop that puts the modules' dials where the switches say, every two seconds (the default is five)
       PLATFORM_JWT_SECRET: ${H_JOBS_JWT_SECRET:?}
       PLATFORM_JWT_ISSUER: *jobs-issuer
       PLATFORM_JWT_AUDIENCE: authenticated
@@ -132,6 +140,8 @@ services:
       TM_ENV: development
       TM_LISTEN_ADDR: ":8080"
       TM_QUEUE_LEASE_MARGIN_SECONDS: "5"
+      # module 1's OPERATOR API (ADR-0026), mounted only because this names the SHA-256 of an operator key: the platform's PLATFORM_M1_OPERATOR_KEY is that key (jobs_mint, stage J9: the panic switch halts module 1 through its live dial frontdoor_mode)
+      TM_OPERATOR_KEY_HASHES: ${H_JOBS_M1_OPERATOR_HASH:?}
       # THE VENDOR FALLBACK'S SWITCHES (stage J6, tests/harness/jobs/stage.sh jobs_m1j_vendor): module 1 says whether its vendor is reachable (describe, vendor_fallback.reachable) from exactly these four dials and
       # the key variable, and the stage flips it by RE-CREATING this service with the variables below set for that one command. Unset (every other stage) is module 1 as it ships: off. Nothing on the
       # platform's side is a switch (it reads module 1's answer). The key is a value minted per run (jobs_mint: random hex, masked, never printed) that module 1 only tests for PRESENCE; the harness network is
@@ -214,6 +224,7 @@ services:
       JOBS_M1_KEY_SECRET: ${H_JOBS_M1_KEY_SECRET:?}
       JOBS_M1_KEY_VERSION: "1"
       JOBS_M1_URL: http://m1j:8080
+      JOBS_M1_OPERATOR_KEY: ${H_JOBS_M1_OPERATOR_KEY:?}   # module 1's operator key (stage J9: the module's own live dial is read and set by hand at module 1, not through the platform)
     volumes:
       - ${H_WORK:?}/out:/h:ro
     depends_on: { postgres: { condition: service_healthy } }

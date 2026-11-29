@@ -23,6 +23,7 @@ import (
 	"github.com/coldmail-platform/platform/internal/httpapi"
 	"github.com/coldmail-platform/platform/internal/m3admin"
 	"github.com/coldmail-platform/platform/internal/metrics"
+	"github.com/coldmail-platform/platform/internal/modops"
 	"github.com/coldmail-platform/platform/internal/server"
 	"github.com/coldmail-platform/platform/internal/watch"
 )
@@ -234,11 +235,25 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 	if ml := metricsListener(cfg, reg, log); ml != nil {
 		background = append(background, ml)
 	}
-	var engine loopRunner // a nil *jobengine.Engine must not become a non-nil interface
-	if eng != nil {
-		engine = eng
+	// The leader's loops that stop FIRST (before the entitlement loops give the leader lock back): the job engine and the switch reconcile loop of Phase 8 B1 (switches.go). A nil *jobengine.Engine or
+	// *switches.Reconciler must not become a non-nil interface.
+	var swMods *modops.Admin // the module operator clients the reconcile loop shares with the admin API when it is mounted; nil: the loop builds its own
+	if adm != nil {
+		swMods = adm.Mods
 	}
-	stopLoops := runLoops(ctx, ent, engine, ready, background...)
+	swRec, closeSwMods, err := newSwitchReconciler(cfg, deps, ent.Leader(), swMods, log)
+	if err != nil {
+		return err
+	}
+	defer closeSwMods()
+	var loops []loopRunner
+	if eng != nil {
+		loops = append(loops, eng)
+	}
+	if swRec != nil {
+		loops = append(loops, swRec)
+	}
+	stopLoops := runLoops(ctx, ent, combineLoops(loops...), ready, background...)
 
 	err = server.Run(ctx, sc, handler, draining.Store, log)
 	stopLoops()

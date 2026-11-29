@@ -202,6 +202,19 @@ var roleStatements = []roleStmt{
 	{"platform.admin_audit", "DELETE", `DELETE FROM platform.admin_audit`, "23001", "append-only", ""},
 	{"platform.admin_audit", "TRUNCATE", `TRUNCATE platform.admin_audit`, "23001", "append-only", ""},
 
+	// platform_0025 (Phase 8, B1): the panic switch and the three kill switches, and their history. Seeded (roles_helpers_test.go): the four switches of the migration, one of them engaged through the real writer (so the history holds
+	// the row its trigger wrote). Both roles read them and nothing else: no role inserts, updates, deletes or truncates either table. The superuser's results: the four names are taken (a fifth fails a CHECK, and the only
+	// name that can be inserted is one that exists: the primary key refuses it), a no-op UPDATE passes the guard trigger, a DELETE and a TRUNCATE meet the refusing triggers (the TRUNCATE of the switches needs CASCADE because the
+	// history refers to them), and the history is append-only for everybody.
+	{"platform.switches", "INSERT", `INSERT INTO platform.switches (name, engaged, changed_at) VALUES ('panic', false, now())`, "23505", "switches_pkey", ""},
+	{"platform.switches", "UPDATE", `UPDATE platform.switches SET engaged = engaged`, "", "", ""},
+	{"platform.switches", "DELETE", `DELETE FROM platform.switches`, "23001", "append-only", ""},
+	{"platform.switches", "TRUNCATE", `TRUNCATE platform.switches CASCADE`, "23001", "append-only", ""},
+	{"platform.switch_events", "INSERT", `INSERT INTO platform.switch_events (switch_name, event, admin_id, reason) VALUES ('panic', 'engage', {ADM}, 'roles proof')`, "", "", ""},
+	{"platform.switch_events", "UPDATE", `UPDATE platform.switch_events SET reason = 'edited'`, "23001", "append-only", ""},
+	{"platform.switch_events", "DELETE", `DELETE FROM platform.switch_events`, "23001", "append-only", ""},
+	{"platform.switch_events", "TRUNCATE", `TRUNCATE platform.switch_events`, "23001", "append-only", ""},
+
 	// the views: nobody can write them, whatever they hold (they group and join); the real privilege proof for a view is its SELECT, below and in TestRoles_UngrantedRoleIsRefusedEverywhere
 	{"platform.balance_drift", "INSERT", `INSERT INTO platform.balance_drift DEFAULT VALUES`, "55000", "cannot insert into view", ""},
 	{"platform.balance_drift", "UPDATE", `UPDATE platform.balance_drift SET user_id = user_id`, "55000", "cannot update view", ""},
@@ -236,6 +249,7 @@ var roleExpectations = map[string]map[string]string{
 		"platform.jobs": "SIU", "platform.job_unit_prices": "SI", "platform.balances": "S", "platform.ledger": "SI", "platform.m3_entitlements": "S",
 		"platform.suppressions": "SID", "platform.suppression_removals": "S", "platform.impersonations": "SI", "platform.admin_audit": "SI", "platform.balance_drift": "S", "platform.reserve_overdrawn": "S", "platform.listable_users": "S", // suppressions: DELETE since platform_0022
 		"platform.admin_enrolment_codes": "SI", "platform.admin_factors": "SI", "platform.admin_sessions": "SI", // platform_0024: plus UPDATE of two, two and three columns (the column-level statements)
+		"platform.switches": "S", "platform.switch_events": "S", // platform_0025: read-only for the application (the two writers are functions, the history is written by a trigger)
 		"platform.reserves": "S", "platform.m3_sync": "S", // m3_sync: plus UPDATE of nine columns (the column-level statement), which a table-level letter cannot say
 		"platform.job_transitions": "S", "platform.job_events": "SI",
 		"platform.job_rows": "SID", "platform.job_results": "SI", "platform.job_settlement_drift": "S", "platform.unit_reachability_history": "S", "platform.user_settings": "SI", "platform.user_settings_history": "S", // user_settings: plus UPDATE of two columns (the column-level statement); job_rows: plus UPDATE of eight columns (the column-level statement)
@@ -246,6 +260,7 @@ var roleExpectations = map[string]map[string]string{
 		"platform.jobs": "S", "platform.job_unit_prices": "S", "platform.balances": "S", "platform.ledger": "SI", "platform.m3_entitlements": "S",
 		"platform.suppressions": "S", "platform.suppression_removals": "S", "platform.impersonations": "S", "platform.admin_audit": "SI", "platform.balance_drift": "S", "platform.reserve_overdrawn": "S", "platform.listable_users": "S",
 		"platform.admin_enrolment_codes": "S", "platform.admin_factors": "S", "platform.admin_sessions": "S",
+		"platform.switches": "S", "platform.switch_events": "S", // platform_0025
 		"platform.reserves": "S", "platform.m3_sync": "S",
 		"platform.job_transitions": "S", "platform.job_events": "S",
 		"platform.job_rows": "S", "platform.job_results": "S", "platform.job_settlement_drift": "S", "platform.unit_reachability_history": "S", "platform.user_settings": "S", "platform.user_settings_history": "S",

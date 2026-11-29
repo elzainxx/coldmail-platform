@@ -16,6 +16,7 @@ import (
 	"github.com/coldmail-platform/platform/internal/jobs"
 	"github.com/coldmail-platform/platform/internal/money"
 	"github.com/coldmail-platform/platform/internal/suppress"
+	"github.com/coldmail-platform/platform/internal/switches"
 	"github.com/coldmail-platform/platform/internal/tenant"
 	"github.com/coldmail-platform/platform/internal/unsubscribe"
 	"github.com/coldmail-platform/platform/internal/unsubscribe/endpoint"
@@ -64,6 +65,9 @@ type apiDeps struct {
 	// Alerts is the alert engine and the break-glass watch of this process (alerts.go: newAlerts, set by Run once the instance's name is known). Everything that raises an alert takes
 	// deps.Alerts.Notifier(), which is never nil (alerts.Nop for a nil bundle, as in a test that builds apiDeps by hand).
 	Alerts *alertsBundle
+	// Switches is the panic switch and the kill switches (internal/switches, Phase 8 B1; switches.go here): the one cached reading of platform.switches, built with the job store in build and handed to the job store, the
+	// engine, the user API (`halted` on GET /v1/me) and the admin API. nil in a test that builds apiDeps by hand: nothing is then ever halted (halter()).
+	Switches *switches.Store
 }
 
 // newAPIDeps builds the verifier from the configuration at start-up, so that an invalid combination stops the process before anything is served (exit status 2, naming the variable, never a
@@ -135,6 +139,8 @@ func (d *apiDeps) build(pool *pgxpool.Pool, cfg config.Config, log *slog.Logger)
 		return fmt.Errorf("build the suppression list: %w", err)
 	}
 	more = append(more, d.unsubscribeOptions(cfg)...) // the link maker (none: the store refuses to confirm a send job)
+	d.Switches = switches.NewStore(pool, switches.WithLogger(log.With("component", "switches")))
+	more = append(more, jobs.WithHalter(d.Switches)) // a confirm or a resume of a job of a halted module is refused (Phase 8 B1)
 	if d.Jobs, err = newJobStore(pool, d.Money, cfg, log, more...); err != nil {
 		return fmt.Errorf("build the job store: %w", err)
 	}
@@ -149,7 +155,7 @@ func (d *apiDeps) build(pool *pgxpool.Pool, cfg config.Config, log *slog.Logger)
 	if d.API, err = api.New(api.Deps{Service: d.Jobs, Verifier: d.Auth, Resolver: apiResolver(d.Tenants), Logger: log, ResultsPageMax: cfg.ResultsPageMax, Settings: d.Settings,
 		Account:      accountSource{tenants: d.Tenants, money: d.Money, ents: entitlements.NewStore(pool)},
 		Suppressions: d.Suppress, M3Accounts: api.NewM3Accounts(d.Adapters.M3), M3Gate: api.NewM3Gate(pool),
-		Impersonation: d.Admin}); err != nil {
+		Impersonation: d.Admin, Halted: d.Switches}); err != nil {
 		return fmt.Errorf("build the job API: %w", err)
 	}
 	log.Info("job API mounted", "routes", len(api.Routes()), "max_rows", d.Jobs.MaxRows(), "max_start_delay", d.Jobs.MaxStartDelay().String(), "results_page_max", cfg.ResultsPageMax)

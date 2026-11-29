@@ -376,7 +376,7 @@ func Vars() []Var {
 		{Name: VarBreakGlassProbeSeconds, Default: "60", Doc: breakGlassProbeDoc},
 		{Name: VarInstanceID, Default: instanceIDDefault,
 			Doc: fmt.Sprintf("Name of this platform instance, 1 to %d printable ASCII characters. With more than one instance running, only the one holding the leader lock runs the expiry and reconcile loops; the name is the application_name of the database session that holds it (pg_stat_activity) and appears in the loop log lines. Each instance needs its own. The default (hostname) means this machine's host name.", maxInstanceIDBytes)},
-	}, observabilityVars()...) // the observability dials of Phase 8 chunk B2 (observability.go)
+	}, append(observabilityVars(), switchVars()...)...) // the observability dials of Phase 8 chunk B2 (observability.go) and the switch dials of chunk B1 (switches.go)
 }
 
 // Config is the resolved configuration. It prints without its secret: see String, GoString, LogValue and
@@ -479,6 +479,9 @@ type Config struct {
 	DiskPath              string        // the filesystem the disk alert judges (internal/app: watch.Config.DiskPath)
 	AlertDiskPercent      int           // the percent of the disk that may be used (internal/app: watch.Config.DiskPercent)
 	AlertDBConnPercent    int           // the percent of max_connections that may be in use (internal/app: watch.Config.DBConnPercent)
+
+	SwitchReconcile     time.Duration // the time between passes of the switch reconcile loop, and the longest wait of a job that waits on a halt (internal/app: switches.ReconcilerConfig.Every, jobengine.Config.HaltedPoll)
+	SwitchConvergeAlert time.Duration // how long a module may stay away from what the switches ask before switch_not_converged (internal/app: switches.ReconcilerConfig.AlertAfter)
 }
 
 // Problem is one invalid or missing variable. Reason is a fixed sentence: it never contains a value, so
@@ -906,6 +909,10 @@ func Load(getenv func(string) string) (Config, error) {
 			if !c.loadObservability(v.Name, raw, intIn, fail) {
 				continue
 			}
+		case VarSwitchReconcileSeconds, VarSwitchConvergeAlertSeconds: // the switch dials (switches.go)
+			if !c.loadSwitches(v.Name, raw, intIn) {
+				continue
+			}
 		default:
 			// A Var that Load has no case for would be read and then dropped: a dial with no consumer.
 			fail(v.Name, "is declared in Vars() but Load does not consume it (programming error)")
@@ -1137,6 +1144,8 @@ func (c Config) attrs() []slog.Attr {
 		slog.String("disk_path", c.DiskPath),
 		slog.Int("alert_disk_percent", c.AlertDiskPercent),
 		slog.Int("alert_db_conn_percent", c.AlertDBConnPercent),
+		slog.Duration("switch_reconcile", c.SwitchReconcile),
+		slog.Duration("switch_converge_alert", c.SwitchConvergeAlert),
 	}
 }
 

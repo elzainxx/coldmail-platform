@@ -64,7 +64,7 @@ An **administrator** may look at the platform as one user, read-only, for a boun
 | `GET /v1/jobs/{id}/results.csv` | every result as a CSV, streamed | `200`, `text/csv` |
 | `GET /v1/settings` | the user's own settings (today one: `vendor_fallback_opt_out`) | `200`, `{"vendor_fallback_opt_out":false}` |
 | `PUT /v1/settings` | state a setting: body `{"vendor_fallback_opt_out": true or false}` | `200`, the settings now in force |
-| `GET /v1/me` | the signed-in user's own address, from the platform's user table (never from the token), and whether they are an active administrator | `200`, `{"email","is_admin"}` |
+| `GET /v1/me` | the signed-in user's own address, from the platform's user table (never from the token), and whether they are an active administrator | `200`, `{"email","is_admin","halted","halted_modules"}` |
 | `GET /v1/balances` | the user's credits on the two metered modules and module 3's entitlement | `200`, `{"modules":{"m1":{...},"m2":{...}},"m3":{...}}` |
 | `POST /v1/templates/check` | judge a subject, an HTML and a text as the job save would, and list the merge fields they use; touches no stored data | `200`, `{"ok":true,"fields":[...]}` or `{"ok":false,"errors":[...]}` |
 | `GET /v1/suppressions` | the user's own suppression list, newest first (`q` search, `cursor`, `limit` 1 to 100, default 50) | `200`, `{"entries":[{"email","source","created_at"}],"next_cursor":...}` |
@@ -370,7 +370,7 @@ PUT /v1/settings            Content-Type: application/json
 books, and module 3's state is what the platform last observed, never a request made now.
 
 ```
-GET /v1/me        ->  200  {"email": "ann@example.test", "is_admin": false}
+GET /v1/me        ->  200  {"email": "ann@example.test", "is_admin": false, "halted": false, "halted_modules": []}
 
 GET /v1/balances  ->  200  {"modules": {"m1": {"available": 1000, "reserved": 25}, "m2": {"available": 70, "reserved": 5}},
                             "m3": {"enabled": true, "until": "2026-12-01T09:30:00Z", "state": "active"}}
@@ -381,6 +381,10 @@ GET /v1/balances  ->  200  {"modules": {"m1": {"available": 1000, "reserved": 25
 - **`is_admin`** (Phase 7) is `true` only for a user that has an active row in `platform.admins` (an administrator that has not been disabled), `false` for everyone else, and is never absent. It is the database's answer for the
   authenticated principal and nothing a token says (a token that claims to be an administrator changes nothing). It only tells the app whether to offer the admin area: the admin routes (`Docs/admin-api.md`) judge the caller on
   every request, and they also need a session that passed the second factor, which this answer does not say.
+- **`halted`** and **`halted_modules`** (Phase 8, chunk B1) tell the app whether new work is paused. `halted` is `true` when the panic switch or the kill switch of at least one module is engaged, and `halted_modules` says which
+  (`"m1"`, `"m2"`, `"m3"`: all three while the panic is engaged; an empty list, never `null`, when none is). A **confirm** or a **resume** of a job of a halted module is refused `503 platform_halted` (see the error table); drafts,
+  previews, cancels and every read still work, so the app shows a banner and offers no Start for a halted module. These two members say nothing else: never why, never who threw the switch. The state is read from the database
+  (kept for a second): a switch thrown in another instance shows here within about a second.
 - **`modules`** holds the credits of the two metered modules (module 3 is not metered): `available` is what a new job may reserve and `reserved` what the user's active jobs hold, whole credits, read from `platform.balances`
   (a user who has never had credits reads zeros). Each number is read on its own, not in one snapshot.
 - **`m3.enabled`** is `true` only while the entitlement is on **and not past its end by the database's clock** (what a confirm of a module 3 job accepts); the row stays `enabled` between its end and the next pass
@@ -525,6 +529,7 @@ no SQL is ever in it.
 | 422 | `from_gate_ack_required` | the From address has a warning module 3's From-gate wants acknowledged; nothing was added: send the same account with `acknowledge_from_gate: true` | `from_gate`: `unaligned_warned` |
 | 429 | `rate_limited` | module 3 limits the test button and the account writes (per account and per user over a rolling day) | none; `Retry-After`: module 3's, or `3600` when it gives none |
 | 503 | `module_unavailable` | module 3 could not be asked whether the campaign is feasible, or module 1 could not be asked whether its vendor fallback is reachable (so the job cannot be priced), and an immediate confirm will not hold credits for a job that cannot start (a scheduled confirm is not refused for it) | none |
+| 503 | `platform_halted` | the panic switch, or the kill switch of the job's module, is engaged (Phase 8 B1): new work is paused and a **confirm** or a **resume** of a job of that module is refused; nothing was written (the job stays previewed, or paused, and nothing is held). Drafts, previews, discards, cancels and every read still work, and a retry of a confirm that already happened still gets its answer. Never says which switch, why or who. `Retry-After: 30` | none; `Retry-After: 30` |
 | 503 | `account_outcome_unknown` | a write to module 3 for an account (add, bulk add, test, remove) was sent and no usable answer came back, so whether it took effect is not known; the platform does not retry it: look at the list of accounts before trying again | none |
 | 503 | `busy` | another operation on the same user's credits did not finish within `PLATFORM_MONEY_LOCK_TIMEOUT_MS`; nothing was written, try again (`Retry-After: 1`) | none |
 | 503 | `audit_unavailable` | a read under an administrator's view as a user (`X-Impersonation`) returns the user's content and its audit row could not be written: nothing was shown and no handler ran | none |

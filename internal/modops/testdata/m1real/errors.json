@@ -1,0 +1,170 @@
+[
+  {
+    "name": "restart_required",
+    "status": 422,
+    "retry_after": "",
+    "body": {
+      "error": {
+        "code": "restart_required",
+        "message": "This setting can only be changed by restarting the service.",
+        "details": [
+          {
+            "field": "key",
+            "issue": "forbidden_value"
+          }
+        ],
+        "request_id": "01a225c3-8acf-7462-a9ae-ab8558ec3064"
+      }
+    }
+  },
+  {
+    "name": "unprocessable_drain_repeat",
+    "status": 422,
+    "retry_after": "",
+    "body": {
+      "error": {
+        "code": "unprocessable",
+        "message": "This node is already drained.",
+        "details": [
+          {
+            "field": "drained",
+            "issue": "conflict"
+          }
+        ],
+        "request_id": "01a225c3-8ad0-77ce-9706-245aeaaca6ac"
+      }
+    }
+  },
+  {
+    "name": "unprocessable_clear_no_override",
+    "status": 422,
+    "retry_after": "",
+    "body": {
+      "error": {
+        "code": "unprocessable",
+        "message": "This dial has no override.",
+        "details": [
+          {
+            "field": "key",
+            "issue": "conflict"
+          }
+        ],
+        "request_id": "01a225c3-8ad0-7105-adff-aae1e16576d0"
+      }
+    }
+  },
+  {
+    "name": "validation_failed_malformed",
+    "status": 400,
+    "retry_after": "",
+    "body": {
+      "error": {
+        "code": "validation_failed",
+        "message": "One or more fields are invalid.",
+        "details": [
+          {
+            "field": "value",
+            "issue": "malformed"
+          }
+        ],
+        "request_id": "01a225c3-8ad0-7c9e-b3e2-8c4c2b88a3f8"
+      }
+    }
+  },
+  {
+    "name": "validation_failed_range",
+    "status": 400,
+    "retry_after": "",
+    "body": {
+      "error": {
+        "code": "validation_failed",
+        "message": "One or more fields are invalid.",
+        "details": [
+          {
+            "field": "value",
+            "issue": "out_of_range"
+          }
+        ],
+        "request_id": "01a225c3-8ad0-785e-9583-8404d2c8d775"
+      }
+    }
+  },
+  {
+    "name": "ordering",
+    "status": 400,
+    "retry_after": "",
+    "body": {
+      "error": {
+        "code": "config_ordering_violation",
+        "message": "This value would break a required ordering relationship with another dial.",
+        "details": [
+          {
+            "field": "canary_warmup_cap",
+            "issue": "ordering"
+          }
+        ],
+        "request_id": "01a225c3-8ad0-7bba-8c9b-be612c7497db"
+      }
+    }
+  },
+  {
+    "name": "not_found_dial",
+    "status": 404,
+    "retry_after": "",
+    "body": {
+      "error": {
+        "code": "not_found",
+        "message": "The requested resource was not found.",
+        "details": [
+          {
+            "field": "key",
+            "issue": "not_found"
+          }
+        ],
+        "request_id": "01a225c3-8ad0-70ab-a363-c10143983592"
+      }
+    }
+  },
+  {
+    "name": "not_found_node",
+    "status": 404,
+    "retry_after": "",
+    "body": {
+      "error": {
+        "code": "not_found",
+        "message": "The requested resource was not found.",
+        "request_id": "01a225c3-8ad0-7651-9717-61faf46a3808"
+      }
+    }
+  },
+  {
+    "name": "validation_failed_cap",
+    "status": 400,
+    "retry_after": "",
+    "body": {
+      "error": {
+        "code": "validation_failed",
+        "message": "One or more fields are invalid.",
+        "details": [
+          {
+            "field": "cap",
+            "issue": "out_of_range"
+          }
+        ],
+        "request_id": "01a225c3-8ad0-7722-9708-4f359e60ff34"
+      }
+    }
+  },
+  {
+    "name": "unavailable_reaudit",
+    "status": 503,
+    "retry_after": "",
+    "body": {
+      "error": {
+        "code": "unavailable",
+        "message": "The service is not ready to serve this request.",
+        "request_id": "01a225c3-8ad0-7f02-bd81-7e9405436bec"
+      }
+    }
+  }
+]

@@ -121,6 +121,11 @@ var declaredClasses = map[string]privClass{
 		Grants:       map[string][]string{"platform_app": privSelectInsert, "platform_admin": privSelect},
 		ColumnGrants: map[string]map[string][]string{"platform_app": {"UPDATE": {"verified_at", "expires_at", "revoked_at"}}},
 	},
+	// platform_0025 (Phase 8, B1): the panic switch and the three kill switches, and their history. Both roles READ them and nothing else: no role inserts, updates, deletes or truncates either table (the only writers are the two
+	// SECURITY DEFINER functions platform.switch_set and platform.switch_prior_set, which run as the owner, and the trigger that writes the history; functionExecuteAllowed below). The triggers refuse a delete and a
+	// truncate to the owner too.
+	"switches":      classOf(privSelect, privSelect),
+	"switch_events": classOf(privSelect, privSelect),
 	// platform_0005: what each reserve held, charged and released; written ONLY by the ledger trigger, so both roles read it and nothing else
 	"reserves": classOf(privSelect, privSelect),
 	// platform_0006: delivery of each entitlement to module 3. Both roles read it; platform_app may record what the reconcile loop observed (these nine columns, and no others (platform_0008 added observed_version and m3_version to the seven of platform_0006): want_suspended,
@@ -576,14 +581,20 @@ var functionExecuteAllowed = map[string][]string{
 	// never required; that platform_admin cannot call them is proven by behaviour (admin_enrol_store_test.go).
 	"admin_grant(uuid, uuid, text)": {"platform_app"},
 	"admin_deactivate(uuid, uuid)":  {"platform_app"},
+	// platform_0025 (Phase 8, B1): the two writers of the switches, SECURITY DEFINER (platform_app holds SELECT and nothing else on the two tables). The migration grants EXECUTE to platform_app ON PURPOSE and to nobody else
+	// (REVOKE ALL FROM PUBLIC, then GRANT EXECUTE ... TO platform_app): the admin store calls switch_set to engage or release a switch (in one transaction with its audit row) and the leader's reconcile loop calls
+	// switch_prior_set to remember what a module's dial held before the halt was pushed. The grant is allowed here and never required; that platform_admin cannot call either is proven by behaviour (switches_store_test.go).
+	"switch_set(uuid, text, boolean, text)": {"platform_app"},
+	"switch_prior_set(text, jsonb)":         {"platform_app"},
 }
 
 // functionGrantsFloor is the fewest functions schema platform holds since platform_0011: reject_mutation, jobs_guard, unit_costs_guard, unit_costs_record_history, ledger_apply_to_balance (the
 // five of platform_0002), require_active_admin, ledger_audit_adjustment and the three trigger functions that call require_active_admin (platform_0004), ledger_check_reserve,
 // ledger_apply_to_reserves, ledger_check_release and ledger_stamp_created_at (platform_0005), ledger_apply_to_entitlements and m3_entitlements_raise_sync (platform_0006),
 // job_unit_prices_snapshot_equals_unit_costs and jobs_terminal_is_final (platform_0007), job_events_check_actor, jobs_transition_guard, jobs_record_transition and job_transition (platform_0011),
-// job_rows_frozen and job_results_after_confirm (platform_0012), unit_costs_record_reachability, set_unit_reachable and job_unit_prices_only_reachable (platform_0013). A checker that sees fewer matched too little.
-const functionGrantsFloor = 27
+// job_rows_frozen and job_results_after_confirm (platform_0012), unit_costs_record_reachability, set_unit_reachable and job_unit_prices_only_reachable (platform_0013), and, since platform_0025, switch_set, switch_prior_set, switches_guard_update and
+// switches_record_event (the floor was not raised for the functions of platform_0014 to platform_0024; it is a floor, not a count). A checker that sees fewer matched too little.
+const functionGrantsFloor = 31
 
 // checkFunctionGrants judges the EXECUTE privilege of every function of schema platform (the part of the privilege picture checkGrants does not cover): the owner is platform_owner, nobody
 // but the owner (and the roles functionExecuteAllowed names for that function) holds EXECUTE, nobody holds it WITH GRANT OPTION, every allowance names a function that exists, and the

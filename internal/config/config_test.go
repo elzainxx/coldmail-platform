@@ -219,6 +219,8 @@ func TestLoad_DefaultsAreTheDocumentedOnes(t *testing.T) {
 		"PLATFORM_LOG_FORMAT": "(by environment)", "PLATFORM_TRUSTED_PROXIES": "(unset)", "PLATFORM_METRICS_ADDR": "(unset)", "PLATFORM_VERSION": "(unset)", "PLATFORM_BACKUP_MARKER_FILE": "(unset)",
 		"PLATFORM_WATCH_INTERVAL_SECONDS": "30", "PLATFORM_ALERT_MODULE_DOWN_PROBES": "3", "PLATFORM_DRIFT_CHECK_MINUTES": "60", "PLATFORM_ALERT_M3_SYNC_MINUTES": "15", "PLATFORM_ALERT_NO_LEADER_SECONDS": "120",
 		"PLATFORM_DISK_PATH": "/", "PLATFORM_ALERT_DISK_PERCENT": "85", "PLATFORM_ALERT_DB_CONN_PERCENT": "80",
+
+		"PLATFORM_SWITCH_RECONCILE_SECONDS": "5", "PLATFORM_SWITCH_CONVERGE_ALERT_SECONDS": "60",
 	}
 	got := map[string]string{}
 	for _, v := range Vars() {
@@ -480,6 +482,8 @@ var alternatives = map[string]string{
 	VarLogFormat: "text", VarTrustedProxies: "10.1.0.0/16, fd00::/8", VarMetricsAddr: "127.0.0.1:9100", VarVersion: "2026.12.1", VarBackupMarkerFile: "/var/backups/coldmail/last_success",
 	VarWatchIntervalSeconds: "45", VarAlertModuleDownProbes: "5", VarDriftCheckMinutes: "120", VarAlertM3SyncMinutes: "25", VarAlertNoLeaderSeconds: "300",
 	VarDiskPath: "/var/lib/data", VarAlertDiskPercent: "90", VarAlertDBConnPercent: "70",
+
+	VarSwitchReconcileSeconds: "9", VarSwitchConvergeAlertSeconds: "90",
 }
 
 func TestLoad_EveryVarChangesTheConfig(t *testing.T) {

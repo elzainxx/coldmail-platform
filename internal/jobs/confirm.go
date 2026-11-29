@@ -22,8 +22,9 @@ import (
 //     without a working link is not allowed (a verify job is not asked). The module could not be asked is ErrModuleUnavailable for an immediate confirm (ignored for a scheduled one), a campaign it cannot run is ErrInfeasible.
 //     A module 1 job reads module 1's vendor reachability in the same place (syncVendor, vendor.go): the stored flag becomes module 1's current answer, so the reserve below is made at the rate it can
 //     really charge, and a price the platform cannot know (module 1 unreadable and the flag off but never set by module 1) is refused the same way for an immediate confirm.
+//     A module that is HALTED (the panic switch or its kill switch, Phase 8 B1: halt.go) refuses the confirm here, before any module is asked and with nothing held: ErrHalted. The replay above is answered whatever the switches say.
 //  1. BEGIN; the (user, module) advisory lock FIRST (money.Store.LockIn), then the job row FOR UPDATE, scoped by the user (ErrNotFound). The job must be previewed: one that was already confirmed
-//     with this key is the replay the cheap read could not see (two requests racing), any other status is ErrNotPreviewed.
+//     with this key is the replay the cheap read could not see (two requests racing), any other status is ErrNotPreviewed; and the module must not be halted (ErrHalted), judged again where every writer passes.
 //  2. the module's price rows are held FOR SHARE and the fingerprint is recomputed exactly as Preview computes it; it must equal both the one the client sent and the one stored, else
 //     ErrStalePreview (the list, the price of a reachable unit, the content, the choice or the source job's results changed). Just before that, a chained send whose source job holds `unknown`
 //     results needs the user's explicit choice (ConfirmReq.UnknownChoice): none is ErrUnknownChoiceRequired (with the number of unknown results; nothing was written), one that is not the choice
@@ -84,6 +85,11 @@ func (s *Store) Confirm(ctx context.Context, userID string, req ConfirmReq) (Con
 	case !errors.Is(err, pgx.ErrNoRows):
 		return ConfirmResult{}, opErr("confirm", s.fail(err))
 	}
+	// the panic switch or the module's kill switch (Phase 8 B1, halt.go): a halted module starts nothing, so nothing is asked of any module and nothing is held; the transaction below judges it again
+	if err := s.refuseIfHalted(ctx, userID, req.JobID); err != nil {
+		s.log.InfoContext(ctx, "confirm refused", "job", req.JobID, "reason", refusalWord(err))
+		return ConfirmResult{}, opErr("confirm", err)
+	}
 	// a send job needs a working unsubscribe link (Phase 5 S3): a store that cannot make one refuses it here, before module 3 is asked anything and before anything is held (unsubscribe.go); a replay
 	// of a job that was confirmed under a key is answered above, whatever the configuration is now
 	if err := s.requireUnsubscribe(ctx, userID, req.JobID); err != nil {
@@ -127,6 +133,9 @@ func (s *Store) Confirm(ctx context.Context, userID string, req ConfirmReq) (Con
 				return nil
 			}
 			return ErrNotPreviewed
+		}
+		if s.halted(j.Module) { // the same refusal where every writer passes (Phase 8 B1): a switch thrown while this request was on its way here still stops it
+			return ErrHalted
 		}
 		if req.ScheduledStart != nil {
 			var ok bool

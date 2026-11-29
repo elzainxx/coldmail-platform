@@ -26,6 +26,9 @@ const (
 	// (platform.jobs_engine_schedule). Whatever the dial says, the engine never waits longer than a quarter of the module's staleness limit (Config.backoff).
 	DefaultBackoffCap = 60 * time.Second
 	MaxBackoffCap     = jobs.MaxPollBackoff
+	// DefaultHaltedPoll is the longest the engine leaves a job alone while its module is halted by a switch (Phase 8 B1: PLATFORM_SWITCH_RECONCILE_SECONDS): the wait that doubles for a job that makes no progress is cut
+	// to this, so a job whose module has been released starts again within it and not within the backoff cap.
+	DefaultHaltedPoll = 5 * time.Second
 )
 
 // Config is what the engine needs. A zero field means its default; a negative one is refused by New, except SettleEvery, where a negative value means "observe a running job at every tick"
@@ -56,10 +59,13 @@ type Config struct {
 	CancelTarget time.Duration
 	// SlowStep is how long one job's step may take before the engine logs it at info level with the trace of where its time went (trace.go). Zero means DefaultSlowStep; a negative value is refused.
 	SlowStep time.Duration
+	// HaltedPoll is the longest wait between two looks at a job that is waiting only because its module is halted by a switch (Phase 8 B1: halt.go). Zero means DefaultHaltedPoll; a negative value is refused. It
+	// only shortens the backoff of such a job (never more than the backoff would give), and not at all when the backoff is switched off.
+	HaltedPoll time.Duration
 }
 
 func (c Config) withDefaults() (Config, error) {
-	for name, d := range map[string]time.Duration{"Tick": c.Tick, "StepTimeout": c.StepTimeout, "CancelTarget": c.CancelTarget, "SlowStep": c.SlowStep} {
+	for name, d := range map[string]time.Duration{"Tick": c.Tick, "StepTimeout": c.StepTimeout, "CancelTarget": c.CancelTarget, "SlowStep": c.SlowStep, "HaltedPoll": c.HaltedPoll} {
 		if d < 0 {
 			return Config{}, fmt.Errorf("jobengine: Config.%s must not be negative, got %s", name, d)
 		}
@@ -105,6 +111,9 @@ func (c Config) withDefaults() (Config, error) {
 	}
 	if c.SlowStep == 0 {
 		c.SlowStep = DefaultSlowStep
+	}
+	if c.HaltedPoll == 0 {
+		c.HaltedPoll = DefaultHaltedPoll
 	}
 	return c.withSweepDefaults()
 }
@@ -179,6 +188,9 @@ type Deps struct {
 	Now     func() time.Time // the engine's own clock, used for staleness arithmetic and throttles only (every deadline is the database's); nil: time.Now
 	// Alerts is told of a job that has been cancelling for longer than Config.CancelTarget (alerts.KindJobCancelSlow). nil means alerts.Nop: an alert is a report, never a step, and a Notifier never blocks.
 	Alerts alerts.Notifier
+	// Switches is the panic switch and the kill switches (Phase 8 B1, halt.go; *switches.Store satisfies it): while the job's module is halted the engine starts no confirmed or scheduled job of it and submits no
+	// further row of a running one, and goes on observing, recording and settling what the module already holds. nil means nothing is ever halted.
+	Switches jobs.Halter
 }
 
 // Stats counts what an engine has done since it was built (for the logs, the health report and the tests).
@@ -191,6 +203,7 @@ type Stats struct {
 	Unexpected int64 // steps that failed for any other reason (counted, logged, retried like a wait)
 	Panics     int64 // steps that panicked (logged; the loop went on)
 	Refused    int64 // jobs failed because the module refused them for good
+	Halted     int64 // steps that handed a halted module no row (the panic switch or a kill switch, halt.go)
 }
 
 // Engine is the job engine. Tick is one pass; Run ticks until its context ends. It is safe for one goroutine to Tick at a time (two engines are two instances).
@@ -203,6 +216,8 @@ type Engine struct {
 	cfg  Config
 	// alerts is told of a cancel that is slower than the target (cancelslow.go); never nil
 	alerts alerts.Notifier
+	// halt is the panic and kill switches (halt.go); nil: nothing is halted
+	halt jobs.Halter
 
 	mu       sync.Mutex
 	lastObs  map[string]observed  // job id -> what the last observation said (memory only)
@@ -215,7 +230,7 @@ type Engine struct {
 	ret    contentRetainer
 	sweeps sweepState
 
-	ticks, standby, steps, waits, conflicts, unexpected, panics, refused atomic.Int64
+	ticks, standby, steps, waits, conflicts, unexpected, panics, refused, haltedSteps atomic.Int64
 
 	// what the admin console's health screen reads (Activity): written by Run and Tick, read by anyone, and nothing the engine decides by.
 	looping  atomic.Bool
@@ -255,6 +270,7 @@ func New(d Deps, cfg Config) (*Engine, error) {
 	if d.Alerts != nil {
 		e.alerts = d.Alerts
 	}
+	e.halt = d.Switches
 	return e, nil
 }
 
@@ -275,7 +291,7 @@ func newEngine(st store, mods Modules, gate Gate, log *slog.Logger, now func() t
 // Stats returns the counters.
 func (e *Engine) Stats() Stats {
 	return Stats{Ticks: e.ticks.Load(), Standby: e.standby.Load(), Steps: e.steps.Load(), Waits: e.waits.Load(), Conflicts: e.conflicts.Load(),
-		Unexpected: e.unexpected.Load(), Panics: e.panics.Load(), Refused: e.refused.Load()}
+		Unexpected: e.unexpected.Load(), Panics: e.panics.Load(), Refused: e.refused.Load(), Halted: e.haltedSteps.Load()}
 }
 
 // Activity is what the engine lets the outside see of its rhythm, for the admin console's health screen: whether Run is going and when the last pass began. A standby instance's engine runs and ticks
@@ -395,6 +411,11 @@ func (e *Engine) notePoll(ctx context.Context, j jobs.EngineJob, progressed bool
 		}
 	}()
 	base, ceiling := e.cfg.backoffFor(j.Module, j.Status)
+	if !progressed && (j.Status == jobs.StatusConfirmed || j.Status == jobs.StatusScheduled || j.Status == jobs.StatusRunning) {
+		if halted, _ := e.halted(j.Module); halted {
+			base, ceiling = e.cfg.haltedBackoff(base, ceiling) // a job waiting on a halt is looked at again soon: a released module starts again within seconds (halt.go)
+		}
+	}
 	if _, nerr := e.st.NotePoll(ctx, j.ID, j.Status, progressed, base, ceiling); nerr != nil {
 		e.log.WarnContext(ctx, "the engine could not note what came of a step; the job stays due", "job", j.ID, "module", j.Module, "why", nerr.Error())
 	}
@@ -499,6 +520,9 @@ func (e *Engine) repair(ctx context.Context, j jobs.EngineJob) (bool, error) {
 func (e *Engine) starting(ctx context.Context, j jobs.EngineJob) (bool, error) {
 	if j.DeadlinePassed {
 		return e.expire(ctx, j)
+	}
+	if e.refuseToFeed(ctx, j, "start") { // a halted module (the panic switch or its kill switch, halt.go): nothing is handed over; the job stays as it is and its start deadline keeps running
+		return false, nil
 	}
 	mod, err := e.mods.For(ctx, j.UserID, j.Module)
 	if err != nil {
@@ -643,7 +667,13 @@ func (e *Engine) running(ctx context.Context, j jobs.EngineJob) (bool, error) {
 	progressed := false
 	var firstErr error
 
-	submitted, err := e.submitRest(ctx, &j, mod)
+	// A HALTED MODULE (the panic switch or its kill switch, halt.go) is handed no further row: what it holds is still observed, recorded and settled below, so the items it had already claimed finish and are
+	// reported once, and the job neither completes (rows are still to be handed over) nor fails.
+	halted := e.refuseToFeed(ctx, j, "submit")
+	var submitted int
+	if !halted {
+		submitted, err = e.submitRest(ctx, &j, mod)
+	}
 	progressed = progressed || submitted > 0
 	if err != nil {
 		failed, rerr := e.refusal(ctx, j, submitted, err)
@@ -687,7 +717,7 @@ func (e *Engine) running(ctx context.Context, j jobs.EngineJob) (bool, error) {
 			return true, firstErr
 		}
 	}
-	if !progressed {
+	if !progressed && !halted { // a job waiting on a halt is waiting on a decision of the operator's, not stalled: no stale event while the switch is engaged
 		e.checkStale(ctx, j)
 	}
 	return progressed, firstErr
@@ -803,6 +833,9 @@ func (e *Engine) submitRest(ctx context.Context, j *jobs.EngineJob, mod Module) 
 	for {
 		if ctx.Err() != nil {
 			return total, ctx.Err()
+		}
+		if total > 0 && e.refuseToFeed(ctx, *j, "submit") { // a switch thrown while the batches go: the next batch is not handed over (the first of a step was judged by the caller)
+			return total, nil
 		}
 		rows, err := e.st.PendingRows(ctx, j.ID, e.cfg.batch(j.Module))
 		if err != nil {

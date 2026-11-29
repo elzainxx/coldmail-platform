@@ -129,6 +129,9 @@ var chainRelations = map[string][]string{
 	"0023": {"impersonations"},
 	// platform_0024 adds the administrators' second factor: the one-time enrolment codes, the authenticators the platform enrolled and the sessions it verified (three tables), their guard triggers, and the two writers of platform.admins
 	"0024": {"admin_enrolment_codes", "admin_factors", "admin_sessions"},
+	// platform_0025 adds the panic switch and the three kill switches (Phase 8, B1): the four switches and their append-only history (two tables), the two writers (platform.switch_set and platform.switch_prior_set), and the two trigger functions
+	// that guard a change and write the history.
+	"0025": {"switch_events", "switches"},
 }
 
 // relationsThrough is the sorted union of what the listed versions add.
@@ -169,6 +172,10 @@ func downStepBefore(t *testing.T, c *pgx.Conn, v string) {
 	t.Helper()
 	when := "before down " + v
 	switch v {
+	case "0025":
+		requireRelations(t, c, relationsThrough("0000", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025"), when)
+		switchObjects(t, c, true, when)
+		adminEnrolObjects(t, c, true, when) // the nearest migration below it that has its own objects to pin here is whole
 	case "0024":
 		requireRelations(t, c, relationsThrough("0000", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024"), when)
 		adminEnrolObjects(t, c, true, when)
@@ -279,6 +286,12 @@ func downStepAfter(t *testing.T, c *pgx.Conn, v string) {
 	t.Helper()
 	when := "after down " + v
 	switch v {
+	case "0025":
+		// the two tables (and with them the four switches, the history, the triggers and the CHECKs), the two writers and the two trigger functions are gone; platform.admins, the audit log and everything of 0025 and below are untouched
+		requireRelations(t, c, relationsThrough("0000", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025"), when)
+		switchObjects(t, c, false, when)
+		adminEnrolObjects(t, c, true, when)
+		impersonationObjects(t, c, true, when)
 	case "0024":
 		// the three tables of the administrators' second factor, their guard triggers and functions and the two writers of platform.admins are gone; platform.admins and everything of 0023 and below are untouched
 		requireRelations(t, c, relationsThrough("0000", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023"), when)
@@ -1220,7 +1233,7 @@ func TestRunnerLifecycle(t *testing.T) {
 
 	// The executable expectation of the migration chain. scripts/check-migrations.sh reads this literal and fails when the
 	// newest migration is not named in it, so a migration cannot be added without extending this test.
-	wantChain := []string{"0000", "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024"}
+	wantChain := []string{"0000", "0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "0020", "0021", "0022", "0023", "0024", "0025"}
 
 	dir := repoMigrationsDir(t)
 	if onDisk := chainOnDisk(t, dir); !sameStrings(onDisk, wantChain) {

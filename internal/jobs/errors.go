@@ -46,6 +46,9 @@ var (
 	ErrSuspended = errors.New("module 3 is observed holding the user suspended")
 	// ErrModuleUnavailable: module 3 could not be asked whether the campaign is feasible (or module 1 could not be asked whether its vendor fallback is reachable, so the job cannot be priced: internal/jobs/vendor.go), and an immediate confirm will not hold anything for a job that cannot start. A scheduled confirm is not refused for it.
 	ErrModuleUnavailable = errors.New("the module is unavailable")
+	// ErrHalted: the panic switch or the job's module's kill switch is engaged (Phase 8 B1, internal/switches), so a confirm or a resume is refused and nothing was written: the job stays as it was. Previews, drafts,
+	// cancels and every read still work.
+	ErrHalted = errors.New("the module is halted by a switch")
 	// ErrIncomplete is wrapped by every *IncompleteError: the engine asked to complete or finish a job while some pending rows still have no result. Nothing was changed.
 	ErrIncomplete = errors.New("the job still has rows without a result")
 	// ErrModuleRefTaken: another job of the same module already holds the module's own job reference the engine tried to record (the unique index jobs_module_job_ref_key).
@@ -231,7 +234,7 @@ func refusalWord(err error) string {
 		{ErrNotFound, "not_found"}, {ErrBadRequest, "bad_request"}, {ErrTooManyRows, "too_many_rows"}, {ErrNothingToDo, "nothing_to_do"}, {ErrNotAllowed, "not_allowed"},
 		{ErrStalePreview, "stale_preview"}, {ErrSlotTaken, "slot_taken"}, {ErrConfirmKeyReused, "confirm_key_reused"}, {ErrNotPreviewed, "not_previewed"},
 		{ErrNoEntitlement, "no_entitlement"}, {ErrSuspended, "suspended"}, {ErrModuleUnavailable, "module_unavailable"}, {money.ErrLockTimeout, "lock_timeout"},
-		{ErrIncomplete, "incomplete"}, {ErrModuleRefTaken, "module_ref_taken"}, {ErrUnknownChoiceRequired, "unknown_choice_required"},
+		{ErrIncomplete, "incomplete"}, {ErrModuleRefTaken, "module_ref_taken"}, {ErrUnknownChoiceRequired, "unknown_choice_required"}, {ErrHalted, "halted"},
 	} {
 		if errors.Is(err, c.is) {
 			return c.word

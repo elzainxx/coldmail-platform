@@ -200,6 +200,9 @@ func (s *Store) resumeMove(ctx context.Context, mv mover) func(tx pgx.Tx, j Job)
 		if j.Status != StatusPaused {
 			return notAllowed(reasonNotPaused)
 		}
+		if s.halted(j.Module) { // Phase 8 B1 (halt.go): a halted module starts nothing, a resume included (the user's and an administrator's: both run this body); the job stays paused
+			return ErrHalted
+		}
 		if j.PausedFrom == StatusScheduled {
 			var passed bool
 			if err := tx.QueryRow(ctx, `SELECT start_deadline IS NOT NULL AND start_deadline <= now() FROM platform.jobs WHERE id = $1::uuid AND user_id = $2::uuid`, j.ID, j.UserID).Scan(&passed); err != nil {

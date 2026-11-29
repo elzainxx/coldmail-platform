@@ -512,10 +512,14 @@ func (d *m1oDial) view() map[string]any {
 		source = "override"
 		over = map[string]any{"set_by": "Ada", "set_by_id": adminLogin, "set_at": "2026-11-29T09:00:00Z", "reason": m1oReason, "audit_id": "018f0000-0000-7000-8000-000000000099"}
 	}
-	return map[string]any{
+	out := map[string]any{
 		"key": d.key, "env": "TM_" + strings.ToUpper(d.key), "value": val, "default_value": def, "env_value": env, "env_set": d.envSet, "value_type": d.vtype, "source": source,
 		"reloadable": d.reloadable, "restart_reason": restart, "secret": d.secret, "description": "A dial of module 1.", "constraint": "integer > 0", "override": over, "updated_at": nil,
 	}
+	if d.key == "fallback_mode" { // module 1 sends `allowed` for an enumerated dial only
+		out["allowed"] = []string{"off", "enabled"}
+	}
+	return out
 }
 
 func (f *m1oFake) configList(w http.ResponseWriter, _ *http.Request, _ []byte, _ string) {

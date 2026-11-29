@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -84,7 +85,7 @@ func newM1oEnv(t *testing.T) *m1oEnv {
 	}
 	opts := modclient.Options{Timeout: 30 * time.Second, Retries: 2, Backoff: 200 * time.Millisecond}
 	var err error
-	if e.mods, err = modops.New(modops.Settings{M1URL: env.base, M1OperatorKey: config.Secret(e.opKey), Options: opts, SummaryTTL: -1}); err != nil {
+	if e.mods, err = modops.New(modops.Settings{M1URL: env.base, M1OperatorKey: config.Secret(e.opKey), Options: opts, SummaryTTL: -1, Logger: slog.New(slog.NewTextHandler(m1oLog{t}, &slog.HandlerOptions{Level: slog.LevelDebug}))}); err != nil {
 		t.Fatalf("modops.New: %v", err) // never carries the URL or the key
 	}
 	t.Cleanup(e.mods.Close)
@@ -776,4 +777,12 @@ func TestM1Node_OperatorWithoutTheKeyNothingIsDoneAndNothingChanges(t *testing.T
 		t.Fatalf("control: the scan found the reason's words in %d row(s) of the platform's audit and %d of module 1's, want at least 2 and 1: it could not find a secret if there were one", p, m)
 	}
 	e.noSecretAnywhere()
+}
+
+// m1oLog gives the client's DEBUG lines to the test log: when module 1 answers something the client cannot use, the line names the route and the member (never the body), so the failure of a run says which.
+type m1oLog struct{ t *testing.T }
+
+func (w m1oLog) Write(p []byte) (int, error) {
+	w.t.Logf("the module 1 client: %s", strings.TrimSpace(string(p)))
+	return len(p), nil
 }

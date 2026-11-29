@@ -35,6 +35,7 @@ const (
 	codeSuspended         = "suspended"
 	codeInfeasible        = "infeasible"
 	codeModuleUnavailable = "module_unavailable"
+	codePlatformHalted    = "platform_halted"
 	codeNotAllowed        = "not_allowed"
 	codeBusy              = "busy"
 	codeAuthUnavailable   = "auth_unavailable"
@@ -61,6 +62,7 @@ var messages = map[string]string{
 	codeSuspended:         "Your account is suspended on this module.",
 	codeInfeasible:        "The module says this campaign cannot run.",
 	codeModuleUnavailable: "The module cannot be reached right now; try again later.",
+	codePlatformHalted:    "New work is paused right now. Nothing you have is lost: you can keep preparing your job, and start it when the pause is over.",
 	codeNotAllowed:        "The job's state does not allow this.",
 	codeBusy:              "The service is busy with another operation on the same credits; try again.",
 	codeAuthUnavailable:   "Authentication is temporarily unavailable; try again shortly.",
@@ -140,6 +142,8 @@ func classify(err error) problem {
 		return problem{status: http.StatusForbidden, code: codeSuspended, expected: true}
 	case errors.As(err, &inf):
 		return problem{status: http.StatusConflict, code: codeInfeasible, details: []any{"causes", safeCauses(inf.Causes)}, expected: true}
+	case errors.Is(err, jobs.ErrHalted):
+		return problem{status: http.StatusServiceUnavailable, code: codePlatformHalted, retryAfter: "30", expected: true}
 	case errors.Is(err, jobs.ErrModuleUnavailable):
 		return problem{status: http.StatusServiceUnavailable, code: codeModuleUnavailable, expected: true}
 	case errors.As(err, &na):

@@ -37,6 +37,10 @@
 // cancelled by its user as soon as module 1 holds it and has settled a row, and the seconds from the cancel request until the platform job is `cancelled` are measured against the target (the default of
 // PLATFORM_CANCEL_TARGET_SECONDS, read from internal/config); the books are then checked against module 1's own report, and the samples taken while it waited are printed when it fails.
 //
+// and the nine of the panic switch (switches.go; Phase 8 chunk B1, stage J9 of tests/harness/jobs/stage.sh and stage SJ-P of tests/harness/jobs/send-stage.sh): admin-new (an administrator with a live session), switch
+// and switches (the platform's admin API: POST /v1/admin/switches/{name}/engage|release and GET /v1/admin/switches), switch-wait (until a module is halted or released AND converged), module-dial (the module's OWN dial,
+// read or set by hand at the module), halt-state, halt-quiet, halt-hold and halt-grow (what the module has finished, constant for a window, or rising).
+//
 // Environment (a missing one fails the command naming it): HARNESS_ADMIN_DATABASE_URL (the harness's superuser connection), JOBS_JWT_SECRET and JOBS_JWT_ISSUER (the platform's PLATFORM_JWT_* of the
 // instances: HS256, minted per run), JOBS_M1_KEY_SECRET (the platform's PLATFORM_M1_KEY_SECRET), and, optional, JOBS_JWT_AUDIENCE (authenticated), JOBS_M1_KEY_VERSION (1), JOBS_M1_URL (http://m1:8080).
 package main
@@ -99,7 +103,7 @@ func mustJSON(v any) []byte {
 	return out
 }
 
-const usageText = `usage: jobscenario <create|confirm|confirm-retry|setup|wait|state|verify|leader|vendor|flag|preview|reserve|cancel|policy|stub|bigcancel|send-prepare|move> [flags]   (see the header of tests/harness/jobscenario/main.go)`
+const usageText = `usage: jobscenario <create|confirm|confirm-retry|setup|wait|state|verify|leader|vendor|flag|preview|reserve|cancel|policy|stub|bigcancel|send-prepare|move|admin-new|switch|switches|switch-wait|module-dial|halt-state|halt-quiet|halt-hold|halt-grow> [flags]   (see the header of tests/harness/jobscenario/main.go)`
 
 func main() { os.Exit(run(os.Args[1:])) }
 
@@ -147,6 +151,24 @@ func run(args []string) int {
 		err = cmdSendPrepare(rest)
 	case "move":
 		err = cmdMove(rest)
+	case "admin-new":
+		err = cmdAdminNew(rest)
+	case "switch":
+		err = cmdSwitch(rest)
+	case "switches":
+		err = cmdSwitches(rest)
+	case "switch-wait":
+		err = cmdSwitchWait(rest)
+	case "module-dial":
+		err = cmdModuleDial(rest)
+	case "halt-state":
+		err = cmdHaltState(rest)
+	case "halt-quiet":
+		err = cmdHaltQuiet(rest)
+	case "halt-hold":
+		err = cmdHaltHold(rest)
+	case "halt-grow":
+		err = cmdHaltGrow(rest)
 	case "-h", "--help", "help":
 		fmt.Fprintln(os.Stderr, usageText)
 		return exitUsage

@@ -145,7 +145,8 @@ func engineConfig(cfg config.Config) jobengine.Config {
 		SubmitBatchFor: map[string]int{jobs.ModuleVerify: moduleOneBatch},
 		StepTimeout:    cfg.JobStepTimeout,
 		BackoffCap:     cfg.JobBackoffCap,
-		CancelTarget:   cfg.CancelTarget, // PLATFORM_CANCEL_TARGET_SECONDS (Phase 8 A1): a job cancelling for longer is flagged and alerted (jobengine cancelslow.go)
+		HaltedPoll:     cfg.SwitchReconcile, // PLATFORM_SWITCH_RECONCILE_SECONDS (Phase 8 B1): a job waiting on a halted module is looked at again within it (jobengine halt.go)
+		CancelTarget:   cfg.CancelTarget,    // PLATFORM_CANCEL_TARGET_SECONDS (Phase 8 A1): a job cancelling for longer is flagged and alerted (jobengine cancelslow.go)
 		// the two housekeeping rules (internal/jobengine sweep.go): the pause limit (PLATFORM_JOB_PAUSE_MAX_DAYS) and the content retention (PLATFORM_CONTENT_RETENTION_DAYS)
 		PauseMax:       cfg.JobPauseMax,
 		RetentionAfter: cfg.ContentRetention,
@@ -167,7 +168,7 @@ func newJobEngine(cfg config.Config, deps apiDeps, leader *entitlements.Leader, 
 		return nil, errors.New("the job store or the module registry was not built")
 	}
 	// The engine's alerts (a cancel that is slow: alerts.KindJobCancelSlow) go to the process's one notifier (alerts.go: the webhook, or the log when there is none); its lines carry `loop=jobengine` and a `job`.
-	eng, err := jobengine.New(jobengine.Deps{Store: deps.Jobs, Modules: deps.Registry, Leader: leader, Log: log.With("loop", "jobengine"), Alerts: deps.Alerts.Notifier()}, engineConfig(cfg))
+	eng, err := jobengine.New(jobengine.Deps{Store: deps.Jobs, Modules: deps.Registry, Leader: leader, Log: log.With("loop", "jobengine"), Alerts: deps.Alerts.Notifier(), Switches: deps.halter()}, engineConfig(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("build the job engine: %w", err)
 	}

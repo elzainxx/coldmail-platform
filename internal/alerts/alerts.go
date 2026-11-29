@@ -16,17 +16,18 @@ const (
 
 // The closed list of alert kinds (Phase 8, B2 and the chunks before it). A kind is added here first; the webhook payload carries it as `kind`.
 const (
-	KindJobCancelSlow     = "job_cancel_slow"     // a job has been cancelling longer than PLATFORM_CANCEL_TARGET_SECONDS
-	KindJobStale          = "job_stale"           // a running job made no progress for longer than its module's staleness limit
-	KindModuleDown        = "module_down"         // a module did not answer its health route for the dial's number of probes
-	KindBalanceDrift      = "balance_drift"       // the scheduled drift check found a row
-	KindM3SyncStuck       = "m3_sync_stuck"       // an entitlement's wanted state has not converged within the dial
-	KindLeaderLost        = "leader_lost"         // this instance lost the leader lock, or no instance has led for the dial
-	KindBreakGlassOn      = "break_glass_on"      // the module-3 credential reveal route has been enabled longer than the dial
-	KindDiskNearFull      = "disk_near_full"      // the data disk of the host is past the dial
-	KindDBConnectionsNear = "db_connections_near" // the database connections in use are past the dial's share of the limit
-	KindPanicSwitch       = "panic_switch"        // the panic switch (or a module kill switch) was thrown: the owner is told at once
-	KindTest              = "test"                // the alert an administrator sends to prove the webhook works
+	KindJobCancelSlow      = "job_cancel_slow"      // a job has been cancelling longer than PLATFORM_CANCEL_TARGET_SECONDS
+	KindJobStale           = "job_stale"            // a running job made no progress for longer than its module's staleness limit
+	KindModuleDown         = "module_down"          // a module did not answer its health route for the dial's number of probes
+	KindBalanceDrift       = "balance_drift"        // the scheduled drift check found a row
+	KindM3SyncStuck        = "m3_sync_stuck"        // an entitlement's wanted state has not converged within the dial
+	KindLeaderLost         = "leader_lost"          // this instance lost the leader lock, or no instance has led for the dial
+	KindBreakGlassOn       = "break_glass_on"       // the module-3 credential reveal route has been enabled longer than the dial
+	KindDiskNearFull       = "disk_near_full"       // the data disk of the host is past the dial
+	KindDBConnectionsNear  = "db_connections_near"  // the database connections in use are past the dial's share of the limit
+	KindPanicSwitch        = "panic_switch"         // the panic switch (or a module kill switch) was thrown: the owner is told at once
+	KindSwitchNotConverged = "switch_not_converged" // a module has not taken the halt (or its restore) a switch asked for within PLATFORM_SWITCH_CONVERGE_ALERT_SECONDS
+	KindTest               = "test"                 // the alert an administrator sends to prove the webhook works
 )
 
 // Alert is one thing that needs a human.
@@ -55,7 +56,7 @@ func (nopNotifier) Notify(context.Context, Alert) {}
 func Kinds() []string {
 	return []string{
 		KindJobCancelSlow, KindJobStale, KindModuleDown, KindBalanceDrift, KindM3SyncStuck, KindLeaderLost,
-		KindBreakGlassOn, KindDiskNearFull, KindDBConnectionsNear, KindPanicSwitch, KindTest,
+		KindBreakGlassOn, KindDiskNearFull, KindDBConnectionsNear, KindPanicSwitch, KindSwitchNotConverged, KindTest,
 	}
 }
 

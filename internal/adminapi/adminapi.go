@@ -27,6 +27,7 @@ import (
 	"github.com/coldmail-platform/platform/internal/admin"
 	"github.com/coldmail-platform/platform/internal/auth"
 	"github.com/coldmail-platform/platform/internal/logging"
+	"github.com/coldmail-platform/platform/internal/switches"
 	"github.com/coldmail-platform/platform/internal/tenant"
 )
 
@@ -109,6 +110,14 @@ type Deps struct {
 	AdminMgmt AdminManager
 	// EnrolCodeTTL is how long an enrolment code lasts (the dial PLATFORM_ADMIN_ENROL_CODE_MINUTES, Config.AdminEnrolCodeTTL); 0 means 30 minutes.
 	EnrolCodeTTL time.Duration
+
+	// SwitchAdmin is what the panic and kill switch routes call (*admin.Store satisfies it); nil means Store (the production wiring). Tests give a fake.
+	SwitchAdmin SwitchAdmin
+	// SwitchDials are the three modules' halt dials, read live by GET /v1/admin/switches for the modules something concerns (built by internal/app over the module operator clients); the zero value reads nothing
+	// (every module is then "not configured" in that answer).
+	SwitchDials switches.Dials
+	// SwitchCache is the process's cached reading of the switches (*switches.Store): dropped after a change so that this process sees it at once; nil: nothing to drop.
+	SwitchCache SwitchCache
 }
 
 // API serves the admin routes. It holds nothing that changes after New.
@@ -174,7 +183,7 @@ type route struct {
 // allRoutes is the whole surface: one group per slice, each in its own file.
 func allRoutes() []route {
 	var out []route
-	for _, g := range [][]route{coreRoutes, usersRoutes, auditRoutes, monitorRoutes, impersonationRoutes, modulesRoutes, modulesM1Routes, breakglassRoutes, adminsRoutes, alertsRoutes} {
+	for _, g := range [][]route{coreRoutes, usersRoutes, auditRoutes, monitorRoutes, impersonationRoutes, modulesRoutes, modulesM1Routes, breakglassRoutes, adminsRoutes, alertsRoutes, switchesRoutes} {
 		out = append(out, g...)
 	}
 	return out

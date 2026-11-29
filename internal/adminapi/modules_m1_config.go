@@ -20,28 +20,30 @@ import (
 
 // m1ConfigEntry is a dial as the console receives it: module 1's entry with the value rules above applied. Hidden is true when value, default_value and env_value are not module 1's.
 type m1ConfigEntry struct {
-	Key           string             `json:"key"`
-	Env           string             `json:"env"`
-	Value         any                `json:"value"`
-	DefaultValue  any                `json:"default_value"`
-	EnvValue      any                `json:"env_value"`
-	EnvSet        bool               `json:"env_set"`
-	ValueType     string             `json:"value_type"`
-	Source        string             `json:"source"`
-	Reloadable    bool               `json:"reloadable"`
-	RestartReason *string            `json:"restart_reason"`
-	Secret        bool               `json:"secret"`
-	Description   string             `json:"description"`
-	Constraint    string             `json:"constraint"`
-	Override      *modops.M1Override `json:"override"`
-	UpdatedAt     *string            `json:"updated_at"`
-	Hidden        bool               `json:"hidden"`
+	Key           string  `json:"key"`
+	Env           string  `json:"env"`
+	Value         any     `json:"value"`
+	DefaultValue  any     `json:"default_value"`
+	EnvValue      any     `json:"env_value"`
+	EnvSet        bool    `json:"env_set"`
+	ValueType     string  `json:"value_type"`
+	Source        string  `json:"source"`
+	Reloadable    bool    `json:"reloadable"`
+	RestartReason *string `json:"restart_reason"`
+	Secret        bool    `json:"secret"`
+	Description   string  `json:"description"`
+	Constraint    string  `json:"constraint"`
+	// Allowed lists the accepted words of an enumerated dial (`serving`, `accept_and_defer`, `reject`); empty for every other dial.
+	Allowed   []string           `json:"allowed"`
+	Override  *modops.M1Override `json:"override"`
+	UpdatedAt *string            `json:"updated_at"`
+	Hidden    bool               `json:"hidden"`
 }
 
 func m1ConfigEntryOf(e modops.M1ConfigEntry) m1ConfigEntry {
 	v := m1ConfigEntry{
 		Key: e.Key, Env: e.Env, EnvSet: e.EnvSet, ValueType: e.ValueType, Source: e.Source, Reloadable: e.Reloadable, RestartReason: e.RestartReason, Secret: e.Secret,
-		Description: e.Description, Constraint: e.Constraint, Override: e.Override, UpdatedAt: e.UpdatedAt,
+		Description: e.Description, Constraint: e.Constraint, Allowed: e.Allowed, Override: e.Override, UpdatedAt: e.UpdatedAt,
 	}
 	switch {
 	case e.Secret:

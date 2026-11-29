@@ -147,9 +147,15 @@ The list is closed: a kind is added in `internal/alerts/alerts.go` first, and a 
 
 ### `panic_switch`
 
-**Raised when:** the panic switch, or the kill switch of one module, was thrown. You are told at once. Raised by the switch itself (Phase 8 chunk B1), through the same notifier, not by the alert watch.
+**Raised when:** the panic switch, or the kill switch of one module, was thrown (engaged) or released. You are told at once, by the request that did it, after the change was committed. Raised by the switch itself (Phase 8 chunk B1), through the same notifier, not by the alert watch. Key `panic_switch:<switch>:<engage or release>:<the change's time in nanoseconds>`, so every change is its own alert and the dedupe window never swallows a second throw; severity `critical` for the panic being engaged and `warning` for every other change; `detail` has `switch` (`panic`, `kill_m1`, `kill_m2` or `kill_m3`), `engaged` (true or false) and `changed_by_id` (the administrator's id; the reason is in the audit log, not here).
 
-**What to do:** confirm that someone meant it (the audit log says who). The runbook says how to look at what was halted and how to resume; nothing sent so far is lost.
+**What to do:** confirm that someone meant it (the audit log says who and why: the rows `switch.engage` and `switch.release`). The panic and kill switches page of the admin console shows what is halted and whether each module has taken the halt; to resume, release the switch (nothing sent so far is lost, and nothing is sent twice).
+
+### `switch_not_converged`
+
+**Raised when:** a switch is engaged (or was just released) and a module has not taken what it asks within `PLATFORM_SWITCH_CONVERGE_ALERT_SECONDS` (60 by default): the module's own dial (module 1: `frontdoor_mode`; modules 2 and 3: `dispatch_mode`) does not read back as halting new work (or, after a release, as the value it held before). Raised by the reconcile loop of the leader (Phase 8 chunk B1), which pushes, reads back and tries again every `PLATFORM_SWITCH_RECONCILE_SECONDS` and never gives up: a module that is down when the switch is thrown is halted when it comes back. Key `switch_not_converged:<module>` (`m1`, `m2`, `m3`), severity `critical`; `detail` has `module`, `desired` (the dial's value the platform is asking for), `observed` (what it last read, or `unknown`), `seconds` (how long the module has not converged) and `reason` (one closed word, never a module's text: the operator client's own, for modules 2 and 3 `unconfigured`, `unauthorized`, `conflict`, `invalid`, `unavailable`, `timeout` or `failed`, and for module 1 its codes such as `module_unavailable`, `restart_required`, `invalid_value` or `module_error`; and the platform's: `no_operator` when it holds no operator key for the module, `read_back_differs` when the module answered and did not keep the value, `panic` or `failed`). The platform itself has stopped feeding the module the moment the switch was engaged (no new row, no new job), so what a module that is down keeps is only what it had already been given.
+
+**What to do:** open the module's health in the admin console, restart the module or fix the platform's operator key for it (`PLATFORM_M1_OPERATOR_KEY`, `PLATFORM_M2_ADMIN_TOKEN`, `PLATFORM_M3_ADMIN_TOKEN`), or set the dial by hand (the console's module configuration page): the loop sees it and stops alerting. Nothing is lost while it is unconverged; the alert is repeated once per dedupe window.
 
 ### `test`
 

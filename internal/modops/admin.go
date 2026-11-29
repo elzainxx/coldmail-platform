@@ -22,6 +22,8 @@ type Settings struct {
 	M2Token, M3Token config.Secret
 	// M1OperatorKey is module 1's operator key (PLATFORM_M1_OPERATOR_KEY; module 1 holds only its SHA-256): the credential of its operator API (M1Ops), not of its callers' API, which takes each user's own key.
 	M1OperatorKey config.Secret
+	// Logger receives module 1's DEBUG lines (M1Ops.refuse): which member of an answer was refused, never the answer. nil logs nothing.
+	Logger *slog.Logger
 	// HTTPClient is the transport (copied by modclient, which never follows a redirect); nil gets a fresh one with no proxy.
 	HTTPClient *http.Client
 	// Options are modclient's dials (timeout, retries, backoff); modclient.FromConfig(cfg) builds them.
@@ -96,7 +98,7 @@ func New(s Settings) (*Admin, error) {
 		if err != nil {
 			return nil, errors.New("modops: the m1 address or operator key cannot be used")
 		}
-		a.m1 = &M1Ops{c: c}
+		a.m1 = &M1Ops{c: c, log: s.Logger}
 	}
 	return a, nil
 }
@@ -104,10 +106,15 @@ func New(s Settings) (*Admin, error) {
 // FromConfig builds an Admin from the platform's configuration: module 1's address (anonymous probes, and its operator API with PLATFORM_M1_OPERATOR_KEY), module 2's address with
 // PLATFORM_M2_ADMIN_TOKEN, module 3's address with PLATFORM_M3_ADMIN_TOKEN, and modclient's dials. hc may be nil.
 func FromConfig(cfg config.Config, hc *http.Client) (*Admin, error) {
+	return FromConfigLogged(cfg, hc, nil)
+}
+
+// FromConfigLogged is FromConfig with the logger that receives module 1's DEBUG lines (which member of an answer the client refused; never the answer). log may be nil.
+func FromConfigLogged(cfg config.Config, hc *http.Client, log *slog.Logger) (*Admin, error) {
 	return New(Settings{
 		M1URL: cfg.M1URL, M2URL: cfg.M2URL, M3URL: cfg.M3URL,
 		M2Token: cfg.M2AdminToken, M3Token: cfg.M3AdminToken, M1OperatorKey: cfg.M1OperatorKey,
-		HTTPClient: hc, Options: modclient.FromConfig(cfg),
+		HTTPClient: hc, Options: modclient.FromConfig(cfg), Logger: log,
 	})
 }
 

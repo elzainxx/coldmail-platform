@@ -61,6 +61,7 @@ mint_run() { # mode: good | empty | short | same | samevendor | samejwtvendor | 
       same)          openssl() { printf '%064x\n' 7; };;
       samevendor)    openssl() { local n; n="$(bumpf ossl)"; [ "$n" -le 2 ] || n=2; printf '%064x\n' "$(( n * 4097 + 31 ))"; };;      # the third value equals the second
       samejwtvendor) openssl() { local n; n="$(bumpf ossl)"; [ "$n" -ne 3 ] || n=1; printf '%064x\n' "$(( n * 4097 + 31 ))"; };;      # the third value equals the first
+      sameoperator)  openssl() { local n; n="$(bumpf ossl)"; [ "$n" -le 3 ] || n=3; printf '%064x\n' "$(( n * 4097 + 31 ))"; };;      # the fourth value (module 1's operator key) equals the third
       *)             openssl() { printf '%064x\n' "$(( $(bumpf ossl) * 4097 + 31 ))"; };;
     esac
     case "$1" in
@@ -73,12 +74,13 @@ mint_run() { # mode: good | empty | short | same | samevendor | samejwtvendor | 
 out="$(mint_run good)"; rc=$?
 verdict "jobs_mint: a good mint" 0 "masked, none printed" "$out" "$rc"
 env="$T/w-good/harness.env"
-verdict "jobs_mint: exactly three H_ lines in the env file, one of each name" 0 "three" "$([ "$(grep -c '^H_' "$env")" = 3 ] && [ "$(grep -c '^H_JOBS_JWT_SECRET=' "$env")" = 1 ] && [ "$(grep -c '^H_JOBS_M1_KEY_SECRET=' "$env")" = 1 ] && [ "$(grep -c '^H_JOBS_VENDOR_KEY=' "$env")" = 1 ] && echo three || echo "$(grep -c '^H_' "$env") lines")" 0
-verdict "jobs_mint: all three are 64 hexadecimal characters and differ" 0 "hex64-different" "$(a="$(sed -n 's/^H_JOBS_JWT_SECRET=//p' "$env")"; b="$(sed -n 's/^H_JOBS_M1_KEY_SECRET=//p' "$env")"; c="$(sed -n 's/^H_JOBS_VENDOR_KEY=//p' "$env")"; [ "$(printf '%s\n%s\n%s\n' "$a" "$b" "$c" | grep -cE '^[0-9a-f]{64}$')" = 3 ] && [ "$a" != "$b" ] && [ "$a" != "$c" ] && [ "$b" != "$c" ] && echo hex64-different || echo WRONG)" 0
-verdict "jobs_mint: all three were masked BEFORE they were written to the env file" 0 "3 before, 0 after" "$(printf '%s before, %s after' "$(grep -c BEFORE_WRITE "$T/w-good/mask.log")" "$(grep -c AFTER_WRITE "$T/w-good/mask.log" || true)")" 0
-sa="$(sed -n 's/^H_JOBS_JWT_SECRET=//p' "$env")"; sb="$(sed -n 's/^H_JOBS_M1_KEY_SECRET=//p' "$env")"; sc="$(sed -n 's/^H_JOBS_VENDOR_KEY=//p' "$env")"
-case "$out" in *"$sa"*|*"$sb"*|*"$sc"*) leaked=yes;; *) leaked=no;; esac
-verdict "jobs_mint: the output never shows a secret (the vendor key included)" 0 "no" "$leaked" 0
+verdict "jobs_mint: exactly five H_ lines in the env file (the four secrets and the hash of module 1's operator key), one of each name" 0 "five" "$([ "$(grep -c '^H_' "$env")" = 5 ] && [ "$(grep -c '^H_JOBS_JWT_SECRET=' "$env")" = 1 ] && [ "$(grep -c '^H_JOBS_M1_KEY_SECRET=' "$env")" = 1 ] && [ "$(grep -c '^H_JOBS_VENDOR_KEY=' "$env")" = 1 ] && [ "$(grep -c '^H_JOBS_M1_OPERATOR_KEY=' "$env")" = 1 ] && [ "$(grep -c '^H_JOBS_M1_OPERATOR_HASH=' "$env")" = 1 ] && echo five || echo "$(grep -c '^H_' "$env") lines")" 0
+verdict "jobs_mint: the four secrets are 64 hexadecimal characters and differ" 0 "hex64-different" "$(a="$(sed -n 's/^H_JOBS_JWT_SECRET=//p' "$env")"; b="$(sed -n 's/^H_JOBS_M1_KEY_SECRET=//p' "$env")"; c="$(sed -n 's/^H_JOBS_VENDOR_KEY=//p' "$env")"; d="$(sed -n 's/^H_JOBS_M1_OPERATOR_KEY=//p' "$env")"; [ "$(printf '%s\n%s\n%s\n%s\n' "$a" "$b" "$c" "$d" | grep -cE '^[0-9a-f]{64}$')" = 4 ] && [ "$a" != "$b" ] && [ "$a" != "$c" ] && [ "$b" != "$c" ] && [ "$d" != "$a" ] && [ "$d" != "$b" ] && [ "$d" != "$c" ] && echo hex64-different || echo WRONG)" 0
+verdict "jobs_mint: module 1's operator hash is the SHA-256 of the operator key (module 1 holds the hash, the platform the key)" 0 "hash-of-key" "$(d="$(sed -n 's/^H_JOBS_M1_OPERATOR_KEY=//p' "$env")"; h="$(sed -n 's/^H_JOBS_M1_OPERATOR_HASH=//p' "$env")"; [ -n "$d" ] && [ "$h" = "$(printf %s "$d" | sha256sum | cut -d' ' -f1)" ] && [ "$h" != "$d" ] && echo hash-of-key || echo "WRONG: $h")" 0
+verdict "jobs_mint: all four secrets were masked BEFORE they were written to the env file" 0 "4 before, 0 after" "$(printf '%s before, %s after' "$(grep -c BEFORE_WRITE "$T/w-good/mask.log")" "$(grep -c AFTER_WRITE "$T/w-good/mask.log" || true)")" 0
+sa="$(sed -n 's/^H_JOBS_JWT_SECRET=//p' "$env")"; sb="$(sed -n 's/^H_JOBS_M1_KEY_SECRET=//p' "$env")"; sc="$(sed -n 's/^H_JOBS_VENDOR_KEY=//p' "$env")"; sd="$(sed -n 's/^H_JOBS_M1_OPERATOR_KEY=//p' "$env")"
+case "$out" in *"$sa"*|*"$sb"*|*"$sc"*|*"$sd"*) leaked=yes;; *) leaked=no;; esac
+verdict "jobs_mint: the output never shows a secret (the vendor key and module 1's operator key included)" 0 "no" "$leaked" 0
 out="$(mint_run empty)"; rc=$?
 verdict "jobs_mint: a tool that printed nothing is refused" 1 "could not mint the jobs scope's three secrets" "$out" "$rc"
 out="$(mint_run short)"; rc=$?
@@ -89,6 +91,8 @@ out="$(mint_run samevendor)"; rc=$?
 verdict "jobs_mint: a vendor key equal to the key-derivation secret is refused" 1 "the jobs scope's vendor key equals another of its secrets" "$out" "$rc"
 out="$(mint_run samejwtvendor)"; rc=$?
 verdict "jobs_mint: a vendor key equal to the JWT secret is refused" 1 "the jobs scope's vendor key equals another of its secrets" "$out" "$rc"
+out="$(mint_run sameoperator)"; rc=$?
+verdict "jobs_mint: an operator key equal to another secret of the run is refused (the four must differ)" 1 "module 1's operator key equals another secret of this run" "$out" "$rc"
 out="$(mint_run noenv)"; rc=$?
 verdict "jobs_mint: no env file" 1 "the env file is missing" "$out" "$rc"
 out="$(mint_run mode644)"; rc=$?
@@ -228,13 +232,13 @@ verdict "jobs_summary: a J6 line the stage does not know" 1 "J6 printed $((nj6 +
 rnd() { local n="$1" i=0 s=""; while [ "$i" -lt "$n" ]; do s="$s$(printf '%02x' $((RANDOM % 256)))"; i=$((i+1)); done; printf '%s\n' "$s"; }
 b64u() { printf '%s' "$1" | base64 | tr -d '=\n' | tr '+/' '-_'; }
 FAKE_JWT="$(b64u '{"alg":"HS256","typ":"JWT"}').$(b64u '{"sub":"stand-in","role":"authenticated"}').$(b64u 'a-signature-of-some-length')"   # built here, never stored: a token-shaped string must not sit in a committed file
-SA="$(rnd 32)"; SB="$(rnd 32)"; SV="$(rnd 32)"
+SA="$(rnd 32)"; SB="$(rnd 32)"; SV="$(rnd 32)"; SO="$(rnd 32)"
 leak_run() { # <jobs-a log> <jobs-b log> <m1j log> <jobsdns log> <the scenario program's own log> [empty-secrets] [kept log of module 1: its text, or NONE for no kept log, or EMPTY for an empty one]
   rm -rf "$T/lk"; mkdir -p "$T/lk"; printf '%s' "$1" > "$T/lk/jobs-a.txt"; printf '%s' "$2" > "$T/lk/jobs-b.txt"; printf '%s' "$3" > "$T/lk/m1j.txt"; printf '%s' "$4" > "$T/lk/jobsdns.txt"; printf '%s\n' "$5" > "$T/lk/jobs-run.log"
   case "${7:-NONE}" in NONE) ;; EMPTY) : > "$T/lk/jobs-m1j-before-switch-1.log";; *) printf '%s\n' "$7" > "$T/lk/jobs-m1j-before-switch-1.log";; esac
   ( set -u; WORK="$T/lk"; export WORK; . "$T/env.sh"; . "$HERE/stage.sh"
     DC() { if [ "$1" = logs ]; then cat "$T/lk/${@: -1}.txt"; else return 1; fi; }
-    if [ -n "${6:-}" ]; then JOBS_JWT=""; JOBS_M1K=""; JOBS_VENDOR=""; else JOBS_JWT="$SA"; JOBS_M1K="$SB"; JOBS_VENDOR="$SV"; fi
+    if [ -n "${6:-}" ]; then JOBS_JWT=""; JOBS_M1K=""; JOBS_VENDOR=""; JOBS_M1OP=""; else JOBS_JWT="$SA"; JOBS_M1K="$SB"; JOBS_VENDOR="$SV"; JOBS_M1OP="$SO"; fi
     jobs_secret_leak ) 2>&1
 }
 out="$(leak_run 'engine started' 'standby' 'drainer starting' 'dns up' 'verify ok')"; rc=$?
@@ -250,6 +254,10 @@ out="$(leak_run 'engine' 'standby' "a key $SV was here" 'dns' 'fine')"; rc=$?
 verdict "jobs_secret_leak: the stand-in vendor key in module 1's present log is red" 1 "appears in leak-m1j.log (the log is not shown" "$out" "$rc" "$SV"
 out="$(leak_run 'engine' 'standby' 'drainer' 'dns' 'fine' "" "the vendor key $SV in the container the switch replaced")"; rc=$?
 verdict "jobs_secret_leak: the stand-in vendor key in a log module 1 kept before a switch is red, naming it" 1 "appears in jobs-m1j-before-switch-1.log (the log is not shown" "$out" "$rc" "$SV"
+out="$(leak_run 'engine' 'standby' "operator key $SO in a log" 'dns' 'fine')"; rc=$?
+verdict "jobs_secret_leak: module 1's operator key in module 1's log is red, names the log, shows nothing" 1 "appears in leak-m1j.log (the log is not shown" "$out" "$rc" "$SO"
+out="$(leak_run 'engine' 'standby' 'drainer' 'dns' "Authorization: Bearer $SO")"; rc=$?
+verdict "jobs_secret_leak: module 1's operator key in the scenario program's own output is red" 1 "appears in jobs-run.log" "$out" "$rc" "$SO"
 out="$(leak_run 'engine' 'standby' 'drainer' 'dns' 'fine' "" EMPTY)"; rc=$?
 verdict "jobs_secret_leak: an empty log kept before a switch is a scan of nothing" 1 "the log jobs-m1j-before-switch-1.log, which the leak check must read, is missing or empty" "$out" "$rc"
 out="$(leak_run 'engine' 'standby' 'drainer' 'dns' "key=$SV")"; rc=$?
@@ -484,15 +492,26 @@ verdict "jobs_j8_summary: a J8 line the stage does not know" 1 "J8 printed $((nj
 cat > "$T/j8-env.sh" <<'EOF'
 # stand-ins for what jobs_j8 calls: the scenario program (jobs_scn: it prints what J8_OUT says and exits J8_RC), the instance, module 1's switch and the logs. Every call is traced.
 JOBS_API_A="http://jobs-a:8080"
-: > "$WORK/j8-trace.log"; : > "$WORK/j8-scn.log"; : > "$WORK/j8-sql.log"
+: > "$WORK/j8-trace.log"; : > "$WORK/j8-scn.log"; : > "$WORK/j8-sql.log"; : > "$WORK/j8-logs.log"
 jobs_up() { echo "up $1" >> "$WORK/j8-trace.log"; }
 jobs_m1j_vendor() { echo "m1j $1" >> "$WORK/j8-trace.log"; }
 DC() {
   case "$1" in
     logs)
+      echo "$*" >> "$WORK/j8-logs.log"
       case "${@: -1}" in
-        jobs-a) printf 'jobs-a  | {"msg":"a job step took longer than the slow-step limit","job":"%s","step":"cancelling","phases":"cancel 14.9s (failed: timed out)"}\njobs-a  | {"msg":"results recorded","job":"%s"}\njobs-a  | {"msg":"a line of another job","job":"ffffffff-0000-4000-8000-0000000000ff"}\n' "$J8_JOB" "$J8_JOB";;
-        m1j)    echo "m1j     | module 1 logged a line";;
+        jobs-a) printf 'jobs-a  | {"msg":"a job step took longer than the slow-step limit","job":"%s","step":"cancelling","phases":"cancel 14.9s (failed: timed out)"}\njobs-a  | {"msg":"results recorded","job":"%s"}\njobs-a  | {"msg":"a line of another job","job":"ffffffff-0000-4000-8000-0000000000ff"}\n' "$J8_JOB" "$J8_JOB"
+                printf 'jobs-a  | {"time":"2026-11-29T12:00:05.100Z","level":"DEBUG","msg":"module 1 answered the cancel","job":"%s","outcome":"cancelled"}\n' "$J8_JOB"
+                printf 'jobs-a  | {"time":"2026-11-29T12:00:50.600Z","level":"DEBUG","msg":"the module cannot answer; the job stays where it is","job":"%s","why":"cancel timed out"}\n' "$J8_JOB"
+                printf 'jobs-a  | {"time":"2026-11-29T12:00:51.000Z","level":"DEBUG","msg":"the observe walk ended","job":"%s","pages":94,"module_ms":6700,"store_ms":4000}\n' "$J8_JOB"
+                printf 'jobs-a  | {"time":"2026-11-29T12:00:51.100Z","level":"DEBUG","msg":"module 1 results walk ended","module_job":"11111111-2222-4333-8444-555555555555","pages":94,"slowest_page_ms":300}\n'
+                printf 'jobs-a  | {"time":"2026-11-29T12:00:52.000Z","level":"DEBUG","msg":"module 1 answered the cancel","job":"ffffffff-0000-4000-8000-0000000000ff","outcome":"cancelled-of-another-job"}\n';;
+        m1j)    echo "m1j     | module 1 logged a line"
+                echo "m1j-1  | 2026/11/29 12:00:01 cancel: job=11111111-2222-4333-8444-555555555555 outcome=cancelled mark_ms=3 sweep_ms=44000 chunks=19 rows=93803 total_ms=45010 pool=3/12 pool_waits=0 pool_wait_ms=0"
+                echo "m1j-1  | 2026/11/29 12:00:02 cancel: slow chunk job=11111111-2222-4333-8444-555555555555 rows=5000 chunk_size=5000 ms=4100"
+                echo "m1j-1  | 2026/11/29 12:00:03 cancel-sweep: moved 12 unclaimed row(s) of cancelled job(s) to cancelled (pass: jobs=1 rows=12)"
+                echo "m1j-1  | 2026/11/29 12:00:04 queue drainer: starting (worker=w lease_ttl=1m5s batch=10)"
+                echo "m1j-1  | 2026/11/29 12:00:05 queue drainer: cancel gate failed for item x (left leased, not probed): boom";;
       esac
       return 0;;
     exec)
@@ -532,6 +551,7 @@ j8run() { # <mode: all (default) | rc1 | rc1nojob | missing:<name> | twice:<name
     echo "TRACE: $(tr '\n' '|' < "$W/j8-trace.log")"
     echo "SCN: $(tr '\n' '|' < "$W/j8-scn.log")"
     echo "SQL: $(wc -l < "$W/j8-sql.log" | tr -d ' ') statement(s)"
+    echo "LOGCALLS: $(tr '\n' '|' < "$W/j8-logs.log")"
     echo "J8LOG: $(grep -c '^J8 OK ' "$W/jobs-j8.log") lines" ) 2>&1
 }
 out="$(j8run)"; rc=$?
@@ -542,6 +562,18 @@ verdict "jobs_j8: ... and gives the scenario program the list size and NO target
 verdict "jobs_j8: ... and says the seconds, the database's seconds, the split and module 1's end" 0 "was cancelled 41.2 s after the request (the database says 41 s; target 60 s): cancelling to completing 40.1 s, completing to cancelled 0.9 s; module 1 ended: complete complete=true submitted=99960 settled=600 cancelled=99360 pending=0 cancel_requested=true; 590 charge row(s)" "$out" "$rc"
 verdict "jobs_j8: ... and prints the engine's slow-step lines of THAT job, and none of another job's" 0 "1 engine step(s) of job 00000000-0000-4000-8000-0000000000e8 took longer than the slow-step limit" "$out" "$rc" "a line of another job"
 verdict "jobs_j8: ... the slow-step line carries its phases" 0 "cancel 14.9s (failed: timed out)" "$out" "$rc"
+verdict "jobs_j8: ON A GREEN RUN the timeline prints module 1's per-call cancel line, prefixed J8 m1 |" 0 "J8 m1 | 2026/11/29 12:00:01 cancel: job=11111111-2222-4333-8444-555555555555 outcome=cancelled mark_ms=3 sweep_ms=44000 chunks=19 rows=93803 total_ms=45010 pool=3/12" "$out" "$rc"
+verdict "jobs_j8: ... and its slow chunk line" 0 "J8 m1 | 2026/11/29 12:00:02 cancel: slow chunk job=11111111-2222-4333-8444-555555555555 rows=5000 chunk_size=5000 ms=4100" "$out" "$rc"
+verdict "jobs_j8: ... and its maintenance pass (a line that holds cancel-sweep:)" 0 "J8 m1 | 2026/11/29 12:00:03 cancel-sweep: moved 12 unclaimed row(s)" "$out" "$rc"
+verdict "jobs_j8: ... and counts them (three lines of module 1's)" 0 "J8 timeline: 3 line(s) of module 1's log since" "$out" "$rc"
+verdict "jobs_j8: ... and prints no other line of module 1's (the drainer's, a line that says 'cancel gate' and not 'cancel:')" 0 "J8 m1 |" "$out" "$rc" "queue drainer"
+verdict "jobs_j8: ... the engine's debug line of a Cancel call that returned, with its time, prefixed J8 engine |" 0 'J8 engine | {"time":"2026-11-29T12:00:05.100Z","level":"DEBUG","msg":"module 1 answered the cancel","job":"00000000-0000-4000-8000-0000000000e8","outcome":"cancelled"}' "$out" "$rc"
+verdict "jobs_j8: ... the one of a Cancel call that did not answer, with its reason" 0 'J8 engine | {"time":"2026-11-29T12:00:50.600Z","level":"DEBUG","msg":"the module cannot answer; the job stays where it is","job":"00000000-0000-4000-8000-0000000000e8","why":"cancel timed out"}' "$out" "$rc"
+verdict "jobs_j8: ... the observe walk's own line, and the listing's (which names module 1's id of the job)" 0 'J8 engine | {"time":"2026-11-29T12:00:51.100Z","level":"DEBUG","msg":"module 1 results walk ended","module_job":"11111111-2222-4333-8444-555555555555"' "$out" "$rc"
+verdict "jobs_j8: ... the slow step too, in the same timeline (not only in the evidence)" 0 'J8 engine | {"msg":"a job step took longer than the slow-step limit","job":"00000000-0000-4000-8000-0000000000e8","step":"cancelling"' "$out" "$rc"
+verdict "jobs_j8: ... five engine lines of THIS job and none of another's (the line that answered another job's cancel is not printed)" 0 "J8 timeline: 5 engine line(s) of jobs-a for job 00000000-0000-4000-8000-0000000000e8" "$out" "$rc" "cancelled-of-another-job"
+verdict "jobs_j8: ... and not the lines that are not about a step's time (results recorded)" 0 "J8 engine |" "$out" "$rc" 'J8 engine | {"msg":"results recorded"'
+verdict "jobs_j8: the logs are read since the stage began (a UTC time of the host), for module 1 and for jobs-a" 0 "logs-since" "$(f="$T/j8/j8-logs.log"; [ "$(grep -cE '^logs --no-color --since 20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z m1j$' "$f")" = 1 ] && grep -qE '^logs --no-color --since 20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z jobs-a$' "$f" && echo logs-since || { echo WRONG; cat "$f"; })" 0
 verdict "jobs_j8: ... and, being green, not the whole tail of the log (that is for a failure)" 0 "took longer than the slow-step limit (jobs-a's log; the last 40, each with its phases)" "$out" "$rc" "the last 150 lines of jobs-a"
 for name in $( . "$HERE/stage.sh" >/dev/null 2>&1; printf '%s\n' "${JOBS_J8_OKS[@]}" ); do
   out="$(j8run "missing:$name")"; rc=$?
@@ -558,6 +590,9 @@ verdict "jobs_j8: a scenario program that fails is red, naming its exit status a
 verdict "jobs_j8: ... and then prints the whole evidence: the job's last engine lines and module 1's tail" 0 "the last 150 lines of jobs-a that mention job 00000000-0000-4000-8000-0000000000e8" "$out" "$rc"
 verdict "jobs_j8: ... module 1's tail too" 0 "the last 80 lines of module 1 (m1j)" "$out" "$rc"
 verdict "jobs_j8: ... and the failure is the stage's own die, never a green" 0 "DIE: J8: the cancel of a job of 100000 rows" "$out" "$rc" "RC-OF-J8: 0"
+verdict "jobs_j8: ON A RED RUN the same timeline is printed too (module 1's cancel line and the engine's debug line of the cancel)" 0 "J8 m1 | 2026/11/29 12:00:01 cancel: job=11111111-2222-4333-8444-555555555555 outcome=cancelled" "$out" "$rc" "RC-OF-J8: 0"
+verdict "jobs_j8: ... the engine's, with its time" 0 '"time":"2026-11-29T12:00:05.100Z","level":"DEBUG","msg":"module 1 answered the cancel"' "$out" "$rc"
+verdict "jobs_j8: ... before the evidence and the failure (the timeline comes first, so a red run still shows it)" 0 "timeline-first" "$(printf '%s\n' "$out" | awk '/J8 timeline: .* line\(s\) of module 1/ {a=NR} /J8 evidence: .* engine step\(s\)/ {b=NR} /^DIE: J8:/ {c=NR} END {print (a>0 && b>0 && c>0 && a<b && b<c) ? "timeline-first" : "WRONG a=" a " b=" b " c=" c}')" 0
 verdict "jobs_j8: ... and the database's own truth about module 1's work items of THAT job, read by the stage after the program ended" 0 "module 1's work items of its job 11111111-2222-4333-8444-555555555555 by status" "$out" "$rc"
 verdict "jobs_j8: ... the rows it read are printed (status, n, locked, ...)" 0 "in_flight|6157|6157|STUB-PSQL-ROW" "$out" "$rc"
 verdict "jobs_j8: ... with the job's cancelled_at against now() and the sessions of the database" 0 "the sessions of the database (state | wait event | n | oldest open transaction | idle for | a query) and the locks not granted" "$out" "$rc"
@@ -568,9 +603,150 @@ verdict "jobs_j8: a GREEN run reads nothing from the database itself (the contro
 out="$(j8run rc1nojob)"; rc=$?
 verdict "jobs_j8: a failure before the job existed says there is no engine line to read" 0 "the scenario program printed no job id (the job was never created)" "$out" "$rc"
 verdict "jobs_j8: ... (no statement was sent)" 0 "SQL: 0 statement(s)" "$out" "$rc"
+verdict "jobs_j8: a failure before the job existed still prints module 1's lines, and says there is no engine line to read" 0 "J8 timeline: the scenario program printed no job id: there is no engine line to read" "$out" "$rc"
 out="$(j8run rc1noref)"; rc=$?
 verdict "jobs_j8: a job that was created and never reached running has the engine's lines but no work item to read" 0 "the scenario program printed no module 1 job id (the job never reached running): there is no work item to read" "$out" "$rc"
 verdict "jobs_j8: ... and the stage sent no statement for it" 0 "SQL: 0 statement(s)" "$out" "$rc"
+
+# ── jobs_j9_summary (J9, Phase 8 B1): every assertion of every round once, and nothing else ──
+j9names() { ( . "$HERE/stage.sh" >/dev/null 2>&1; jobs_j9_expected ); }
+nj9="$(j9names | wc -l | tr -d ' ')"
+[ "$nj9" -ge 25 ] || { echo "selftest: RED — stage.sh expects only $nj9 J9 assertions: three rounds of seven and eight more"; exit 1; }
+sum9() { # [mode: all (default) | none | missing:<round>:<name> | twice:<round>:<name> | extra]
+  ( set -u; W="$T/su9"; rm -rf "$W"; mkdir -p "$W"; WORK="$W"; export WORK; . "$T/env.sh"; . "$HERE/stage.sh"
+    local r p mode="${1:-all}"
+    case "$mode" in
+      none) ;;
+      *) : > "$W/jobs-j9.log"
+         while read -r r p; do
+           case "$mode" in missing:*) [ "$r:$p" != "${mode#missing:}" ] || continue;; esac
+           echo "J9 OK $r $p" >> "$W/jobs-j9.log"
+           case "$mode" in twice:*) [ "$r:$p" != "${mode#twice:}" ] || echo "J9 OK $r $p" >> "$W/jobs-j9.log";; esac
+         done < <(jobs_j9_expected)
+         [ "$mode" != extra ] || echo "J9 OK panic an_assertion_nobody_listed" >> "$W/jobs-j9.log";;
+    esac
+    jobs_j9_summary ) 2>&1
+}
+out="$(sum9)"; rc=$?
+verdict "jobs_j9_summary: every J9 assertion of every round once" 0 "J9: $nj9 of $nj9 assertions held" "$out" "$rc"
+out="$(sum9 none)"; rc=$?
+verdict "jobs_j9_summary: J9 never ran (no J9 log)" 1 "no J9 line was kept" "$out" "$rc"
+j9pair() { j9names | sed -n "${1}p" | tr ' ' ':'; }
+for i in $(seq 1 "$nj9"); do
+  pr="$(j9pair "$i")"
+  out="$(sum9 "missing:$pr")"; rc=$?
+  verdict "jobs_j9_summary: 'J9 OK ${pr%%:*} ${pr#*:}' is missing" 1 "J9 printed 'J9 OK ${pr%%:*} ${pr#*:}' 0 time(s)" "$out" "$rc"
+done
+pr="$(j9pair 1)"
+out="$(sum9 "twice:$pr")"; rc=$?
+verdict "jobs_j9_summary: a J9 line printed twice" 1 "J9 printed 'J9 OK ${pr%%:*} ${pr#*:}' 2 time(s)" "$out" "$rc"
+out="$(sum9 extra)"; rc=$?
+verdict "jobs_j9_summary: a J9 line the stage does not know" 1 "J9 printed $((nj9 + 1)) 'J9 OK' line(s), want exactly $nj9" "$out" "$rc"
+
+# ── jobs_j9 and its rounds (J9), against stand-ins for the scenario program, the instance and module 1 ──
+cat > "$T/j9-env.sh" <<'EOF'
+# stand-ins for what jobs_j9 calls: the scenario program (jobs_scn: it prints the facts the stage reads and records every call), the instance, module 1's switch, the creation and the end of a job. A scenario command
+# whose arguments contain J9_FAIL_AT fails (exit 1) with the reason "stand-in failure"; the control's hold (--seconds 6) fails for ITS reason, as the real instrument does on a module that is working.
+JOBS_API_A="http://jobs-a:8080"
+: > "$WORK/j9-trace.log"; : > "$WORK/j9-scn.log"
+jobs_up() { echo "up $1 [${2:-}]" >> "$WORK/j9-trace.log"; }
+jobs_m1j_vendor() { echo "m1j $1" >> "$WORK/j9-trace.log"; }
+jobs_cid() { echo "cid-$1"; }
+jobs_wait_terminal() { echo "terminal $1" >> "$WORK/j9-trace.log"; }
+jobs_j7_verify() { echo "verify $1 | $2" >> "$WORK/j9-trace.log"; }
+sleep() { echo "sleep $*" >> "$WORK/j9-trace.log"; }
+docker() { echo "docker $*" >> "$WORK/j9-trace.log"; }
+DC() { echo "DC $*" >> "$WORK/j9-trace.log"; return 0; }
+N=0
+jobs_job_id() { N=$((N + 1)); printf '00000000-0000-4000-8000-0000000000%02d' "$N"; }
+jobs_create() { JOB="$(jobs_job_id)"; PENDING=40; JOBS_OUT="{\"fact\":\"created\",\"job\":\"$JOB\",\"pending\":40}"; JOBS_RC=0; echo "create $JOB" >> "$WORK/j9-trace.log"; }
+jobs_scn() {
+  echo "$*" >> "$WORK/j9-scn.log"
+  JOBS_RC=0; JOBS_ERR=""; JOBS_OUT=""
+  case "$*" in *"${J9_FAIL_AT:-@@never@@}"*) JOBS_RC=1; JOBS_ERR="stand-in failure"; return 1;; esac
+  local rows bad dup job
+  case "$1" in
+    admin-new) JOBS_OUT='{"fact":"admin","admin":"aaaaaaaa-0000-4000-8000-000000000001","session":"bbbbbbbb-0000-4000-8000-000000000002","name":"x"}';;
+    setup)
+      rows="$(printf '%s' "$*" | sed -n 's/.*--rows \([0-9]*\).*/\1/p')"; bad="$(printf '%s' "$*" | sed -n 's/.*--bad \([0-9]*\).*/\1/p')"; dup="$(printf '%s' "$*" | sed -n 's/.*--dup \([0-9]*\).*/\1/p')"
+      job="$(jobs_job_id)"
+      JOBS_OUT="{\"fact\":\"created\",\"job\":\"$job\",\"pending\":$((rows - bad - dup))}"
+      case "$*" in *--scheduled-in*) JOBS_OUT="$JOBS_OUT"$'\n''{"fact":"confirm","outcome":"ok","status":"scheduled"}';; *) JOBS_OUT="$JOBS_OUT"$'\n''{"fact":"confirm","outcome":"ok","status":"confirmed"}';; esac;;
+    switch-wait) JOBS_OUT="{\"fact\":\"switch_waited\",\"module\":\"m1\",\"seconds\":${J9_SECS:-3.2},\"desired\":\"accept_and_defer\",\"observed\":\"accept_and_defer\"}";;
+    confirm) case "$*" in *refused:platform_halted*) JOBS_OUT="{\"fact\":\"confirm\",\"outcome\":\"refused\",\"status\":${J9_REFUSED_STATUS:-503},\"code\":\"platform_halted\"}";; *) JOBS_OUT='{"fact":"confirm","outcome":"ok","status":"confirmed"}';; esac;;
+    module-dial) JOBS_OUT='{"fact":"module_dial","module":"m1","dial":"frontdoor_mode","value":"accept_and_defer","seconds":1.5}';;
+    halt-quiet) JOBS_OUT='{"fact":"halt_quiet","module":"m1","seconds":9.1,"still_for_s":8,"fields":"status=running m1_settled=100"}';;
+    halt-grow) JOBS_OUT='{"fact":"halt_grew","field":"m1_settled","from":100,"to":130,"seconds":1.2}';;
+    halt-hold)
+      case "$*" in
+        *"--seconds 6 "*|*"--seconds 6") JOBS_RC=1; JOBS_ERR="FAIL halt_holds: 1.0 s into the window the counters are no longer what they were at its start"; return 1;;
+      esac
+      JOBS_OUT='{"fact":"hold","module":"m1","seconds":30.1,"polls":16,"unchanged":true,"fields":"status=running m1_settled=100"}';;
+  esac
+  return 0
+}
+EOF
+j9run() { # [env assignments are the caller's] -> the output of jobs_j9 and its summary over the stand-ins, then the traces
+  ( set -u; W="$T/j9"; rm -rf "$W"; mkdir -p "$W"; WORK="$W"; export WORK; . "$T/env.sh"; . "$HERE/stage.sh"; . "$T/j9-env.sh"
+    ( jobs_j9; echo "RC-OF-J9: $?"; jobs_j9_summary ) 2>&1
+    echo "TRACE: $(tr '\n' '|' < "$W/j9-trace.log")"
+    echo "SWITCHES: $(sed -n 's/^switch .*--name \([a-z_0-9]*\) --action \([a-z]*\).*/\1 \2/p' "$W/j9-scn.log" | tr '\n' '|')"
+    echo "J9LOG: $(grep -c '^J9 OK ' "$W/jobs-j9.log") lines" ) 2>&1
+}
+out="$(j9run)"; rc=$?
+verdict "jobs_j9: with everything answering it ends green" 0 "RC-OF-J9: 0" "$out" "$rc"
+verdict "jobs_j9: ... printing every assertion of every round once (and the summary agrees)" 0 "J9: $nj9 of $nj9 assertions held" "$out" "$rc"
+verdict "jobs_j9: ... the log holds one line per assertion" 0 "J9LOG: $nj9 lines" "$out" "$rc"
+verdict "jobs_j9: ... one instance serves (jobs-b is stopped), module 1 is put as J1-J4 ran it, and the administrator is made before the first switch" 0 "DC stop -t 10 jobs-b|up jobs-a []|m1j off|" "$out" "$rc"
+verdict "jobs_j9: ... the switches are thrown in the order of the three rounds: the panic (and its repeat), the control's kill switch of module 2, module 1's own kill switch, the panic with the restarts" 0 "SWITCHES: panic engage|panic engage|panic release|panic release|kill_m2 engage|kill_m2 release|kill_m1 engage|kill_m1 release|panic engage|panic release|" "$out" "$rc"
+scn="$T/j9/j9-scn.log"
+verdict "jobs_j9: ... every switch is thrown through the scenario program's admin command with the administrator and session its admin-new made" 0 "all-as-the-admin" "$([ "$(grep -c '^switch ' "$scn")" = 10 ] && [ "$(grep '^switch ' "$scn" | grep -c -- '--api http://jobs-a:8080 --admin aaaaaaaa-0000-4000-8000-000000000001 --session bbbbbbbb-0000-4000-8000-000000000002 ')" = 10 ] && echo all-as-the-admin || echo WRONG)" 0
+verdict "jobs_j9: ... the first engage of a round waits for the job's own results (the switch lands in the middle of the job): three of them, and the repeats do not" 0 "three-when" "$([ "$(grep '^switch ' "$scn" | grep -c -- '--action engage .*--when-job')" = 3 ] && [ "$(grep '^switch ' "$scn" | grep -- '--expect-status 409' | grep -c -- '--when-job')" = 0 ] && echo three-when || echo WRONG)" 0
+verdict "jobs_j9: ... the repeat of a switch (an engage of an engaged one, a release of a released one) is expected to be a 409 conflict, twice" 0 "two-conflicts" "$([ "$(grep -c -- '--expect-status 409 --expect-code conflict' "$scn")" = 2 ] && echo two-conflicts || echo WRONG)" 0
+verdict "jobs_j9: ... each round waits for module 1 to be halted AND converged after the engage, and put back after the release (three of each)" 0 "waits" "$([ "$(grep -c -- 'switch-wait .*--module m1 --halted 1 ' "$scn")" -ge 4 ] && [ "$(grep -c -- 'switch-wait .*--module m1 --halted 0 ' "$scn")" = 3 ] && echo waits || echo WRONG)" 0
+verdict "jobs_j9: ... module 1's OWN dial is read at the module (halting after the engage, serving after the release)" 0 "own-dial" "$([ "$(grep -c -- 'module-dial --module m1 --expect accept_and_defer' "$scn")" -ge 4 ] && [ "$(grep -c -- 'module-dial --module m1 --expect serving' "$scn")" = 3 ] && echo own-dial || echo WRONG)" 0
+verdict "jobs_j9: ... the window is held three times for 30 s (the default), the instrument's control once for 6 s on a module that is working" 0 "windows" "$([ "$(grep -c -- 'halt-hold .*--seconds 30 ' "$scn")" = 3 ] && [ "$(grep -c -- 'halt-hold .*--seconds 6 ' "$scn")" = 1 ] && echo windows || echo WRONG)" 0
+verdict "jobs_j9: ... the control's hold runs while ONLY the other module's kill switch is engaged (kill_m2 is engaged before it and released after it)" 0 "control-bracketed" "$(a="$(grep -n 'name kill_m2 --action engage' "$scn" | cut -d: -f1)"; b="$(grep -n -- '--seconds 6 ' "$scn" | cut -d: -f1)"; c="$(grep -n 'name kill_m2 --action release' "$scn" | cut -d: -f1)"; [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ "$a" -lt "$b" ] && [ "$b" -lt "$c" ] && echo control-bracketed || echo "$a $b $c")" 0
+verdict "jobs_j9: ... the confirm of the draft is tried while the panic is on and expected to be REFUSED platform_halted, then made after the release" 0 "refuse-then-accept" "$(r="$(grep -n -- 'confirm .*--expect refused:platform_halted' "$scn" | cut -d: -f1)"; a="$(grep -n '^confirm --api http://jobs-a:8080 --job [0-9a-f-]*$' "$scn" | cut -d: -f1)"; rel="$(grep -n 'name panic --action release' "$scn" | head -1 | cut -d: -f1)"; [ -n "$r" ] && [ -n "$a" ] && [ "$r" -lt "$rel" ] && [ "$rel" -lt "$a" ] && echo refuse-then-accept || echo "refused $r release $rel accepted $a")" 0
+verdict "jobs_j9: ... the restart round stops and starts module 1, SIGKILLs the instance and re-creates it, in that order" 0 "DC stop -t 30 m1j|DC up -d --no-deps --wait --wait-timeout 240 m1j|docker kill -s KILL cid-jobs-a|up jobs-a []|" "$out" "$rc"
+verdict "jobs_j9: ... a dial is changed BY HAND once (set to serving) and the platform is given 40 s to put it back" 0 "one-hand-edit" "$([ "$(grep -c -- 'module-dial --module m1 --set serving' "$scn")" = 1 ] && grep -q -- 'module-dial --module m1 --expect accept_and_defer --wait 40' "$scn" && echo one-hand-edit || echo WRONG)" 0
+verdict "jobs_j9: ... the scheduled job is created before the main job, 70 s ahead, and checked (still scheduled, nothing at module 1) only after it was due" 0 "scheduled-held" "$(s="$(grep -n -- 'setup .*--scheduled-in 70' "$scn" | cut -d: -f1)"; m="$(grep -n -- 'setup .*--rows 5000 ' "$scn" | tail -1 | cut -d: -f1)"; c="$(grep -n -- 'state --job .* --expect status=scheduled,started=0,stamped=0,module_jobs=0,events_running=0' "$scn" | cut -d: -f1)"; [ -n "$s" ] && [ -n "$m" ] && [ -n "$c" ] && [ "$s" -lt "$m" ] && [ "$m" -lt "$c" ] && echo scheduled-held || echo "scheduled $s main $m check $c")" 0
+verdict "jobs_j9: ... every job the stage ran is waited for and verified (the three jobs, the draft and the scheduled one: five verifies of the same invariants)" 0 "five-verifies" "$([ "$(grep -c '^verify J9 ' "$T/j9/j9-trace.log")" = 5 ] && [ "$(grep -c '^terminal ' "$T/j9/j9-trace.log")" = 5 ] && echo five-verifies || echo WRONG)" 0
+for at in "switch-wait" "module-dial --module m1 --expect accept_and_defer" "halt-quiet" "halt-state" "halt-hold" "halt-grow" "refused:platform_halted"; do
+  out="$(J9_FAIL_AT="$at" j9run)"; rc=$?
+  verdict "jobs_j9: a scenario command that fails ($at) stops the stage with its reason, and the stage does not go on to release" 0 "the scenario program exited 1: stand-in failure" "$out" "$rc" "RC-OF-J9: 0"
+done
+out="$(J9_FAIL_AT="--seconds 30" j9run)"; rc=$?
+verdict "jobs_j9: a window in which module 1 moved is red, naming it, and no release follows" 0 "J9 panic: module 1 or the platform moved while the switch was engaged" "$out" "$rc" "J9 OK panic release_puts_module_1_back"
+verdict "jobs_j9: ... (no release of any switch was made after the failed window)" 0 "SWITCHES: panic engage|panic engage|" "$out" "$rc" "panic release"
+out="$(J9_SECS=45 j9run)"; rc=$?
+verdict "jobs_j9: a module that needs more than 30 s to converge on the halt is red" 0 "took 45 s to converge on the halt" "$out" "$rc" "RC-OF-J9: 0"
+out="$(J9_REFUSED_STATUS=409 j9run)"; rc=$?
+verdict "jobs_j9: a confirm refused with another status than 503 is red" 0 "the refused confirm was answered 409, want 503" "$out" "$rc" "RC-OF-J9: 0"
+out="$(J9_FAIL_AT="--seconds 6" j9run)"; rc=$?
+verdict "jobs_j9: the control's hold that does NOT fail (the instrument cannot go red on a module that is working) is red" 0 "stand-in failure" "$out" "$rc" "RC-OF-J9: 0"
+jo() { ( . "$HERE/stage.sh" >/dev/null 2>&1; declare -f "$1" ); }
+verdict "jobs_j9_expected: every round-and-name pair is listed once" 0 "unique-pairs" "$([ -z "$(j9names | sort | uniq -d)" ] && echo unique-pairs || echo duplicated)" 0
+verdict "jobs_j9_expected: the rounds are the panic, the kill switch and the restart, with seven assertions in common and eight of their own (29)" 0 "29-in-3" "$([ "$nj9" = 29 ] && [ "$(j9names | cut -d' ' -f1 | sort -u | tr '\n' ' ')" = 'kill panic restart ' ] && echo 29-in-3 || echo "$nj9")" 0
+j9src="$(jo jobs_j9_round)"
+miss=""; for p in $( . "$HERE/stage.sh" >/dev/null 2>&1; printf '%s\n' "${JOBS_J9_COMMON[@]}" ); do printf '%s\n' "$j9src" | grep -qE "jobs_j9_ok \"?[\$]?round\"? $p( |;|$)" || miss="$miss $p"; done
+for e in $( . "$HERE/stage.sh" >/dev/null 2>&1; printf '%s\n' "${JOBS_J9_EXTRA[@]}" ); do printf '%s\n' "$j9src" | grep -qE "jobs_j9_ok [^ ]+ ${e#*:}( |;|$)" || miss="$miss ${e#*:}"; done
+verdict "consistency: every assertion of J9's lists is printed by a call of jobs_j9_ok in jobs_j9_round (a name added to the list and never printed is red)" 0 "all-printed" "$([ -z "$miss" ] && echo all-printed || echo "never printed:$miss")" 0
+calls="$(printf '%s\n' "$j9src" | grep -oE 'jobs_j9_ok [^ ]+ [a-z0-9_]+' | awk '{print $3}' | sort -u)"; listed="$(j9names | awk '{print $2}' | sort -u)"
+verdict "consistency: jobs_j9_round prints no assertion the lists do not name" 0 "same-names" "$([ -n "$calls" ] && [ "$calls" = "$listed" ] && echo same-names || printf 'printed: %s\nlisted: %s' "$(printf '%s' "$calls" | tr '\n' ' ')" "$(printf '%s' "$listed" | tr '\n' ' ')")" 0
+verdict "consistency: J9 throws the switches only through the scenario program's admin route (jobs_sw) and writes no SQL of its own" 0 "api-only" "$(printf '%s\n' "$j9src" "$(jo jobs_j9)" "$(jo jobs_sw)" | grep -qiE 'psql|INSERT INTO|UPDATE platform|platform\.switch' && echo "SQL" || { printf '%s\n' "$(jo jobs_sw)" | grep -q 'jobs_scn switch ' && echo api-only; })" 0
+verdict "consistency: every round releases the switch it engages, and the control releases its own" 0 "paired" "$(e="$(printf '%s\n' "$j9src" | grep -c 'jobs_sw "\$sw" engage \${when')"; r="$(printf '%s\n' "$j9src" | grep -c 'jobs_sw "\$sw" release;*$')"; ce="$(printf '%s\n' "$j9src" | grep -c 'jobs_sw "\$ctl" engage')"; cr="$(printf '%s\n' "$j9src" | grep -c 'jobs_sw "\$ctl" release;*$')"; [ "$e" = 1 ] && [ "$r" = 1 ] && [ "$ce" = 1 ] && [ "$cr" = 1 ] && echo paired || echo "engage $e release $r control $ce/$cr")" 0
+verdict "consistency: J9's window is at least 20 s by default and is the number the hold is given" 0 "window" "$(w="$( . "$HERE/stage.sh" >/dev/null 2>&1; echo "$JOBS_J9_WINDOW" )"; [ "$w" -ge 20 ] && printf '%s\n' "$j9src" | grep -q -- 'halt-hold --job "\$job" --seconds "\$JOBS_J9_WINDOW"' && echo window || echo "$w")" 0
+verdict "consistency: J9's list is a few thousand lines (module 1 must still hold pending rows when the halt has taken)" 0 "thousands" "$(n="$( . "$HERE/stage.sh" >/dev/null 2>&1; echo "$JOBS_J9_ROWS" )"; [ "$n" -ge 2000 ] && [ "$n" -le 100000 ] && echo thousands || echo "$n")" 0
+SWG="$HERE/../jobscenario/switches.go"; CHK="$HERE/../jobscenario/db.go"
+names9="$( { printf '%s\n' "$j9src"; } | grep -E 'jobs_scn (halt-state|halt-quiet|halt-hold|state) ' | grep -oE -- '--expect "[^"]*"' | sed 's/^--expect "//; s/"$//' | tr ',' '\n' | sed 's/[<>=!@].*//' | sort -u )"
+bad9=""; for n in $names9; do grep -q "\"$n\"" "$SWG" "$CHK" || bad9="$bad9 $n"; done
+verdict "consistency: every field a J9 condition names is a field the scenario program prints (state's or halt-state's), and J9 names at least ten" 0 "fields-exist" "$([ -z "$bad9" ] && [ "$(printf '%s\n' "$names9" | grep -c .)" -ge 10 ] && echo fields-exist || echo "no such field:$bad9 ($(printf '%s' "$names9" | tr '\n' ' '))")" 0
+verdict "consistency: the scenario program's instruments fail for the reasons the stage names (a window that moved, a state that stands still for nothing, a switch that does not converge, a dial that is not what is wanted, an answer that is not the documented one)" 0 "reasons" "$(for w in 'FAIL halt_holds' 'FAIL halt_quiet' 'FAIL halt_state' 'FAIL halt_expect' 'FAIL switch_converges' 'FAIL module_dial' 'FAIL switches_contract' 'FAIL switch_answer' 'FAIL halt_grows'; do grep -q "$w" "$SWG" || { echo "missing $w"; exit 0; }; done; echo reasons)" 0
+J9COMPOSE="$HARNESS/docker-compose.jobs.yml"
+verdict "consistency: both instances hold module 1's operator key and the 2-second reconcile, module 1 holds only its hash, and the scenario program holds the key (J9)" 0 "operator-wired" "$([ "$(grep -c 'PLATFORM_M1_OPERATOR_KEY: ${H_JOBS_M1_OPERATOR_KEY:?}' "$J9COMPOSE")" = 2 ] && [ "$(grep -c 'PLATFORM_SWITCH_RECONCILE_SECONDS: "2"' "$J9COMPOSE")" = 2 ] && [ "$(grep -c 'TM_OPERATOR_KEY_HASHES: ${H_JOBS_M1_OPERATOR_HASH:?}' "$J9COMPOSE")" = 1 ] && [ "$(grep -c '^      JOBS_M1_OPERATOR_KEY: ${H_JOBS_M1_OPERATOR_KEY:?}' "$J9COMPOSE")" = 1 ] && echo operator-wired || echo WRONG)" 0
+verdict "consistency: the key and its hash are two variables, both written by jobs_mint and nothing else writes them" 0 "mint-writes" "$([ "$(grep -c 'echo "H_JOBS_M1_OPERATOR_KEY=' "$HERE/stage.sh")" = 1 ] && [ "$(grep -c 'echo "H_JOBS_M1_OPERATOR_HASH=' "$HERE/stage.sh")" = 1 ] && ! grep -q 'H_JOBS_M1_OPERATOR' "$HARNESS/run.sh" && echo mint-writes || echo WRONG)" 0
+verdict "consistency: J9 runs after J8 and its log is emptied at the start of the run" 0 "after-j8" "$(sed -n '/^jobs_run() {/,/^}/p' "$HERE/stage.sh" | grep -q ': > "\$WORK/jobs-j9.log"' && echo after-j8 || echo WRONG)" 0
 
 # ── jobs_not_checked ──
 out="$( WORK="$T"; . "$T/env.sh"; . "$HERE/stage.sh"; jobs_not_checked )"; rc=$?
@@ -581,7 +757,7 @@ verdict "jobs_not_checked: ends with one grep-able line that starts with NOT CHE
 
 # ── the wiring of the scope run: its text is read (it needs Docker to run) ──
 wire="$( WORK="$T"; . "$T/env.sh"; . "$HERE/stage.sh"; declare -f jobs_run jobs_scope_run jobs_j2 jobs_kill_point )"
-verdict "jobs_run: runs the infrastructure, the stages J1-J4, J6, J7 and J8, the summary (and J7's and J8's), the leak scan and the exposure check, in that order" 0 "line-ok" "$(printf '%s\n' "$wire" | grep -E '^    (jobs_infra|jobs_j1|jobs_j2|jobs_j3|jobs_j4|jobs_j6|jobs_j7|jobs_j8|jobs_summary|jobs_j7_summary|jobs_j8_summary|jobs_secret_leak|jobs_exposure);?$' | tr -d ' ;' | tr '\n' ' ' | grep -qx 'jobs_infra jobs_j1 jobs_j2 jobs_j3 jobs_j4 jobs_j6 jobs_j7 jobs_j8 jobs_summary jobs_j7_summary jobs_j8_summary jobs_secret_leak jobs_exposure ' && echo line-ok || echo WRONG-ORDER)" 0
+verdict "jobs_run: runs the infrastructure, the stages J1-J4, J6, J7, J8 and J9, the summary (and J7's, J8's and J9's), the leak scan and the exposure check, in that order" 0 "line-ok" "$(printf '%s\n' "$wire" | grep -E '^    (jobs_infra|jobs_j1|jobs_j2|jobs_j3|jobs_j4|jobs_j6|jobs_j7|jobs_j8|jobs_j9|jobs_summary|jobs_j7_summary|jobs_j8_summary|jobs_j9_summary|jobs_secret_leak|jobs_exposure);?$' | tr -d ' ;' | tr '\n' ' ' | grep -qx 'jobs_infra jobs_j1 jobs_j2 jobs_j3 jobs_j4 jobs_j6 jobs_j7 jobs_j8 jobs_j9 jobs_summary jobs_j7_summary jobs_j8_summary jobs_j9_summary jobs_secret_leak jobs_exposure ' && echo line-ok || echo WRONG-ORDER)" 0
 verdict "jobs_scope_run: calls jobs_run and ends the run" 0 "exit 0" "$wire" 0
 verdict "jobs_kill_point: the kill is proven, the mid-state is asserted and the confirm is replayed" 0 "jobs_prove_killed jobs-a" "$wire" 0
 verdict "jobs_kill_point: ... the state of the database is asserted at the kill" 0 'jobs_scn state --job "$JOB" --expect "$mid"' "$wire" 0
@@ -686,6 +862,9 @@ verdict "consistency: the instances run with the dial's default (the compose fil
 verdict "consistency: stage J8's default list is the longest list the job API takes (internal/jobs DefaultMaxRows)" 0 "same-limit" "$(a="$(sed -n 's/^[[:space:]]*DefaultMaxRows = \([0-9]*\).*/\1/p' "$ROOT/internal/jobs/validate.go" | head -1)"; b="$( . "$HERE/stage.sh" >/dev/null 2>&1; echo "$JOBS_J8_ROWS" )"; [ -n "$a" ] && [ "$a" = "$b" ] && echo same-limit || echo "store: '$a' stage: '$b'")" 0
 verdict "consistency: J8 cancels through the platform's API as the user (POST /v1/jobs/{id}/cancel), and calls module 1's cancel route itself exactly once, after the window (it must never do the engine's work during the measurement)" 0 "api-then-window" "$(n="$(grep -c '\.Cancel(ctx, b\.ref)' "$BIGC")"; l1="$(grep -n '"/v1/jobs/"+job+"/cancel"' "$BIGC" | head -1 | cut -d: -f1)"; l2="$(grep -n 'termAt := b\.waitTerminal' "$BIGC" | head -1 | cut -d: -f1)"; l3="$(grep -n '\.Cancel(ctx, b\.ref)' "$BIGC" | head -1 | cut -d: -f1)"; [ "$n" = 1 ] && [ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] && grep -q 'http.MethodPost, "/v1/jobs/"+job+"/cancel"' "$BIGC" && echo api-then-window || echo "calls=$n api=$l1 wait=$l2 hand=$l3")" 0
 verdict "consistency: J8 samples while it waits (every five seconds by default, in a goroutine with a database connection of its own) and prints every sample when it fails" 0 "samples" "$(grep -q 'sample-s", 5' "$BIGC" && grep -q 'go b.sampler(' "$BIGC" && grep -q 'func (b \*bigCancel) printSamples' "$BIGC" && grep -q 'b.printSamples()' "$BIGC" && echo samples || echo WRONG)" 0
+verdict "consistency: stage J8 notes its start (the host's UTC time) before it re-creates module 1, and prints the timeline of the logs once the scenario program has ended, before it judges (so a green and a red run print it)" 0 "since-and-timeline" "$(b="$(sed -n '/^jobs_j8() {/,/^}/p' "$HERE/stage.sh")"; s="$(printf '%s\n' "$b" | grep -n 'JOBS_J8_SINCE="$(date -u' | head -1 | cut -d: -f1)"; m="$(printf '%s\n' "$b" | grep -n 'jobs_m1j_vendor off' | head -1 | cut -d: -f1)"; r="$(printf '%s\n' "$b" | grep -n 'jobs_scn bigcancel' | head -1 | cut -d: -f1)"; tl="$(printf '%s\n' "$b" | grep -n 'jobs_j8_timeline "$job"' | head -1 | cut -d: -f1)"; d="$(printf '%s\n' "$b" | grep -n 'if \[ "$JOBS_RC" != 0 \]' | head -1 | cut -d: -f1)"; [ -n "$s" ] && [ -n "$m" ] && [ -n "$r" ] && [ -n "$tl" ] && [ -n "$d" ] && [ "$s" -lt "$m" ] && [ "$m" -lt "$r" ] && [ "$r" -lt "$tl" ] && [ "$tl" -lt "$d" ] && echo since-and-timeline || echo "since=$s m1=$m scn=$r timeline=$tl judge=$d")" 0
+verdict "consistency: J8's timeline reads module 1's lines that start with cancel: or hold cancel-sweep:, from the container the stage names (m1j), and the engine's step, answer, cannot-answer, walk lines of the job from jobs-a" 0 "reads" "$(b="$(sed -n '/^jobs_j8_timeline() {/,/^}/p' "$HERE/stage.sh")"; printf '%s\n' "$b" | grep -q 'logs --no-color --since "$JOBS_J8_SINCE" m1j' && printf '%s\n' "$b" | grep -q 'cancel: |cancel-sweep:' && printf '%s\n' "$b" | grep -q 'logs --no-color --since "$JOBS_J8_SINCE" jobs-a' && printf '%s\n' "$b" | grep -q 'module 1 answered the cancel' && printf '%s\n' "$b" | grep -q 'a job step took longer than the slow-step limit' && printf '%s\n' "$b" | grep -q 'J8 m1 | ' && printf '%s\n' "$b" | grep -q 'J8 engine | ' && echo reads || echo WRONG)" 0
+verdict "consistency: the engine still logs the line J8's timeline looks for when a Cancel call returns, at the debug level (internal/jobengine/module_m1.go), and the step's debug lines it reads (engine.go: the observe walk, the module that cannot answer)" 0 "logged" "$(grep -q 'DebugContext(ctx, "module 1 answered the cancel"' "$ROOT/internal/jobengine/module_m1.go" && grep -q 'DebugContext(ctx, "the module cannot answer; the job stays where it is"' "$ROOT/internal/jobengine/engine.go" && grep -q 'DebugContext(ctx, "the observe walk ended"' "$ROOT/internal/jobengine/engine.go" && grep -q 'DebugContext(ctx, "module 1 results walk ended"' "$ROOT/internal/jobengine/module_m1.go" && grep -q 'InfoContext(ctx, "a job step took longer than the slow-step limit"' "$ROOT/internal/jobengine/trace.go" && echo logged || echo WRONG)" 0
 DBGO="$HERE/../jobscenario/bigcancel_db.go"
 verdict "consistency: J8 reads the database's own truth every fifteen seconds by default: module 1's work items of the job by status with their locks, the job's cancelled_at against now(), the sessions and the locks not granted, the job's rows against their work items, and module 1's raw status once at the end" 0 "db-truth" "$(grep -q 'diag-s", 15' "$BIGC" && grep -q 'FROM verify.work_items WHERE job_id = \$1::uuid GROUP BY status' "$DBGO" && grep -q 'locked_by IS NOT NULL' "$DBGO" && grep -q 'verify.jobs WHERE id = \$1::uuid' "$DBGO" && grep -q 'cancelled_at' "$DBGO" && grep -q 'FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() GROUP BY 1, 2, 3 ORDER BY 4 DESC' "$DBGO" && grep -q 'FROM pg_locks WHERE NOT granted' "$DBGO" && grep -q 'FROM verify.job_rows x LEFT JOIN verify.work_items w ON w.id = x.work_item_id WHERE x.job_id' "$DBGO" && grep -q 'func rawM1Status' "$DBGO" && grep -q 'rawM1Status(ctx, user, b.ref)' "$BIGC" && echo db-truth || echo WRONG)" 0
 verdict "consistency: J8's database reads write nothing (the scenario program's file of them holds no INSERT, UPDATE, DELETE or other write, and its one EXPLAIN is never run)" 0 "read-only" "$(! grep -v 'EXPLAIN UPDATE verify' "$DBGO" | grep -qE '(INSERT INTO|UPDATE verify|DELETE FROM|TRUNCATE|ALTER TABLE|DROP |CREATE TABLE|pg_terminate_backend|pg_cancel_backend)' && ! grep -q 'EXPLAIN ANALYZE' "$DBGO" && grep -c '^const bcClaimExplainSQL = `EXPLAIN UPDATE' "$DBGO" | grep -qx 1 && echo read-only || echo WRONG)" 0

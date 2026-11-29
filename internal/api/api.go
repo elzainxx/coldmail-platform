@@ -106,6 +106,9 @@ type Deps struct {
 	// Impersonation judges the header X-Impersonation (Phase 7 C7, impersonation.go): the administrator check and the row. *admin.Store satisfies it. nil means a request that carries the header is refused 403
 	// `impersonation_invalid` (never served as the administrator, and never as the user); a request without the header is unaffected either way.
 	Impersonation Impersonation
+	// Halted says which modules the panic switch and the kill switches halt (Phase 8 B1: GET /v1/me carries `halted` and `halted_modules`, account.go). *switches.Store satisfies it. nil means none is ever reported
+	// halted (the production wiring always gives it).
+	Halted HaltView
 }
 
 // API serves the job routes. It holds nothing that changes after New, so it is safe for concurrent use.
@@ -121,6 +124,7 @@ type API struct {
 	m3       M3Accounts         // nil: the module 3 account routes answer 503 module_unavailable
 	m3gate   M3Gate             // nil: no entitlement gate
 	imp      Impersonation      // nil: a request that carries X-Impersonation is refused (impersonation.go)
+	halted   HaltView           // nil: GET /v1/me reports nothing halted (account.go)
 }
 
 // New builds the API. A missing dependency or a ResultsPageMax out of range is a wiring bug and an error at start-up, never a route that fails later.
@@ -168,7 +172,7 @@ func New(d Deps) (*API, error) {
 	if !isNil(d.Impersonation) {
 		imp = d.Impersonation
 	}
-	return &API{svc: d.Service, verifier: d.Verifier, resolver: d.Resolver, log: logging.Contextual(log), pageMax: pageMax, settings: settings, account: account, supp: supp, m3: m3a, m3gate: m3g, imp: imp}, nil
+	return &API{svc: d.Service, verifier: d.Verifier, resolver: d.Resolver, log: logging.Contextual(log), pageMax: pageMax, settings: settings, account: account, supp: supp, m3: m3a, m3gate: m3g, imp: imp, halted: d.Halted}, nil
 }
 
 // isNil is true for a nil interface and for an interface holding a nil pointer (a wiring bug that would otherwise panic at the first request).

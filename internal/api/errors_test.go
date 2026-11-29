@@ -62,6 +62,8 @@ func mappingTable() []mapping {
 		{"ErrInfeasible", wrapped(jobs.ErrInfeasible{Causes: []string{"no_active_accounts", "daily_cap_zero"}}), 409, "infeasible", map[string]any{"causes": []any{"no_active_accounts", "daily_cap_zero"}}},
 		{"ErrInfeasible with no cause", wrapped(jobs.ErrInfeasible{}), 409, "infeasible", map[string]any{"causes": []any{}}},
 		{"ErrModuleUnavailable", wrapped(jobs.ErrModuleUnavailable), 503, "module_unavailable", nil},
+		// Phase 8 B1: the panic switch or the module's kill switch is engaged; nothing was written, and the answer names no switch, no reason and no administrator
+		{"ErrHalted", wrapped(jobs.ErrHalted), 503, "platform_halted", nil},
 		{"ErrNotAllowed, the module cannot pause", wrapped(&jobs.NotAllowedError{Reason: "job_module_cannot_pause"}), 409, "not_allowed", map[string]any{"reason": "pause_not_supported"}},
 		{"ErrNotAllowed, the module cannot cancel", wrapped(&jobs.NotAllowedError{Reason: "job_module_cannot_cancel"}), 409, "not_allowed", map[string]any{"reason": "cancel_not_supported"}},
 		// platform_0016: the walls of the pause pairs. The one a user can act on (a job the module holds is ended through the engine) has a word of the API's; the one for a job that never reached its module has none

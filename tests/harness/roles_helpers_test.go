@@ -72,6 +72,7 @@ INSERT INTO platform.m3_entitlements (user_id, enabled, changed_by) VALUES ({U1}
 INSERT INTO platform.suppressions (user_id, email, source) VALUES ({U1}, 'seed@example.com', 'manual');
 INSERT INTO platform.suppression_removals (user_id, email, source, entry_created_at) VALUES ({U1}, 'seed-removed@example.com', 'manual', now());
 INSERT INTO platform.admin_audit (admin_id, entry_type, action, target_type, target_id, reason) VALUES ({ADM}, 'action', 'roles-seed', 'user', 'x', 'seeding');
+SELECT platform.switch_set({ADM}, 'kill_m3', true, 'roles seed');
 INSERT INTO platform.admin_enrolment_codes (admin_id, code_hash, expires_at, issued_by) VALUES ({ADM}, repeat('a', 64), now() + interval '1 hour', {ADM3});
 INSERT INTO platform.admin_factors (factor_id, admin_id, code_id) SELECT 'f1f1f1f1-f1f1-4f1f-8f1f-f1f1f1f1f1f1'::uuid, {ADM}, id FROM platform.admin_enrolment_codes WHERE admin_id = {ADM};
 UPDATE platform.admin_enrolment_codes SET used_at = now() WHERE admin_id = {ADM};

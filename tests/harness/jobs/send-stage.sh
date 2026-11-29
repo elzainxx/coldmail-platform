@@ -31,6 +31,11 @@
 #   SJ-O  outage    the module's control container is STOPPED in the middle of a running job (module 3: its control and one of its workers), proven gone from the private network; for 25 s nothing is
 #                   recorded, charged, invented or sent; after the staleness limit (one minute) a `stale` event exists and the job is still running; the module is started again (and its workers) and the job
 #                   completes EXACTLY once (one completing, one succeeded, one release, the sink once per sent item: verify).
+#   SJ-P  panic     (Phase 8 B1) the panic switch and the module's kill switch, thrown through the platform's REAL admin API by an administrator in the middle of a send job, three rounds per sender (the panic; the kill switch, with
+#                   the control that another module's kill switch halts nothing here and that the instrument which proves a halt fails on a module that is working; the panic again with the platform instance SIGKILLed and
+#                   re-created and a dial changed by hand put back): the module is halted and converged and its OWN dial says so, the send in flight finished and the platform reported it, NOTHING reaches the sink for SJ_P_WINDOW
+#                   seconds (and nothing finishes at the module or is recorded by the platform), the release resumes it, the job completes and `verify` holds: the sink holds exactly one message per sent recipient. The evidence is
+#                   `SJ P OK <module> <round> <name>` (sj_p_expected), each exactly once (sj_p_summary); its verifies are kept out of the matrix's counts.
 #   evidence        every verify prints one `OK <name>` per invariant (SJ_VERIFY_OKS, the program's sendVerifyOKs), every kill keeps one `SJ KILL <module> <point>` line, every outage step one
 #                   `SJ D6 OK <module> <name>` line (SJ_D6_OKS); the summary is RED on one missing, doubled or unknown.
 # NOT required here, and said so in the NOT CHECKED lines: the two-instance leader kill (proved for module 1 by the scope jobs, J3).
@@ -399,6 +404,218 @@ sj_outage() {
   sj_d6_ok "$m" control_without_a_stop_raised_no_stale
 }
 
+# ── SJ-P: the panic switch and the kill switch (Phase 8, chunk B1) ─────────────────────────────────────────────────────────────────────────────────────────────────────
+# WHAT IT PROVES, per sender. The platform has ONE panic switch and a kill switch per module (POST /v1/admin/switches/{panic|kill_m1|kill_m2|kill_m3}/engage and /release): engaged, they halt NEW dispatch in the module losslessly (module 2
+# and module 3: their config dial dispatch_mode becomes accept_and_defer: intake is still accepted and queued, nothing is claimed or pushed, the send in flight finishes and is reported once), released, the module is put back. Three rounds, each a send job of
+# SJ_P_ROWS lines held at the sink SJ_P_HOLD_MS per message (so that a send is in flight on demand and the job lasts about a minute), thrown in the MIDDLE of it by an administrator through the REAL admin API (the same
+# administrator and tokens as stage J9: jobs_admin_new). The SINK counts every message per recipient, so each halt is read where mail leaves:
+#   panic    the panic is engaged; the platform says the module is halted and CONVERGED and the module's OWN dial (read at its admin API, not through the platform) says accept_and_defer; the send in flight finishes and the platform has
+#            recorded every item the module finished (results = the module's terminal items); the module still holds queued items (mid-job); for SJ_P_WINDOW seconds the sink's count of messages for the job's recipients, the module's
+#            sent and terminal items and the platform's results and charges do NOT move, no recipient has two messages and the job stays running; the release puts the dial back (serving), the sink's count rises again, the job
+#            completes and `verify` holds (the 23 invariants and the rendered bytes): the sink holds EXACTLY one message per sent recipient, no duplicate address and none missing, equal to the platform's results; the money invariants hold.
+#   kill     the same for the module's own kill switch; and first a CONTROL: the kill switch of ANOTHER module is engaged and the sink KEEPS receiving (the switches say this module is not halted) while the very instrument that proves
+#            a halt (halt-hold) FAILS on it, for its reason, then it is released.
+#   restart  the panic again, and with it engaged the platform instance is SIGKILLed and re-created: it reads the switch from the database and still says halted and converged, nothing reaches the sink for the window; a dial changed BY HAND at
+#            the module (set back to serving) is put back by the platform's reconcile loop.
+# Every assertion prints `SJ P OK <module> <round> <name>` (sj_p_expected; sj_p_summary counts them: each exactly once, none unknown). The jobs are verified by the same invariants as the matrix's (sj_p_verify) but kept out of its counts.
+SJ_P_ROWS="${SJ_P_ROWS:-24}"; SJ_P_BAD="${SJ_P_BAD:-2}"; SJ_P_DUP="${SJ_P_DUP:-1}"; SJ_P_BOUNCE="${SJ_P_BOUNCE:-2}"   # 24 lines: 21 pending, of which 2 bounced and 19 sent
+SJ_P_HOLD_MS="${SJ_P_HOLD_MS:-3000}"           # the sink holds every message 3 s: 19 sends are about a minute, so the switch lands with most of the job still queued
+SJ_P_WINDOW="${SJ_P_WINDOW:-30}"               # seconds the counters must not move
+SJ_P_WHEN="${SJ_P_WHEN:-2}"                    # the switch is thrown when the platform has recorded this many results of the module for the job
+SJ_P_ROUNDS=(panic kill restart)
+SJ_P_COMMON=(
+  switch_engaged_and_the_module_converged
+  the_module_itself_says_it_is_halted
+  in_flight_work_finished_and_the_platform_reported_it
+  the_halt_landed_in_the_middle_of_the_job
+  nothing_reaches_the_sink_while_halted
+  release_puts_the_module_back_and_it_sends_again
+  job_completed_with_one_message_per_sent_recipient
+)
+SJ_P_EXTRA=(
+  panic:the_switches_are_idle_at_the_start
+  panic:a_repeat_of_a_switch_is_a_conflict
+  kill:a_kill_switch_of_another_module_halts_nothing_here
+  kill:the_hold_instrument_fails_on_a_module_that_is_working
+  restart:the_halt_holds_after_the_platform_restarted
+  restart:the_loop_puts_back_a_dial_changed_by_hand
+)
+
+# sj_p_expected: every `<module> <round> <name>` the stage must print once, for the senders of the scope
+sj_p_expected() {
+  local m r p e
+  for m in $SJ_MODS; do
+    for r in "${SJ_P_ROUNDS[@]}"; do
+      for p in "${SJ_P_COMMON[@]}"; do echo "$m $r $p"; done
+      for e in "${SJ_P_EXTRA[@]}"; do
+        if [ "${e%%:*}" = "$r" ]; then echo "$m $r ${e#*:}"; fi
+      done
+    done
+  done
+}
+
+# sj_p_ok <module> <round> <name>: one assertion of SJ-P held: its line is printed and kept (sj_p_summary counts them)
+sj_p_ok() {
+  echo "  SJ P OK $1 $2 $3"
+  echo "SJ P OK $1 $2 $3" >> "$WORK/sj-p.log"
+}
+
+# sj_p_setup <module> <tag>: a user ready to send, a draft of the scope's panic list (SJ_P_ROWS lines, held SJ_P_HOLD_MS per message, a blank text template) and its confirm; sets JOB and PENDING
+sj_p_setup() {
+  local m="$1" tag="$2" f
+  jobs_scn setup --api "$JOBS_API_A" --module "$m" --rows "$SJ_P_ROWS" --bad "$SJ_P_BAD" --dup "$SJ_P_DUP" --bounce "$SJ_P_BOUNCE" --hold-ms "$SJ_P_HOLD_MS" --tag "$tag" --text-mode "$SJ_TEXT_GENERATED"
+  jobs_need "creating and confirming a $m send job ($tag)"
+  f="$(jobs_fact created)"; JOB="$(jobs_get "$f" job)"; PENDING="$(jobs_get "$f" pending)"
+  [ -n "$JOB" ] && [ "$PENDING" = "$((SJ_P_ROWS - SJ_P_BAD - SJ_P_DUP))" ] || die "SJ-P $m $tag: the job has $PENDING pending rows, want $((SJ_P_ROWS - SJ_P_BAD - SJ_P_DUP)): $f"
+  [ "$(jobs_get "$(jobs_fact confirm)" outcome)" = ok ] || die "SJ-P $m $tag: the confirm was not accepted: $(jobs_fact confirm)"
+}
+
+# sj_p_verify <label> <job>: a finished send job's invariants, every one printed and held (each OK line once, the rendered proof), kept apart from the matrix's own counts (SJ_VERIFIED and sj-ok.log are the control's, the kills' and the outage's)
+sj_p_verify() {
+  local label="$1" job="$2" name c total f
+  jobs_scn verify --job "$job" --path normal
+  jobs_need "$label: verify of send job $job (path normal)"
+  for name in "${SJ_VERIFY_OKS[@]}"; do
+    c="$(printf '%s\n' "$JOBS_OUT" | grep -cx "OK $name" || true)"
+    [ "$c" = 1 ] || die "$label: the scenario program printed 'OK $name' $c time(s), want exactly once: the check did not run (or ran twice)"
+  done
+  total="$(printf '%s\n' "$JOBS_OUT" | grep -c '^OK ' || true)"
+  [ "$total" = "${#SJ_VERIFY_OKS[@]}" ] || die "$label: the scenario program printed $total OK line(s), want exactly ${#SJ_VERIFY_OKS[@]}: it printed a line this stage does not know"
+  sj_rendered_proof "$label" "$(jobs_fact rendered)"
+  f="$(jobs_fact verify)"
+  echo "  $label: job $job holds ${#SJ_VERIFY_OKS[@]} of ${#SJ_VERIFY_OKS[@]} invariants: $(jobs_get "$f" status); pending $(jobs_get "$f" pending), sent $(jobs_get "$f" sent), bounced $(jobs_get "$f" bounced), failed $(jobs_get "$f" failed_items); charge rows $(jobs_get "$f" charge_rows); the sink holds $(jobs_get "$f" sink_messages) message(s) for the job's recipients, one per sent recipient"
+}
+
+# sj_p_round <module> <round> <the switch the round engages> <the control's switch, or -> <1 when the round restarts the platform>
+sj_p_round() {
+  local m="$1" round="$2" sw="$3" ctl="$4" restart="$5" f job pend secs when=()
+  STAGE="sendjobs-$m-panic-$round"
+  banner "SJ-P $m $round" "a $m send job of $SJ_P_ROWS lines runs; $sw is engaged in the middle of it through the admin API: module ${m#m} halts its dispatch losslessly (nothing reaches the sink for $SJ_P_WINDOW s, the send in flight is finished and reported), then the release resumes it and the sink holds each sent recipient once"
+  if [ "$round" = panic ]; then
+    jobs_scn switches "${JOBS_ADM_ARGS[@]}" --expect "panic=0,kill_m1=0,kill_m2=0,kill_m3=0,${m}_halted=0,${m}_converged=1"
+    jobs_need "SJ-P $m panic: the switches at the start (none engaged, module ${m#m} not halted)"
+    sj_p_ok "$m" panic the_switches_are_idle_at_the_start
+  fi
+  sj_p_setup "$m" "panic-$round"
+  job="$JOB"; pend="$PENDING"
+  echo "  job $job ($pend pending) is confirmed; the switch is thrown when the platform has recorded $SJ_P_WHEN results of module ${m#m} for it"
+  when=(--when-job "$job" --when-results "$SJ_P_WHEN")
+
+  # the control of the kill round: the kill switch of ANOTHER module halts nothing here
+  if [ "$ctl" != - ]; then
+    jobs_sw "$ctl" engage --when-job "$job" --when-results 1
+    jobs_scn switches "${JOBS_ADM_ARGS[@]}" --expect "$ctl=1,panic=0,kill_$m=0,${m}_halted=0"
+    jobs_need "SJ-P $m $round control: the switches while only $ctl is engaged (module ${m#m} is not halted)"
+    jobs_scn halt-grow --job "$job" --field sink_msgs --by 2 --timeout 45
+    jobs_need "SJ-P $m $round control: the sink must keep receiving while $ctl is engaged"
+    echo "  $ctl is engaged and module ${m#m} is NOT halted: the sink kept receiving ($(jobs_fact halt_grew | cut -c1-200))"
+    jobs_expect_fail "SJ-P $m $round control: the instrument that proves a halt reports a module that is working" "FAIL halt_holds" halt-hold --job "$job" --seconds 10 --every-ms 1000
+    jobs_sw "$ctl" release
+    sj_p_ok "$m" "$round" a_kill_switch_of_another_module_halts_nothing_here
+    sj_p_ok "$m" "$round" the_hold_instrument_fails_on_a_module_that_is_working
+    when=()
+  fi
+
+  # the switch of the round: thrown, converged, and the module itself says so
+  jobs_sw "$sw" engage ${when[@]+"${when[@]}"}
+  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module "$m" --halted 1 --timeout 60
+  jobs_need "SJ-P $m $round: the platform did not report module ${m#m} halted and converged"
+  secs="$(jobs_get "$(jobs_fact switch_waited)" seconds)"
+  [ "${secs%%.*}" -le 30 ] || die "SJ-P $m $round: module ${m#m} took $secs s to converge on the halt (at most 30 s are allowed: the reconcile is every 2 s)"
+  echo "  the platform says module ${m#m} is halted and converged $secs s after the answer to the switch: $(jobs_fact switch_waited | cut -c1-240)"
+  sj_p_ok "$m" "$round" switch_engaged_and_the_module_converged
+  jobs_scn module-dial --module "$m" --expect accept_and_defer
+  jobs_need "SJ-P $m $round: module ${m#m}'s OWN dispatch_mode is not the halting one"
+  sj_p_ok "$m" "$round" the_module_itself_says_it_is_halted
+  jobs_scn halt-quiet --job "$job" --for-s 10 --timeout 120 --expect "status=running,results_module=@module_terminal,sink_max<=1,sink_foreign=0,results_invented=0"
+  jobs_need "SJ-P $m $round: the send in flight did not finish and get reported (the module's terminal items and the platform's results must agree and stand still)"
+  echo "  the in-flight send is finished and the platform has reported all of it: $(jobs_get "$(jobs_fact halt_quiet)" fields)"
+  sj_p_ok "$m" "$round" in_flight_work_finished_and_the_platform_reported_it
+  jobs_scn halt-state --job "$job" --expect "status=running,module_queued>0,results_module<@pending,finished=0,releases=0,results_invented=0,sink_max<=1,sink_foreign=0"
+  jobs_need "SJ-P $m $round: the halt did not land in the middle of the job (the module holds no queued item, or the job has moved: raise SJ_P_ROWS or SJ_P_HOLD_MS)"
+  sj_p_ok "$m" "$round" the_halt_landed_in_the_middle_of_the_job
+
+  if [ "$round" = panic ]; then
+    jobs_sw "$sw" engage --expect-status 409 --expect-code conflict    # a repeat is a conflict (the other half is the release's)
+  fi
+
+  if [ "$restart" = 1 ]; then
+    echo "  the platform instance jobs-a is SIGKILLed and re-created with the switch engaged"
+    docker kill -s KILL "$(jobs_cid jobs-a)" >/dev/null 2>&1 || die "SJ-P $m $round: could not SIGKILL the platform instance jobs-a"
+    sj_up jobs-a ""
+    jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module "$m" --halted 1 --timeout 90
+    jobs_need "SJ-P $m $round: the re-created platform instance does not say module ${m#m} is halted and converged (the switch is in the database)"
+    echo "  the re-created instance reads the switch from the database and says module ${m#m} is halted and converged: $(jobs_fact switch_waited | cut -c1-240)"
+    # a dial changed BY HAND at the module while the switch is engaged: the loop puts it back
+    jobs_scn module-dial --module "$m" --set serving
+    jobs_need "SJ-P $m $round: the hand edit of module ${m#m}'s dispatch_mode"
+    jobs_scn module-dial --module "$m" --expect accept_and_defer --wait 40
+    jobs_need "SJ-P $m $round: the platform did not put the dial back within 40 s of a hand edit"
+    echo "  module ${m#m}'s dispatch_mode was set to serving by hand and the platform put it back to accept_and_defer in $(jobs_get "$(jobs_fact module_dial)" seconds) s"
+    sj_p_ok "$m" "$round" the_loop_puts_back_a_dial_changed_by_hand
+    jobs_scn halt-quiet --job "$job" --for-s 10 --timeout 120 --expect "status=running,results_module=@module_terminal,sink_max<=1,sink_foreign=0,results_invented=0"
+    jobs_need "SJ-P $m $round: after the restart and the hand edit the in-flight send did not finish and get reported"
+    jobs_scn halt-state --job "$job" --expect "status=running,module_queued>0,results_module<@pending,finished=0,releases=0,results_invented=0"
+    jobs_need "SJ-P $m $round: after the restart the job is not in the middle of its run, held (raise SJ_P_ROWS or SJ_P_HOLD_MS)"
+  fi
+
+  # THE HALT: nothing reaches the sink, and nothing moves at the module or in the platform, for the whole window
+  jobs_scn halt-hold --job "$job" --seconds "$SJ_P_WINDOW" --every-ms 2000 --expect "status=running,sink_max<=1,sink_foreign=0,results_invented=0,finished=0,releases=0"
+  jobs_need "SJ-P $m $round: the sink, the module or the platform moved while the switch was engaged"
+  f="$(jobs_fact hold)"
+  echo "  for $(jobs_get "$f" seconds) s ($(jobs_get "$f" polls) reads) NOTHING reached the sink, finished at the module or was recorded by the platform, and the job stayed running: $(jobs_get "$f" fields)"
+  sj_p_ok "$m" "$round" nothing_reaches_the_sink_while_halted
+  if [ "$restart" = 1 ]; then sj_p_ok "$m" "$round" the_halt_holds_after_the_platform_restarted; fi
+
+  # THE RELEASE: the module is put back and sends again; the job completes with one message per sent recipient
+  jobs_sw "$sw" release
+  if [ "$round" = panic ]; then
+    jobs_sw "$sw" release --expect-status 409 --expect-code conflict
+    sj_p_ok "$m" "$round" a_repeat_of_a_switch_is_a_conflict
+  fi
+  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module "$m" --halted 0 --timeout 90
+  jobs_need "SJ-P $m $round: the platform did not report module ${m#m} released and put back"
+  jobs_scn module-dial --module "$m" --expect serving --wait 10
+  jobs_need "SJ-P $m $round: module ${m#m}'s OWN dispatch_mode is not serving after the release"
+  jobs_scn halt-grow --job "$job" --field sink_msgs --by 1 --timeout 90
+  jobs_need "SJ-P $m $round: nothing reaches the sink again after the release"
+  echo "  released: module ${m#m}'s own dispatch_mode says serving and the sink receives again ($(jobs_fact halt_grew | cut -c1-200))"
+  sj_p_ok "$m" "$round" release_puts_the_module_back_and_it_sends_again
+  jobs_wait_terminal "$job" 900
+  sj_p_verify "SJ-P $m $round" "$job"
+  jobs_scn halt-state --job "$job" --expect "status=succeeded,finished=1,events_running=1,events_completing=1,sink_max=1,sink_foreign=0,sink_msgs=@module_sent,results_module=@pending,results_invented=0,module_queued=0"
+  jobs_need "SJ-P $m $round: the finished job is not what a lossless resume leaves (the sink holds exactly the messages the module sent, each recipient once, the platform holds one result per item)"
+  echo "  the job completed once: the sink holds exactly the messages the module sent (one per sent recipient, none twice, none foreign), the platform holds one result for each of the $pend pending rows"
+  sj_p_ok "$m" "$round" job_completed_with_one_message_per_sent_recipient
+}
+
+# sj_panic <module>: the three rounds of SJ-P for one sender
+sj_panic() {
+  local m="$1" other
+  case "$m" in m2) other=kill_m3;; *) other=kill_m2;; esac
+  STAGE="sendjobs-$m-panic"
+  sj_stop_others; sj_up jobs-a ""
+  [ -n "$JOBS_ADMIN" ] || jobs_admin_new
+  sj_p_round "$m" panic panic - 0
+  sj_p_round "$m" kill "kill_$m" "$other" 0
+  sj_p_round "$m" restart panic - 1
+}
+
+# sj_p_summary: the SJ-P evidence: every `<module> <round> <name>` of sj_p_expected printed exactly once and nothing else, by the lines sj_p_ok kept
+sj_p_summary() {
+  local m r p c total n=0
+  [ -s "$WORK/sj-p.log" ] || die "no SJ-P line was kept: stage SJ-P proved nothing (it did not run, or it printed no assertion)"
+  while read -r m r p; do
+    c="$(grep -cx "SJ P OK $m $r $p" "$WORK/sj-p.log" || true)"
+    [ "$c" = 1 ] || die "SJ-P printed 'SJ P OK $m $r $p' $c time(s), want exactly once: the assertion did not run (or ran twice)"
+    n=$((n+1))
+  done < <(sj_p_expected)
+  [ "$n" -ge 10 ] || die "SJ-P expects only $n assertions: the list is empty or broken"
+  total="$(grep -c '^SJ P OK ' "$WORK/sj-p.log" || true)"
+  [ "$total" = "$n" ] || die "SJ-P printed $total 'SJ P OK' line(s), want exactly $n: it printed an assertion this stage does not know"
+  echo "  SJ-P: $n of $n assertions held (the panic switch and the kill switch halted the sender's dispatch in the middle of a job, nothing reached the sink for $SJ_P_WINDOW s, the release resumed it with one message per sent recipient; the restart and the hand edit once)"
+}
+
 # ── the infrastructure ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 sj_has() { case " $SJ_MODS " in *" $1 "*) return 0;; esac; return 1; }
 
@@ -495,7 +712,7 @@ sj_exposure() {
 # ── the whole stage, and the scope ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 sj_run() {
   local m
-  : > "$WORK/sj-ok.log"; : > "$WORK/sj-kill.log"; : > "$WORK/sj-d6.log"; [ -f "$WORK/jobs-run.log" ] || : > "$WORK/jobs-run.log"
+  : > "$WORK/sj-ok.log"; : > "$WORK/sj-kill.log"; : > "$WORK/sj-d6.log"; : > "$WORK/sj-p.log"; [ -f "$WORK/jobs-run.log" ] || : > "$WORK/jobs-run.log"
   # in a full run the legacy platform containers (engine OFF) would win the leader lock and hold every job where it is: they stop here
   if [ "$SCOPE" = full ]; then DC stop -t 10 platform platform-2 >/dev/null 2>&1 || true; fi
   sj_infra
@@ -503,8 +720,10 @@ sj_run() {
     sj_control "$m"
     sj_kills "$m"
     sj_outage "$m"
+    sj_panic "$m"
   done
   sj_summary
+  sj_p_summary
   sj_secret_leak
   sj_exposure
 }
@@ -519,7 +738,7 @@ sj_scope_run() {
   sj_not_checked
   echo "  - everything outside the senders' job engine: module 1, the probe, the outage and leader stages of the full run and the ledger check are NOT run in this scope (H_SCOPE=full runs them)"
   echo
-  echo "HARNESS RESULT: GREEN (scope $SCOPE: $SJ_VERIFIED verified send jobs, $(grep -c ' OK ' "$WORK/sj-ok.log" || true) invariant lines, $(grep -c '^SJ KILL ' "$WORK/sj-kill.log") kills, $(grep -c '^SJ D6 OK ' "$WORK/sj-d6.log") outage steps) — the platform's own process was killed at seven points of a send job and the senders were stopped mid-job: nothing lost, nothing sent twice at the sink, nothing charged twice"
+  echo "HARNESS RESULT: GREEN (scope $SCOPE: $SJ_VERIFIED verified send jobs, $(grep -c ' OK ' "$WORK/sj-ok.log" || true) invariant lines, $(grep -c '^SJ KILL ' "$WORK/sj-kill.log") kills, $(grep -c '^SJ D6 OK ' "$WORK/sj-d6.log") outage steps, $(grep -c "^SJ P OK " "$WORK/sj-p.log" || true) panic-switch assertions) — the platform's own process was killed at seven points of a send job and the senders were stopped mid-job: nothing lost, nothing sent twice at the sink, nothing charged twice; and the panic switch and the kill switch halted each sender in the middle of a job with nothing reaching the sink, then released it with one message per sent recipient"
   exit 0
 }
 
@@ -541,6 +760,11 @@ sj_not_checked() {
     sides; every other byte of the subject, the HTML part and the text part must be equal (the senders' variation toggles are all off in this scope: a message a module re-encoded would be red, not normalised).
     Two templates and nine kinds of row serve every run (a text template of its own for the kills, a blank one made from the HTML for the control and the outage); a template error, a row skipped for a missing field,
     a link placed by the template itself in the HTML, the public unsubscribe endpoint and a real provider's reading of the List-Unsubscribe pair are not exercised here.
+  - SJ-P (the panic switch and the kill switch) throws the switches through the admin API as ONE administrator whose session row the harness's superuser wrote with the triggers off (the second-factor enrolment is the harness's admin
+    tests'), against ONE instance, in three jobs per sender of SJ_P_ROWS (24) lines held SJ_P_HOLD_MS (3000) per message at the sink; the sender is halted by its config dial dispatch_mode (accept_and_defer). NOT exercised: module 1
+    (the scope jobs's stage J9), a halt while two instances take turns, a halt with the module DOWN when the switch is thrown, the platform's alert for a module that does not converge, the refusal of a confirm while halted (stage J9
+    proves it for module 1: the refusal is one function of the job store for every module), a restart of the MODULE under the halt, the module's other rungs (refuse_new and stopped) and dispatch_enabled, and more than one lane or
+    user. That the halt lands with items still queued depends on the sink holding each message long enough (SJ_P_HOLD_MS) for the platform's reconcile (2 s) to take effect first: the stage is red, naming it, when it does not hold.
 EOF
   echo "NOT CHECKED: the two-instance leader kill for the senders (module 1 only), a kill at any instant but the seven points, a SIGKILL or a slow module, deferrals at the sink, more than one lane, a list of more than twelve lines, that the footer and the text conversion are right (the rendered bytes are held against the platform's own pure render only), a template error or a skipped row"
 }

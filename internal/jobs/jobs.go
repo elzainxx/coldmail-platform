@@ -53,6 +53,7 @@ type Store struct {
 	vendor        vendorHook                          // module 1's vendor reachability, read before a module 1 preview and confirm (vendor.go)
 	unsub         func(itemID string) (string, error) // the unsubscribe link of an item (WithUnsubscribe, unsubscribe.go); nil: none is configured
 	prep          Preparer                            // the template renderer (WithPreparer, template.go): when set it is preferred to render; nil: only the Renderer, no template work at all
+	halt          Halter                              // the panic and kill switches (WithHalter, halt.go): a confirm or a resume of a job of a halted module is refused; nil: nothing is ever halted
 }
 
 // Option configures a Store at New.

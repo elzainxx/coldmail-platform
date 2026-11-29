@@ -120,8 +120,8 @@ func TestMe_IsTheDatabasesAddressOfThePrincipalAndNeverAClaimOfTheToken(t *testi
 
 	resp, body := r.get(loginA, "/v1/me")
 	m := r.wantStatus(resp, body, 200)
-	if len(m) != 2 || m["email"] != "ann@example.test" || m["is_admin"] != true {
-		t.Fatalf("GET /v1/me = %s, want exactly {\"email\":\"ann@example.test\",\"is_admin\":true}", body)
+	if len(m) != 4 || m["email"] != "ann@example.test" || m["is_admin"] != true || m["halted"] != false || !strings.Contains(string(body), `"halted_modules":[]`) {
+		t.Fatalf("GET /v1/me = %s, want exactly the address, is_admin true, halted false and an empty halted_modules", body)
 	}
 	if got := r.account.seen(); len(got) != 2 || got[0] != (accountCall{"Email", userA, ""}) || got[1] != (accountCall{"IsAdmin", userA, ""}) {
 		t.Fatalf("the service was asked %+v, want ONE read of the address and ONE of the admin flag, both for the PLATFORM user of the login (%s), never the login's own id", got, userA)

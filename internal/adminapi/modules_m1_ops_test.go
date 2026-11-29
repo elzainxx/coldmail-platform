@@ -583,7 +583,10 @@ func TestM1Console_TheReadsAnswerTheDocumentedShapesAndShowNoAddressNoTokenAndNo
 	for _, e := range cfg.Items {
 		by[e["key"].(string)] = e
 	}
-	if e := by["queue_drain_batch_size"]; e["reloadable"] != true || e["hidden"] != false || e["value"] != float64(10) || e["restart_reason"] != nil {
+	if e := by["fallback_mode"]; fmt.Sprint(e["allowed"]) != "[off enabled]" {
+		t.Errorf("an enumerated dial lists its accepted words: %v", e["allowed"])
+	}
+	if e := by["queue_drain_batch_size"]; e["reloadable"] != true || e["hidden"] != false || e["value"] != float64(10) || e["restart_reason"] != nil || fmt.Sprint(e["allowed"]) != "[]" {
 		t.Errorf("a reloadable dial: %v", e)
 	}
 	if e := by["listen_addr"]; e["reloadable"] != false || e["restart_reason"] == nil || e["restart_reason"] == "" || e["value"] != ":8080" {

@@ -32,6 +32,10 @@
 #                 PLATFORM_CANCEL_TARGET_SECONDS (the scenario program reads its default from internal/config), and the books close against module 1's own report (every row one result, the reserve closed, charges
 #                 only for rows module 1 settled). It samples every five seconds while it waits and prints, whatever the verdict, the numbers that say where the time went (the `bigcancel` fact, the engine's own
 #                 slow-step lines for the job) and, when it fails, every sample, module 1's cancel route called by hand and the log tails. Every assertion prints `J8 OK <name>` (JOBS_J8_OKS), each exactly once.
+#   J9 panic      (Phase 8 B1) the panic switch and the kill switch of module 1, thrown through the platform's REAL admin API by an administrator in the middle of a job of JOBS_J9_ROWS lines, three times (the panic; the kill switch,
+#                 with the control that another module's kill switch halts nothing here; the panic again with module 1 and the platform restarted, a dial changed by hand put back and a due scheduled job not started): module 1 is halted
+#                 and converged, its own dial and job status say so, what was in flight finished and was reported, NOTHING moves for JOBS_J9_WINDOW seconds, the release resumes it and the job completes with the books closed. The
+#                 evidence is `J9 OK <round> <name>` (jobs_j9_expected), each exactly once (jobs_j9_summary); the jobs are verified by the 18 invariants, kept apart from J1-J4's counts.
 #   evidence      every `verify` prints one `OK <name>` line per invariant (JOBS_VERIFY_OKS); a run that prints fewer, more or other lines is RED, and so is a run with fewer `verify` runs than the stages make; J6's
 #                 `J6 OK` lines are counted the same way.
 #
@@ -41,7 +45,7 @@
 #   jobs_run             the stages J0-J4 and J6 and the summary (what a full run calls once `jobs` is in FULL_INCLUDES)
 # Nothing here prints a credential: no `set -x`, no environment dump; the scenario program prints neither a secret nor a token.
 
-JOBS_JWT=""; JOBS_M1K=""; JOBS_VENDOR=""     # set by jobs_mint (only the shell's copies: the leak scan looks for them)
+JOBS_JWT=""; JOBS_M1K=""; JOBS_VENDOR=""; JOBS_M1OP=""     # set by jobs_mint (only the shell's copies: the leak scan looks for them; JOBS_M1OP is module 1's operator key, J9's)
 JOBS_API_A="http://jobs-a:8080"; JOBS_API_B="http://jobs-b:8080"
 JOBS_POINTS=(confirm.before_commit submit.after_module start.before_running settle.after_commit release.mid_tx)
 # the lines `verify` must print, one each (tests/harness/jobscenario/verify.go, verifyOKs: the selftest holds the two lists equal)
@@ -109,20 +113,26 @@ jobs_sleep() { sleep "${JOBS_SLEEP:-1}"; }
 # bytes in hex (64 characters: the platform asks for at least 32 bytes of printable ASCII for the first and at least 32 bytes for the second; the third is the stand-in API key of module 1's vendor fallback,
 # which module 1 only tests for presence and which the stage hands to the compose file for the one command that switches the vendor ON). None is ever printed, and the leak scan looks for all three.
 jobs_mint() {
-  local a b c m
+  local a b c d h m
   a="$(openssl rand -hex 32)"; b="$(openssl rand -hex 32)"; c="$(openssl rand -hex 32)"
   [ "${#a}" = 64 ] && [ "${#b}" = 64 ] && [ "${#c}" = 64 ] || die "could not mint the jobs scope's three secrets (openssl rand printed ${#a}, ${#b} and ${#c} characters, want 64, 64 and 64)"
   [ "$a" != "$b" ] || die "the jobs scope's two secrets are the same value: the JWT secret and the key-derivation secret must be different credentials"
   [ "$a" != "$c" ] && [ "$b" != "$c" ] || die "the jobs scope's vendor key equals another of its secrets: the three must be different credentials"
-  mask "$a"; mask "$b"; mask "$c"                                       # masked BEFORE they are written anywhere or handed to any command
+  # the fourth credential (Phase 8 B1, stage J9): module 1's OPERATOR key, the credential of its operator API (the platform's PLATFORM_M1_OPERATOR_KEY: the panic switch puts module 1's live dial frontdoor_mode through it).
+  # Module 1 holds only its SHA-256 (TM_OPERATOR_KEY_HASHES), which is written beside it; the key is a different credential from the other three.
+  d="$(openssl rand -hex 32)"
+  [ "${#d}" = 64 ] || die "could not mint module 1's operator key (openssl rand printed ${#d} characters, want 64)"
+  [ "$d" != "$a" ] && [ "$d" != "$b" ] && [ "$d" != "$c" ] || die "module 1's operator key equals another secret of this run: the four must be different credentials"
+  h="$(printf %s "$d" | sha256sum | cut -d' ' -f1)"; [[ "$h" =~ ^[0-9a-f]{64}$ ]] || die "could not hash module 1's operator key (sha256sum printed ${#h} characters, want 64 hexadecimal ones)"
+  mask "$a"; mask "$b"; mask "$c"; mask "$d"                            # masked BEFORE they are written anywhere or handed to any command
   [ -f "$WORK/harness.env" ] || die "the env file is missing: jobs_mint runs after run.sh wrote it"
   if [ "$(uname -s)" = Linux ]; then
     m="$(stat -c '%a' "$WORK/harness.env" 2>/dev/null)"
     [ "$m" = 600 ] || die "the env file $WORK/harness.env is mode ${m:-unknown}, expected 600: it holds this run's secrets"
   fi
-  ( umask 077; { echo "H_JOBS_JWT_SECRET=$a"; echo "H_JOBS_M1_KEY_SECRET=$b"; echo "H_JOBS_VENDOR_KEY=$c"; } >> "$WORK/harness.env" ) || die "could not append the jobs scope's secrets to the env file"
-  JOBS_JWT="$a"; JOBS_M1K="$b"; JOBS_VENDOR="$c"
-  echo "  minted for the jobs scope: 1 JWT secret (HS256, 32 random bytes in hex), 1 module-1 key-derivation secret and 1 stand-in vendor key (32 random bytes in hex each) — masked, none printed"
+  ( umask 077; { echo "H_JOBS_JWT_SECRET=$a"; echo "H_JOBS_M1_KEY_SECRET=$b"; echo "H_JOBS_VENDOR_KEY=$c"; echo "H_JOBS_M1_OPERATOR_KEY=$d"; echo "H_JOBS_M1_OPERATOR_HASH=$h"; } >> "$WORK/harness.env" ) || die "could not append the jobs scope's secrets to the env file"
+  JOBS_JWT="$a"; JOBS_M1K="$b"; JOBS_VENDOR="$c"; JOBS_M1OP="$d"
+  echo "  minted for the jobs scope: 1 JWT secret (HS256, 32 random bytes in hex), 1 module-1 key-derivation secret and 1 stand-in vendor key (32 random bytes in hex each), plus module 1's operator key (32 random bytes in hex) and its SHA-256 — masked, none printed"
 }
 
 # ── the scenario program ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -783,6 +793,9 @@ jobs_j7_summary() {
 # THE DATABASE'S OWN TRUTH (a cancel that stuck with rows neither cancelled nor settled): the scenario program reads module 1's work items of the job by status (with their locks), the job's cancelled_at, the sessions and
 # locks of the database and the claim's plan every 15 seconds (the facts bigcancel_db) and module 1's raw status body at the end; on a failure the stage reads the work items, the job and the sessions once more itself
 # (jobs_j8_dbtruth) after the program has exited.
+# THE TIMELINE OF THE CANCEL CALLS, on EVERY run (jobs_j8_timeline): module 1's log lines that start with `cancel:` (its one line per cancel call and its slow chunk and slow acquire lines) or hold `cancel-sweep:`, each
+# prefixed `J8 m1 |`, read since the stage began, and the engine's lines for the job (the slow steps with their phases and the debug lines of the steps that were not slow: a Cancel call that returned or did not answer,
+# the observe walk, the listing's walk), each prefixed `J8 engine |`, with their times: a green run still shows how long each Cancel call took, and where.
 # The numbers to read: the `{"fact":"bigcancel",...}` line (cancel_to_cancelled_s, cancel_to_cancelled_db_s, cancelling_to_completing_db_s, module1_cancel_route_s, max_results_page_ms) and, in the evidence,
 # the lines `a job step took longer than the slow-step limit` (their `phases` say how long the cancel call, module 1's listing and the recording of the pages took).
 JOBS_J8_ROWS="${JOBS_J8_ROWS:-100000}"       # J8: a list of this many lines (20 malformed and 20 repeats among them)
@@ -846,9 +859,32 @@ jobs_j8_dbtruth() {
   jobs_psql_su "select 'locks not granted: ' || count(*) from pg_locks where not granted" 2>&1 | sed 's/^/     | /'
 }
 
+# jobs_j8_timeline <job> [module 1's id of the job]: ON EVERY RUN, green or red, the timeline of the cancel as the two logs tell it (Phase 8 A1, round 3: one cancel call of module 1 took 45 s inside the engine's single cancelling
+# step and the run was green with no margin: a green run must still show every Cancel call).
+#   (1) every line of module 1's log since this stage began that starts with `cancel:` (module 1's one line per cancel call, its `slow chunk` and `slow acquire` lines) or that contains `cancel-sweep:` (its maintenance
+#       pass), each prefixed `J8 m1 |`. The log is read with `docker compose logs --since <the stage's start>` (JOBS_J8_SINCE, the host's clock in UTC, set by jobs_j8): the container the stage re-created for J8, not an older one.
+#   (2) the engine's own lines for THIS job, each prefixed `J8 engine |`, with their timestamps (the platform logs JSON with a `time`): every step that took longer than five seconds (its `phases` line: the module's cancel
+#       call, its listing, the recording of the pages, each with its seconds), and, because the engine logs only slow steps at the info level, the debug lines that show the steps that were not slow: `module 1 answered the
+#       cancel` (a Cancel call that returned, with the outcome), `the module cannot answer` (one that did not: the reason), `a job step was cut off`, `the observe walk ended` (pages, items, the module's part and the store's part)
+#       and `module 1 results walk ended` (the listing's own pages and its slowest page; it names the module's id of the job, not the platform's). The last 300 lines at most.
+# Nothing here decides anything: it prints, and a run with no such line (module 1 older than the per-call line, an instance not at the debug level) says it found none.
+jobs_j8_timeline() {
+  local job="$1" ref="${2:-}" m1 eng n
+  m1="$(DC logs --no-color --since "$JOBS_J8_SINCE" m1j 2>&1 | grep -E '(^|[ |])cancel: |cancel-sweep:' || true)"
+  n="$(printf '%s\n' "$m1" | grep -c . || true)"
+  echo "  ---- J8 timeline: $n line(s) of module 1's log since $JOBS_J8_SINCE that start with 'cancel:' or hold 'cancel-sweep:' ----"
+  [ -z "$m1" ] || printf '%s\n' "$m1" | cut -c1-700 | sed -E 's/^[A-Za-z0-9_.-]+ +\| //; s/^/J8 m1 | /'
+  if [ -z "$job" ]; then echo "  J8 timeline: the scenario program printed no job id: there is no engine line to read"; return 0; fi
+  eng="$(DC logs --no-color --since "$JOBS_J8_SINCE" jobs-a 2>&1 | grep -E "\"job\":\"$job\"${ref:+|\"module_job\":\"$ref\"}" | grep -E 'a job step took longer than the slow-step limit|module 1 answered the cancel|the module cannot answer|a job step was cut off|the observe walk ended|module 1 results walk ended' | tail -300 || true)"
+  n="$(printf '%s\n' "$eng" | grep -c . || true)"
+  echo "  ---- J8 timeline: $n engine line(s) of jobs-a for job $job (slow steps with their phases, and the debug lines of the steps that were not slow) ----"
+  [ -z "$eng" ] || printf '%s\n' "$eng" | cut -c1-1000 | sed -E 's/^[A-Za-z0-9_.-]+ +\| //; s/^/J8 engine | /'
+}
+
 jobs_j8() {
   STAGE=jobs-bigcancel; banner J8 "a cancel of a big job: a verification job of $JOBS_J8_ROWS lines is cancelled by its user as soon as module 1 holds it; the platform job must be cancelled within the target of PLATFORM_CANCEL_TARGET_SECONDS (its default), the books must close, and where the time goes is measured"
   local f job ref name c total
+  JOBS_J8_SINCE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"                       # the start of this stage, for the timeline of the logs (jobs_j8_timeline): module 1 is re-created below, so its log begins here
   : > "$WORK/jobs-j8.log"
   DC stop -t 10 jobs-b >/dev/null 2>&1 || true                          # ONE instance: the one that serves the requests is the one whose engine and log are read
   jobs_up jobs-a ""
@@ -856,6 +892,7 @@ jobs_j8() {
   jobs_scn bigcancel --api "$JOBS_API_A" --rows "$JOBS_J8_ROWS"
   f="$(jobs_fact created)"; job="$(jobs_get "$f" job)"
   ref="$(jobs_get "$(printf '%s\n' "$JOBS_OUT" | grep -m1 '"phase":"start"' || true)" module_ref)"      # module 1's own id of the job (verify.jobs.id), once the engine has started it
+  jobs_j8_timeline "$job" "$ref"                                         # on EVERY run, green or red: module 1's cancel lines and the engine's step lines for the job
   if [ "$JOBS_RC" != 0 ]; then
     jobs_j8_evidence "$job" full "$ref"
     die "J8: the cancel of a job of $JOBS_J8_ROWS rows: the scenario program exited $JOBS_RC (its reason, the evidence and every sample are above)"
@@ -892,6 +929,265 @@ jobs_j8_summary() {
   echo "  J8: ${#JOBS_J8_OKS[@]} of ${#JOBS_J8_OKS[@]} assertions held (a cancel of a job of $JOBS_J8_ROWS lines reached cancelled within the target, and the books closed)"
 }
 
+# ── J9: the panic switch and the kill switch, module 1 (Phase 8, chunk B1) ─────────────────────────────────────────────────────────────────────────────────────────────
+# WHAT IT PROVES. The platform has ONE panic switch and a kill switch per module (POST /v1/admin/switches/{panic|kill_m1|kill_m2|kill_m3}/engage and /release): engaged, they halt NEW work in the module losslessly (module 1: its
+# live dial frontdoor_mode becomes accept_and_defer, bulk work is still accepted and stored, the drainer leases nothing new and the items it had leased finish and settle once), the job engine stops feeding a halted
+# module and Confirm is refused 503 platform_halted; released, the module is put back and the job goes on. Three rounds, each a verification job of JOBS_J9_ROWS lines, thrown in the MIDDLE of it by an administrator through the REAL admin
+# API (the scenario program's admin-new: a user, a platform.admins row and a live session row written by the harness's superuser, the token minted from the run's JWT secret with aal2 and that session):
+#   panic    the panic is engaged; the platform says module 1 is halted and CONVERGED (the dial the platform read back from module 1 is the halting one) and module 1's OWN dial and its own job status (processing_paused) say so;
+#            the in-flight work finishes and the platform records it (its results equal module 1's settled count); module 1 still holds pending rows (the halt landed mid-job); for JOBS_J9_WINDOW seconds NOTHING moves at module 1
+#            (settled, cancelled, pending) nor in the platform (results, charges) while the job stays running; a confirm of a draft is refused 503 platform_halted and holds nothing; a repeat of the switch is a 409 conflict;
+#            the release puts module 1 back (its own dial says serving) and it settles again; the job completes and verify holds (the 18 invariants: nothing lost, nothing twice, one charge per item, the reserve closed, drift views
+#            empty); the draft confirms and completes after the release.
+#   kill     the same for kill_m1; and first a CONTROL: the kill switch of ANOTHER module (kill_m2) is engaged and module 1 keeps settling (the switches say module 1 is not halted) while the very instrument that proves a halt
+#            (halt-hold) FAILS on it, for its reason, then it is released: so the zero movement of the halted rounds is the switch's and not an idle module's.
+#   restart  the panic again, and with it engaged module 1 is stopped and started, the platform instance is SIGKILLed and re-created: the halt still holds (module 1 still says accept_and_defer; the platform, read again from
+#            the database, still says halted and converged) and nothing moves for the window; a dial changed BY HAND at module 1 (set back to serving) is put back by the platform's reconcile loop; a job scheduled
+#            to start while the panic is on, and due long before it is released, is NOT started (it stays scheduled, nothing handed to module 1), and starts and completes once the switch is released.
+# Every assertion prints `J9 OK <round> <name>` (JOBS_J9_*; jobs_j9_summary counts them: each exactly once, none unknown). The jobs of this stage are verified by the same 18 invariants as J7's (jobs_j7_verify) but kept out of
+# the fixed counts of J1-J4. The platform instances are given the 2-second reconcile of the switches (docker-compose.jobs.yml).
+JOBS_J9_ROWS="${JOBS_J9_ROWS:-5000}"           # J9: the list of the job the switch is thrown in the middle of (module 1 must still hold pending rows when the halt has taken: the stage is red, naming this, when it does not)
+JOBS_J9_WINDOW="${JOBS_J9_WINDOW:-30}"         # J9: seconds the counters must not move
+JOBS_J9_WHEN="${JOBS_J9_WHEN:-20}"             # J9: the switch is thrown when the platform has recorded this many results of module 1 for the job
+JOBS_J9_ROUNDS=(panic kill restart)
+# the assertions of every round, and the ones that belong to one round (<round>:<name>); jobs_j9_expected lists every `<round> <name>` the stage must print once
+JOBS_J9_COMMON=(
+  switch_engaged_and_module_1_converged
+  module_1_itself_says_it_is_halted
+  in_flight_work_finished_and_the_platform_reported_it
+  the_halt_landed_in_the_middle_of_the_job
+  nothing_moves_at_module_1_while_halted
+  release_puts_module_1_back_and_it_works_again
+  job_completed_once_with_nothing_lost
+)
+JOBS_J9_EXTRA=(
+  panic:the_switches_are_idle_at_the_start
+  panic:a_confirm_is_refused_while_halted_and_accepted_after_the_release
+  panic:a_repeat_of_a_switch_is_a_conflict
+  kill:a_kill_switch_of_another_module_halts_nothing_here
+  kill:the_hold_instrument_fails_on_a_module_that_is_working
+  restart:the_halt_holds_after_module_1_and_the_platform_restarted
+  restart:the_loop_puts_back_a_dial_changed_by_hand
+  restart:a_due_scheduled_job_is_not_started_while_halted
+)
+JOBS_ADMIN=""; JOBS_ADMIN_SESSION=""; JOBS_ADM_ARGS=()
+
+jobs_j9_expected() {
+  local r p e
+  for r in "${JOBS_J9_ROUNDS[@]}"; do
+    for p in "${JOBS_J9_COMMON[@]}"; do echo "$r $p"; done
+    for e in "${JOBS_J9_EXTRA[@]}"; do
+      if [ "${e%%:*}" = "$r" ]; then echo "$r ${e#*:}"; fi
+    done
+  done
+}
+
+# jobs_j9_ok <round> <name>: one assertion of J9 held: its line is printed and kept (jobs_j9_summary counts them).
+jobs_j9_ok() {
+  echo "  J9 OK $1 $2"
+  echo "J9 OK $1 $2" >> "$WORK/jobs-j9.log"
+}
+
+# jobs_admin_new: an administrator the platform's admin routes accept (the scenario program's admin-new); sets JOBS_ADMIN, JOBS_ADMIN_SESSION and JOBS_ADM_ARGS, the arguments every admin command takes. The access token is
+# minted by each command from the run's JWT secret and is never printed. Shared with the senders' stage SJ-P (send-stage.sh).
+jobs_admin_new() {
+  local f
+  jobs_scn admin-new
+  jobs_need "making the administrator of the switch proofs"
+  f="$(jobs_fact admin)"; JOBS_ADMIN="$(jobs_get "$f" admin)"; JOBS_ADMIN_SESSION="$(jobs_get "$f" session)"
+  [ -n "$JOBS_ADMIN" ] && [ -n "$JOBS_ADMIN_SESSION" ] || die "the scenario program's 'admin' fact has no administrator or no session: $f"
+  JOBS_ADM_ARGS=(--api "$JOBS_API_A" --admin "$JOBS_ADMIN" --session "$JOBS_ADMIN_SESSION")
+  echo "  the stage's administrator is $JOBS_ADMIN, with a live session ($JOBS_ADMIN_SESSION): every switch below is thrown through the platform's admin API as that administrator"
+}
+
+# jobs_sw <switch name> <engage|release> [more flags of the scenario program's `switch`]: the REAL route, as the administrator; the answer must be what the flags say (200 by default)
+jobs_sw() {
+  local name="$1" action="$2"
+  shift 2
+  jobs_scn switch "${JOBS_ADM_ARGS[@]}" --name "$name" --action "$action" --reason "harness B1: $action $name ($STAGE)" "$@"
+  jobs_need "the $action of the switch $name"
+}
+
+# jobs_j9_round <round> <the switch the round engages> <the control's switch, or -> <1 when the round restarts module 1 and the platform>
+jobs_j9_round() {
+  local round="$1" sw="$2" ctl="$3" restart="$4" draft="" dj="" sched="" t2=0 f job pend secs when=()
+  STAGE="jobs-panic-$round"
+  banner "J9 $round" "a job of $JOBS_J9_ROWS lines runs at module 1; $sw is engaged in the middle of it through the admin API: module 1 halts losslessly (nothing moves for $JOBS_J9_WINDOW s, what was in flight is finished and reported), then the release resumes it and the books close"
+  # what must exist BEFORE the switch is thrown
+  if [ "$round" = panic ]; then
+    jobs_scn switches "${JOBS_ADM_ARGS[@]}" --expect "panic=0,kill_m1=0,kill_m2=0,kill_m3=0,m1_halted=0,m1_converged=1"
+    jobs_need "J9 panic: the switches at the start (none engaged, module 1 not halted)"
+    jobs_j9_ok panic the_switches_are_idle_at_the_start
+    jobs_create "$JOBS_API_A" 40 0 0; draft="$JOB"                      # a draft, previewed: its confirm is refused while the module is halted and accepted after
+    echo "  a draft of 40 lines (job $draft) is previewed and left: its confirm is tried while the panic is on"
+  fi
+  if [ "$round" = restart ]; then
+    jobs_scn setup --api "$JOBS_API_A" --rows 40 --bad 2 --dup 2 --scheduled-in 70
+    jobs_need "J9 restart: the job scheduled to start in 70 s"
+    f="$(jobs_fact created)"; sched="$(jobs_get "$f" job)"; t2=$SECONDS
+    [ -n "$sched" ] && [ "$(jobs_get "$(jobs_fact confirm)" status)" = scheduled ] || die "J9 restart: the job scheduled for 70 s ahead is not a scheduled job: $(jobs_fact confirm)"
+    echo "  job $sched is scheduled to start 70 s from now: it will be DUE while the panic is on"
+  fi
+  jobs_scn setup --api "$JOBS_API_A" --rows "$JOBS_J9_ROWS" --bad 6 --dup 6
+  jobs_need "J9 $round: the job the switch is thrown in the middle of"
+  f="$(jobs_fact created)"; job="$(jobs_get "$f" job)"; pend="$(jobs_get "$f" pending)"
+  [ -n "$job" ] && [ "$pend" = "$((JOBS_J9_ROWS - 12))" ] || die "J9 $round: the job has $pend pending rows, want $((JOBS_J9_ROWS - 12)): $f"
+  [ "$(jobs_get "$(jobs_fact confirm)" outcome)" = ok ] || die "J9 $round: the confirm was not accepted: $(jobs_fact confirm)"
+  echo "  job $job of $JOBS_J9_ROWS lines ($pend pending) is confirmed; the switch is thrown when the platform has recorded $JOBS_J9_WHEN results of module 1"
+  when=(--when-job "$job" --when-results "$JOBS_J9_WHEN")
+
+  # the control of the kill round: the kill switch of ANOTHER module halts nothing here
+  if [ "$ctl" != - ]; then
+    jobs_sw "$ctl" engage ${when[@]+"${when[@]}"}
+    jobs_scn switches "${JOBS_ADM_ARGS[@]}" --expect "$ctl=1,panic=0,kill_m1=0,m1_halted=0"
+    jobs_need "J9 $round control: the switches while only $ctl is engaged (module 1 is not halted)"
+    jobs_scn halt-grow --job "$job" --field m1_settled --by 20 --timeout 60
+    jobs_need "J9 $round control: module 1 must keep settling while $ctl is engaged"
+    echo "  $ctl is engaged and module 1 is NOT halted: it kept settling ($(jobs_fact halt_grew | cut -c1-200))"
+    jobs_expect_fail "J9 $round control: the instrument that proves a halt reports a module that is working" "FAIL halt_holds" halt-hold --job "$job" --seconds 6 --every-ms 1000
+    jobs_sw "$ctl" release
+    jobs_j9_ok "$round" a_kill_switch_of_another_module_halts_nothing_here
+    jobs_j9_ok "$round" the_hold_instrument_fails_on_a_module_that_is_working
+    when=()                                                              # past the middle already: the switch of this round is thrown at once
+  fi
+
+  # the switch of the round: thrown, converged, and module 1 itself says so
+  jobs_sw "$sw" engage ${when[@]+"${when[@]}"}
+  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module m1 --halted 1 --timeout 60
+  jobs_need "J9 $round: the platform did not report module 1 halted and converged"
+  secs="$(jobs_get "$(jobs_fact switch_waited)" seconds)"
+  [ "${secs%%.*}" -le 30 ] || die "J9 $round: module 1 took $secs s to converge on the halt (at most 30 s are allowed: the reconcile is every 2 s)"
+  echo "  the platform says module 1 is halted and converged $secs s after the answer to the switch: $(jobs_fact switch_waited | cut -c1-240)"
+  jobs_j9_ok "$round" switch_engaged_and_module_1_converged
+  jobs_scn module-dial --module m1 --expect accept_and_defer
+  jobs_need "J9 $round: module 1's OWN dial is not the halting one"
+  jobs_scn halt-state --job "$job" --expect "m1_known=1,m1_paused=1"
+  jobs_need "J9 $round: module 1's own job status does not say its processing is paused"
+  jobs_j9_ok "$round" module_1_itself_says_it_is_halted
+  jobs_scn halt-quiet --job "$job" --for-s 8 --timeout 120 --expect "status=running,results_module=@m1_done,m1_cancelled=0"
+  jobs_need "J9 $round: the in-flight work did not finish and get reported (module 1's settled count and the platform's results must agree and stand still)"
+  echo "  the in-flight work is finished and the platform has reported all of it: $(jobs_get "$(jobs_fact halt_quiet)" fields)"
+  jobs_j9_ok "$round" in_flight_work_finished_and_the_platform_reported_it
+  jobs_scn halt-state --job "$job" --expect "status=running,m1_pending>0,m1_complete=0,results_module<@pending,finished=0,releases=0,results_invented=0"
+  jobs_need "J9 $round: the halt did not land in the middle of the job (module 1 holds no pending row, or the job has moved: raise JOBS_J9_ROWS)"
+  jobs_j9_ok "$round" the_halt_landed_in_the_middle_of_the_job
+
+  if [ "$round" = panic ]; then
+    # the user-facing half: a confirm is refused while the module is halted, nothing held; a repeat of the switch is a conflict
+    jobs_scn confirm --api "$JOBS_API_A" --job "$draft" --expect refused:platform_halted
+    jobs_need "J9 panic: the confirm of a draft while module 1 is halted must be refused platform_halted"
+    [ "$(jobs_get "$(jobs_fact confirm)" status)" = 503 ] || die "J9 panic: the refused confirm was answered $(jobs_get "$(jobs_fact confirm)" status), want 503: $(jobs_fact confirm)"
+    jobs_scn state --job "$draft" --expect "status=previewed,confirmed=0,reserves=0,balance_reserved=0"
+    jobs_need "J9 panic: the refused confirm held something"
+    echo "  the confirm of the draft was refused 503 platform_halted and nothing was held for it"
+    jobs_sw "$sw" engage --expect-status 409 --expect-code conflict
+  fi
+
+  if [ "$restart" = 1 ]; then
+    echo "  module 1 (m1j) is stopped and started again, then the platform instance is SIGKILLed and re-created, with the panic engaged"
+    DC stop -t 30 m1j >/dev/null 2>&1 || die "J9 $round: could not stop module 1 (service m1j)"
+    DC up -d --no-deps --wait --wait-timeout 240 m1j >/dev/null 2>&1 || die "J9 $round: module 1 did not become healthy again"
+    jobs_scn module-dial --module m1 --expect accept_and_defer --wait 90
+    jobs_need "J9 $round: module 1's own dial after its restart is not the halting one (module 1 keeps its overrides across a restart, and the platform's loop puts it back if it does not)"
+    echo "  module 1 is back and its own dial says $(jobs_get "$(jobs_fact module_dial)" value) ($(jobs_get "$(jobs_fact module_dial)" seconds) s of waiting for it)"
+    docker kill -s KILL "$(jobs_cid jobs-a)" >/dev/null 2>&1 || die "J9 $round: could not SIGKILL the platform instance jobs-a"
+    jobs_up jobs-a ""
+    jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module m1 --halted 1 --timeout 90
+    jobs_need "J9 $round: the re-created platform instance does not say module 1 is halted and converged (the switch is in the database)"
+    echo "  the re-created instance reads the switch from the database and says module 1 is halted and converged: $(jobs_fact switch_waited | cut -c1-240)"
+    # a dial changed BY HAND at module 1 while the panic is engaged: the loop puts it back
+    jobs_scn module-dial --module m1 --set serving
+    jobs_need "J9 $round: the hand edit of module 1's dial"
+    jobs_scn module-dial --module m1 --expect accept_and_defer --wait 40
+    jobs_need "J9 $round: the platform did not put the dial back within 40 s of a hand edit"
+    echo "  module 1's dial was set to serving by hand and the platform put it back to accept_and_defer in $(jobs_get "$(jobs_fact module_dial)" seconds) s"
+    jobs_j9_ok "$round" the_loop_puts_back_a_dial_changed_by_hand
+    jobs_scn halt-quiet --job "$job" --for-s 8 --timeout 120 --expect "status=running,results_module=@m1_done,m1_cancelled=0"
+    jobs_need "J9 $round: after the restarts and the hand edit the in-flight work did not finish and get reported"
+    jobs_scn halt-state --job "$job" --expect "status=running,m1_pending>0,m1_complete=0,m1_paused=1,finished=0,releases=0,results_invented=0"
+    jobs_need "J9 $round: after the restarts the job is not in the middle of its run, held (raise JOBS_J9_ROWS)"
+  fi
+
+  # THE HALT: nothing moves, at module 1 or in the platform, for the whole window
+  jobs_scn halt-hold --job "$job" --seconds "$JOBS_J9_WINDOW" --every-ms 2000 --expect "status=running,m1_paused=1,results_invented=0,finished=0,releases=0"
+  jobs_need "J9 $round: module 1 or the platform moved while the switch was engaged"
+  f="$(jobs_fact hold)"
+  echo "  for $(jobs_get "$f" seconds) s ($(jobs_get "$f" polls) reads) NOTHING moved at module 1 or in the platform, and the job stayed running: $(jobs_get "$f" fields)"
+  jobs_j9_ok "$round" nothing_moves_at_module_1_while_halted
+  if [ "$restart" = 1 ]; then jobs_j9_ok "$round" the_halt_holds_after_module_1_and_the_platform_restarted; fi
+
+  if [ "$round" = restart ]; then
+    # the scheduled job was due long ago (70 s) and the module is halted: it must not have started
+    secs=$((95 - (SECONDS - t2))); if [ "$secs" -gt 0 ]; then sleep "$secs"; fi
+    jobs_scn state --job "$sched" --expect "status=scheduled,started=0,stamped=0,module_jobs=0,events_running=0,reserves=1,finished=0"
+    jobs_need "J9 restart: the job scheduled for 70 s after t0 was due $((SECONDS - t2 - 70)) s ago and must still be waiting (a halted module is not fed)"
+    echo "  the scheduled job was due $((SECONDS - t2 - 70)) s ago: still scheduled, nothing of it at module 1"
+    jobs_j9_ok "$round" a_due_scheduled_job_is_not_started_while_halted
+  fi
+
+  # THE RELEASE: module 1 is put back and works again; the job completes and the books close
+  jobs_sw "$sw" release
+  if [ "$round" = panic ]; then
+    jobs_sw "$sw" release --expect-status 409 --expect-code conflict
+    jobs_j9_ok "$round" a_repeat_of_a_switch_is_a_conflict
+  fi
+  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module m1 --halted 0 --timeout 90
+  jobs_need "J9 $round: the platform did not report module 1 released and put back"
+  jobs_scn module-dial --module m1 --expect serving --wait 10
+  jobs_need "J9 $round: module 1's OWN dial is not serving after the release"
+  jobs_scn halt-grow --job "$job" --field m1_settled --by 1 --timeout 120
+  jobs_need "J9 $round: module 1 does not settle again after the release"
+  echo "  released: module 1's own dial says serving and it settles again ($(jobs_fact halt_grew | cut -c1-200))"
+  jobs_j9_ok "$round" release_puts_module_1_back_and_it_works_again
+  if [ "$round" = panic ]; then
+    jobs_scn confirm --api "$JOBS_API_A" --job "$draft"
+    jobs_need "J9 panic: the draft's confirm after the release"
+    dj="$draft"
+    jobs_j9_ok "$round" a_confirm_is_refused_while_halted_and_accepted_after_the_release
+  fi
+  jobs_wait_terminal "$job" 900
+  jobs_j7_verify "J9 $round" "$job"
+  jobs_scn halt-state --job "$job" --expect "status=succeeded,m1_pending=0,m1_cancelled=0,m1_paused=0,m1_complete=1,m1_settled=@pending,results_module=@pending,finished=1,reserves=1,events_running=1,results_invented=0"
+  jobs_need "J9 $round: the finished job is not what a lossless resume leaves (module 1 settled every pending row once, the platform recorded each once)"
+  echo "  the job completed once: module 1 settled all $pend rows (none cancelled, none left), the platform holds $pend results, the reserve was held once"
+  jobs_j9_ok "$round" job_completed_once_with_nothing_lost
+  if [ -n "$dj" ]; then
+    jobs_wait_terminal "$dj" 600
+    jobs_j7_verify "J9 $round (the draft confirmed after the release)" "$dj"
+  fi
+  if [ -n "$sched" ]; then
+    jobs_wait_terminal "$sched" 600
+    jobs_j7_verify "J9 $round (the job that was due while halted)" "$sched"
+  fi
+}
+
+jobs_j9() {
+  STAGE=jobs-panic; banner J9 "the panic switch and the kill switch of module 1, through the admin API: a halt in the middle of a job that is lossless, held for $JOBS_J9_WINDOW s, survives restarts and is repaired, and a release that resumes the job"
+  : > "$WORK/jobs-j9.log"
+  DC stop -t 10 jobs-b >/dev/null 2>&1 || true                          # ONE instance: the one the administrator calls is the one whose loop is read
+  jobs_up jobs-a ""
+  jobs_m1j_vendor off                                                    # module 1 as J1 to J4 ran it (J7 left its vendor fallback on, wired to the stand-in)
+  jobs_admin_new
+  jobs_j9_round panic panic - 0
+  jobs_j9_round kill kill_m1 kill_m2 0
+  jobs_j9_round restart panic - 1
+}
+
+# jobs_j9_summary: the J9 evidence: every `<round> <name>` of jobs_j9_expected printed exactly once and nothing else, by the lines jobs_j9_ok kept
+jobs_j9_summary() {
+  local r p c total n=0
+  [ -s "$WORK/jobs-j9.log" ] || die "no J9 line was kept: stage J9 proved nothing (it did not run, or it printed no assertion)"
+  while read -r r p; do
+    c="$(grep -cx "J9 OK $r $p" "$WORK/jobs-j9.log" || true)"
+    [ "$c" = 1 ] || die "J9 printed 'J9 OK $r $p' $c time(s), want exactly once: the assertion did not run (or ran twice)"
+    n=$((n+1))
+  done < <(jobs_j9_expected)
+  [ "$n" -ge 20 ] || die "J9 expects only $n assertions: the list is empty or broken"
+  total="$(grep -c '^J9 OK ' "$WORK/jobs-j9.log" || true)"
+  [ "$total" = "$n" ] || die "J9 printed $total 'J9 OK' line(s), want exactly $n: it printed an assertion this stage does not know"
+  echo "  J9: $n of $n assertions held (the panic and the kill switch of module 1: a halt in the middle of a job that nothing moves through for $JOBS_J9_WINDOW s, a release that resumes it, and the books closed, three times; the restarts, the hand edit and the due scheduled job once)"
+}
+
 # ── the end: evidence, leak scan, exposure ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 jobs_summary() {
   local want n
@@ -926,7 +1222,7 @@ jobs_j6_summary() {
 # file descriptor, so no secret is on a command line; nothing is printed but a name.
 jobs_secret_leak() {
   local svc f kept
-  [ -n "$JOBS_JWT" ] && [ -n "$JOBS_M1K" ] && [ -n "$JOBS_VENDOR" ] || die "the secrets of this run are empty: the leak scan would look for nothing"
+  [ -n "$JOBS_JWT" ] && [ -n "$JOBS_M1K" ] && [ -n "$JOBS_VENDOR" ] && [ -n "$JOBS_M1OP" ] || die "the secrets of this run are empty: the leak scan would look for nothing"
   for svc in jobs-a jobs-b m1j jobsdns; do
     DC logs --no-color "$svc" > "$WORK/leak-$svc.log" 2>&1 || die "could not read the logs of $svc"
     [ -s "$WORK/leak-$svc.log" ] || { rm -f "$WORK/leak-$svc.log"; die "the log of $svc, which the leak check must read, is empty: the instrument matched nothing"; }
@@ -934,11 +1230,11 @@ jobs_secret_leak() {
   kept="$(ls "$WORK"/jobs-m1j-before-switch-*.log 2>/dev/null | tr '\n' ' ')"
   for f in "$WORK/leak-jobs-a.log" "$WORK/leak-jobs-b.log" "$WORK/leak-m1j.log" "$WORK/leak-jobsdns.log" "$WORK/jobs-run.log" $kept; do
     [ -s "$f" ] || die "the log $(basename "$f"), which the leak check must read, is missing or empty"
-    if grep -qFf <(printf '%s\n' "$JOBS_JWT" "$JOBS_M1K" "$JOBS_VENDOR") "$f"; then rm -f "$WORK"/leak-*.log; die "a secret of this run (the JWT secret, the key-derivation secret or the stand-in vendor key) appears in $(basename "$f") (the log is not shown: it is public)"; fi
+    if grep -qFf <(printf '%s\n' "$JOBS_JWT" "$JOBS_M1K" "$JOBS_VENDOR" "$JOBS_M1OP") "$f"; then rm -f "$WORK"/leak-*.log; die "a secret of this run (the JWT secret, the key-derivation secret, the stand-in vendor key or module 1's operator key) appears in $(basename "$f") (the log is not shown: it is public)"; fi
     if grep -qE 'eyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}' "$f"; then rm -f "$WORK"/leak-*.log; die "something shaped like a JWT (an access token) appears in $(basename "$f") (the log is not shown: it is public)"; fi
   done
   rm -f "$WORK"/leak-*.log
-  echo "  none of the three secrets of this run (the JWT secret, the key-derivation secret, the stand-in vendor key), nor anything shaped like a JWT, appears in the logs of jobs-a, jobs-b, m1j and jobsdns (module 1: the present container and $(printf '%s' "$kept" | wc -w | tr -d ' ') kept before a switch) or in the scenario program's own output"
+  echo "  none of the four secrets of this run (the JWT secret, the key-derivation secret, the stand-in vendor key, module 1's operator key), nor anything shaped like a JWT, appears in the logs of jobs-a, jobs-b, m1j and jobsdns (module 1: the present container and $(printf '%s' "$kept" | wc -w | tr -d ' ') kept before a switch) or in the scenario program's own output"
 }
 
 jobs_exposure() {
@@ -957,7 +1253,7 @@ jobs_exposure() {
 
 # ── the whole stage, and the scope ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 jobs_run() {
-  : > "$WORK/jobs-run.log"; : > "$WORK/jobs-ok.log"; : > "$WORK/jobs-j6.log"; : > "$WORK/jobs-j7.log"; : > "$WORK/jobs-j8.log"
+  : > "$WORK/jobs-run.log"; : > "$WORK/jobs-ok.log"; : > "$WORK/jobs-j6.log"; : > "$WORK/jobs-j7.log"; : > "$WORK/jobs-j8.log"; : > "$WORK/jobs-j9.log"
   rm -f "$WORK"/jobs-m1j-before-switch-*.log
   # in a full run the legacy platform containers (engine OFF) would win the leader lock and hold every job where it is, and the legacy module 1 would drain the same queue: they stop here
   if [ "$SCOPE" = full ]; then DC stop -t 10 platform platform-2 m1 >/dev/null 2>&1 || true; fi
@@ -969,9 +1265,11 @@ jobs_run() {
   jobs_j6
   jobs_j7
   jobs_j8
+  jobs_j9
   jobs_summary
   jobs_j7_summary
   jobs_j8_summary
+  jobs_j9_summary
   jobs_secret_leak
   jobs_exposure
 }
@@ -987,7 +1285,7 @@ jobs_scope_run() {
   jobs_not_checked
   echo "  - everything outside the job engine: module 2, module 3, the probe, the outage and leader stages of the full run and the ledger check are NOT run in this scope (H_SCOPE=full runs them)"
   echo
-  echo "HARNESS RESULT: GREEN (scope jobs: $JOBS_VERIFIED verified jobs, $(grep -c ' OK ' "$WORK/jobs-ok.log" || true) invariant lines, ${#JOBS_J6_OKS[@]} J6 assertions, ${#JOBS_J7_OKS[@]} J7 assertions, ${#JOBS_J8_OKS[@]} J8 assertions) — the platform's own process was killed at five points, a leader was killed, module 1 was stopped: every job ended with the books closed; module 1's vendor fallback was switched off, on and off again and the reserve followed it (1, 2, 1 credits a row); and with the vendor ON, a customer who opted out held 1 credit a row and never reached it, the one who did not held 2 and reached it for every row; and a cancel of a job of $JOBS_J8_ROWS lines reached cancelled within the target, with the books closed"
+  echo "HARNESS RESULT: GREEN (scope jobs: $JOBS_VERIFIED verified jobs, $(grep -c ' OK ' "$WORK/jobs-ok.log" || true) invariant lines, ${#JOBS_J6_OKS[@]} J6 assertions, ${#JOBS_J7_OKS[@]} J7 assertions, ${#JOBS_J8_OKS[@]} J8 assertions, $(jobs_j9_expected | wc -l | tr -d " ") J9 assertions) — the platform's own process was killed at five points, a leader was killed, module 1 was stopped: every job ended with the books closed; module 1's vendor fallback was switched off, on and off again and the reserve followed it (1, 2, 1 credits a row); and with the vendor ON, a customer who opted out held 1 credit a row and never reached it, the one who did not held 2 and reached it for every row; and a cancel of a job of $JOBS_J8_ROWS lines reached cancelled within the target, with the books closed; and the panic switch and the kill switch of module 1 halted it in the middle of a job without losing or doubling anything, survived restarts, were repaired after a hand edit and released it again"
   exit 0
 }
 
@@ -1014,6 +1312,11 @@ jobs_not_checked() {
     `cancelled`; NOT exercised: a cancel of a send job of that size (modules 2 and 3), a cancel while two instances take turns, a cancel with module 1 down or answering slowly (the stage waits for the answer it is
     given), several cancels at once, a job whose rows module 1 has mostly settled, and a cancel before module 1 holds the job. The timing is of this runner and this module 1 (its resolver is the fixture DNS, its
     SMTP stage is unwired): a number from another machine is not this number, which is why the assertion is the dial's target and the rest is printed as evidence, never a bound of its own.
+  - J9 (the panic switch and the kill switch of module 1) throws the switches through the admin API as ONE administrator whose session row the harness's superuser wrote with the triggers off (the second-factor enrolment is the harness's
+    admin tests'), against ONE instance, in three jobs of JOBS_J9_ROWS (5000) lines, with module 1 halted by its live dial frontdoor_mode; NOT exercised: modules 2 and 3 (the scope sendjobs's stage SJ-P), a halt while two instances take
+    turns, a halt with module 1 DOWN when the switch is thrown (a module that is down converges when it returns: proved by the loop's unit tests, not here), the platform's alert for a module that does not converge, the user app's banner,
+    a job of another user at module 1 during the halt (what module 1's drainer does between users is its own), and a halt in the middle of a cancel. That module 1 still holds pending rows when the halt has taken depends on its
+    drainer being slower than the platform's reconcile (2 s): a list of JOBS_J9_ROWS lines makes it certain on the runners measured and the stage is red, naming it, when it does not hold.
   - the two instances share one database and one network: a partition between the leader and the database (a leader that is cut off and not killed keeps its server-side session and so the lock), more than two instances and a pass that is
     already running when its instance loses the lock are not exercised; the leader is killed with SIGKILL, so the server sees the closed socket at once.
   - the scenario program mints its users' tokens itself (HS256, the secret both instances were given): GoTrue's own tokens are the gotrue scope's; the program is a harness caller, not a browser.
