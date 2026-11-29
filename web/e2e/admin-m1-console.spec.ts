@@ -16,7 +16,7 @@
 //   6  SETTINGS      the reloadable settings have Edit, the restart-only ones none (and give their reason), a secret shows [set] or [unset]; a reloadable setting is changed with a reason, read back as an override
 //                    with its source `override`, refused when it is not a value, and cleared
 //   7  AUDIT         every action of 2 to 6 is in the platform's audit log under the administrator (`module.m1.*`), in two phases, and in module 1's own record
-//   8  ACCESSIBLE    axe finds no violation in the sections or in a dialog
+//   8  ACCESSIBLE    axe finds no violation in the sections or in a dialog, in the light theme and in the dark one
 //
 // THE ADMINISTRATOR is admin `a`, signed in ONCE in `beforeAll` (one code). Every change a test makes is undone in `afterAll` too, whatever failed. A REASON IS NEVER A PART OF ANOTHER one of this file (the audit
 // is read by a part of the reason), so each move has a reason of its own.
@@ -31,7 +31,7 @@ import { auditMark, auditRows, detailsHoldNoAddress, expectAudit, type AuditEntr
 import { expectNoA11yViolations } from './support/axe.ts'
 import { escapeRegExp, runId } from './support/flows-data.ts'
 import { h1 } from './support/flows-ui.ts'
-import { type OpenPage, type RequestLog, dialogNamed, logRequests, openAdminArea, openApi, openPage, openSection, rawTextProblems, readableText, settledModules } from './support/modules-ui.ts'
+import { type OpenPage, type RequestLog, chooseTheme, dialogNamed, logRequests, openAdminArea, openApi, openPage, openSection, rawTextProblems, readableText, settledModules } from './support/modules-ui.ts'
 import { shot } from './support/shots.ts'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
@@ -593,23 +593,39 @@ test.describe("module 1's console", () => {
   // 8 accessibility
   // ---------------------------------------------------------------------------------------------------------------------------------------------------
 
-  test('8  ACCESSIBLE: axe finds no violation in the nodes section, the settings section, or an open dialog', async () => {
+  test('8  ACCESSIBLE: axe finds no violation in the nodes section, the settings section, or an open dialog, in the light theme and in the dark one', async () => {
     const { page } = win
-    await openSection(page, 'nodes')
-    await expect(h1(page, t('admin.modules.title'))).toBeVisible()
-    await expectNoA11yViolations(page)
-    if (hasActive()) {
-      await nodeButton(page, 'drain', ACTIVE).click()
-      await expect(dialogNamed(page, t('admin.m1.nodes.dialog.drain'))).toBeVisible()
+    const editDial = dialRow(page, 'queue_drain_batch_size').getByRole('button', { name: t('admin.m1.dials.edit.for', { key: 'queue_drain_batch_size' }), exact: true })
+    const editorTitle = t('admin.m1.dials.dialog.title', { key: 'queue_drain_batch_size' })
+    const drainTitle = t('admin.m1.nodes.dialog.drain')
+
+    /** The nodes section, a node's dialog, the settings section and the dial editor in the theme the page is in. A dialog is closed before the theme button (behind it) is used. */
+    async function tour(): Promise<void> {
+      await openSection(page, 'nodes')
+      await expect(h1(page, t('admin.modules.title'))).toBeVisible()
+      await expect(nodeRow(page, ACTIVE).or(page.getByText(t('admin.m1.nodes.empty.title'), { exact: true })), 'the nodes section has loaded').toBeVisible()
+      await expectNoA11yViolations(page)
+      if (hasActive()) {
+        await nodeButton(page, 'drain', ACTIVE).click()
+        await expect(dialogNamed(page, drainTitle)).toBeVisible()
+        await expectNoA11yViolations(page)
+        await page.keyboard.press('Escape')
+        await expect(dialogNamed(page, drainTitle)).toBeHidden()
+      }
+      await openDials(page)
+      await expectNoA11yViolations(page)
+      await editDial.click()
+      await expect(dialogNamed(page, editorTitle)).toBeVisible()
       await expectNoA11yViolations(page)
       await page.keyboard.press('Escape')
-      await expect(dialogNamed(page, t('admin.m1.nodes.dialog.drain'))).toBeHidden()
+      await expect(dialogNamed(page, editorTitle)).toBeHidden()
     }
-    await openDials(page)
-    await expectNoA11yViolations(page)
-    await dialRow(page, 'queue_drain_batch_size').getByRole('button', { name: t('admin.m1.dials.edit.for', { key: 'queue_drain_batch_size' }), exact: true }).click()
-    await expect(dialogNamed(page, t('admin.m1.dials.dialog.title', { key: 'queue_drain_batch_size' }))).toBeVisible()
-    await expectNoA11yViolations(page)
-    await page.keyboard.press('Escape')
+
+    // chooseTheme returns once the colour transitions of the buttons are over: an axe run in the middle of one measures a colour between the two themes
+    await chooseTheme(page, 'light')
+    await tour()
+    await chooseTheme(page, 'dark')
+    await tour()
+    await chooseTheme(page, 'light')
   })
 })

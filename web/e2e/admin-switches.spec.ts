@@ -275,7 +275,9 @@ test.describe('the panic switch and the kill switches', () => {
     // the bar's link leads to the page
     await bar(page).getByRole('link', { name: t('admin.switches.bar.open'), exact: true }).click()
     await expect(h1(page, t('admin.switches.title'))).toBeVisible()
-    // the page and the bar are readable and named in both themes (axe, contrast included: the danger colours are judged by a real browser)
+    // the page and the bar are readable and named in both themes (axe, contrast included: the danger colours are judged by a real browser). chooseTheme returns once the 150 ms colour transitions of the
+    // buttons are over: run at once after the switch, axe measured every button between the two themes and reported six of them below the threshold, in a theme whose settled colours pass.
+    await chooseTheme(page, 'light')
     await expectNoA11yViolations(page)
     await chooseTheme(page, 'dark')
     await expectNoA11yViolations(page)

@@ -873,6 +873,12 @@ func TestWebhook_NoLogLineHoldsTheAddressTheTokenOrTheSecret(t *testing.T) {
 		t.Errorf("a refused address: error %v", err)
 	}
 
+	// the worker counts a delivery as failed BEFORE it writes the failure's log line: wait for each line the control below needs (the first runner run of the tag read the log in between and missed the tls line)
+	for _, word := range []string{`"reason":"connect"`, `"reason":"tls"`, `"reason":"http_status"`} {
+		w := word
+		waitFor(t, "the log line "+w, 10*time.Second, func() bool { return strings.Contains(lc.String(), w) })
+	}
+
 	// what the log may hold
 	all := lc.String()
 	for _, secretText := range []string{pathToken, queryToken, secret, "sha256=", "Authorization", flaky.srv.URL + "/services", "/services/", "token="} {

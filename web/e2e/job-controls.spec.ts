@@ -6,12 +6,12 @@
 //      says the unsent credits came back
 //   2  module 3, by mouse: the same three moves; a module 3 job holds no credits, so its proof is the sink and the results
 //   3  module 1: a verification job shows NO Pause (module 1 cannot pause a running job) and says so, and it can be cancelled. ONE DETERMINISTIC FLOW, NO LADDER AND NO RACE (Phase 8, chunk A1b; the test
-//      used to climb a ladder of list sizes because module 1 might finish a short list before the click arrived, and it failed in three of six runs of Phase 7): the list is the LONGEST the job API takes,
-//      100,000 lines (support/big-list.ts), which module 1 cannot finish before the click (it settles on the order of a hundred rows a second in this stack; stage J8 of the platform's `jobs` scope cancels the
-//      same list and sees it `cancelled` in about 44 s). The click waits for a PRECONDITION that is read, not hoped for: the platform's own API shows module 1 has settled rows and the job is still `running`.
+//      used to climb a ladder of list sizes because module 1 might finish a short list before the click arrived, and it failed in three of six runs of Phase 7): the list is long, 30,000 lines (VERIFY_ROWS; support/big-list.ts
+//      makes lists up to the 100,000 the job API takes), which module 1 cannot finish before the click (it settles on the order of a hundred rows a second in this stack; stage J8 of the platform's `jobs` scope cancels
+//      a 100,000-row list and sees it `cancelled` in about 44 s). The click waits for a PRECONDITION that is read, not hoped for: the platform's own API shows module 1 has settled rows and the job is still `running`.
 //      A job that has ended by then is a FAILURE that says the precondition broke. After the click the job must reach `cancelled` within 120 s (the dial PLATFORM_CANCEL_TARGET_SECONDS is 60 s), and then every row
 //      has exactly one result, settled plus cancelled are the rows module 1 was given, the cancelled rows are free, the charged rows are rows module 1 settled, the reserve is back and the balance fell by exactly
-//      what was charged. CREDITS: a 100,000-row list reserves up to two credits a row, so the test tops user a's module 1 balance up by 150,000 before every execution, through the real admin grant route
+//      what was charged. CREDITS: a 30,000-row list reserves up to two credits a row, so the test tops user a's module 1 balance up by 150,000 (more than a repeat needs) before every execution, through the real admin grant route
 //      (the ledger and the audit log stay honest); a repeat of the test (dispatch input e2e_repeat) needs the reserve again each time.
 //
 // Everything the sink is told is for this spec's recipients (`recipients`, unique to the run) and is put back to the default at the end: the sink is shared by the whole run and is never reset.
@@ -55,7 +55,15 @@ const TOP_UP = 150_000
 /** How many rows module 1 must have settled, and the platform recorded, before the cancel is clicked: a few, so that the books have something to hold (four in five of the list's addresses are charged). */
 const SETTLED_BEFORE_CANCEL = 20
 
-/** The time a cancel of the 100,000-row list may take from the click: the dial PLATFORM_CANCEL_TARGET_SECONDS is 60 s; stage J8 measured about 44 s on a loaded stack, and a loaded browser stack is given twice the target. */
+/**
+ * The size of the list. 30,000 lines: far longer than the click (module 1 settles on the order of a hundred rows a second in this stack, so it cannot finish them in minutes) and small enough that the
+ * platform records the whole cancelled job within the step budget while Chromium shares the two vCPUs of the runner with the platform and its database. The first runner run of the 10-fold repeat at 100,000
+ * lines (run 46257139592) had four executions of ten still cancelling at 120 s: module 1 had swept the job within 15 s each time, but the platform spent its whole two-minute step recording 100,000 results on
+ * that busy stack; the 100,000-row cancel itself is proved where the stack is not shared with a browser (stage J8 of the jobs scope, and the load scope).
+ */
+const VERIFY_ROWS = 30_000
+
+/** The time a cancel of the list may take from the click: the dial PLATFORM_CANCEL_TARGET_SECONDS is 60 s; stage J8 measured about 44 s on a loaded stack, and a loaded browser stack is given twice the target. */
 const CANCEL_WITHIN_MS = 120_000
 
 const controls = (page: Page) => ({
@@ -258,7 +266,7 @@ test.describe('pause, resume and cancel', () => {
       const prior = await getBalances(request, session)
       const before = await test.step(`credits: ${TOP_UP} more at module 1 for user a, through the admin grant route`, async () => {
         const token = await adminToken(request, 'b')
-        const reason = 'the browser test of the cancel of a 100,000-row verification job holds the whole reserve of its list'
+        const reason = 'the browser test of the cancel of a 30,000-row verification job holds the whole reserve of its list'
         await grantCredits(request, token, user('a').id, 'm1', TOP_UP, reason, `e2e-ctl-m1-topup-${RUN}-${execution}`)
         const now = await getBalances(request, session)
         expect(now.modules.m1.available - prior.modules.m1.available, 'the balance rose by exactly the top-up (a grant row of the ledger, nothing else moved)').toBe(TOP_UP)
@@ -269,7 +277,7 @@ test.describe('pause, resume and cancel', () => {
       await signIn(page, request, 'a')
 
       // ---- the list: the longest the job API takes; created, previewed and confirmed (the engine starts it within a tick) ----
-      const list = bigVerifyList(`ctl1-${RUN}-${execution}`)
+      const list = bigVerifyList(`ctl1-${RUN}-${execution}`, VERIFY_ROWS)
       const started = await test.step(`a list of ${list.rows} lines (${list.malformed} malformed, ${list.duplicates} repeated): create, preview, confirm`, async () => {
         expect(before.modules.m1.available, 'the balance covers the whole reserve (the dearer rate is two credits a row)').toBeGreaterThanOrEqual(list.pending * 2)
         const run = await startJob(request, session, await createVerifyDraft(request, session, list.lines))

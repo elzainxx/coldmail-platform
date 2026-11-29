@@ -28,7 +28,7 @@ import { ADMIN_ROUTES, expandRoutes } from './support/admin-contract.ts'
 import { claimsOf, rowsAfterExceptExpiry } from './support/admin-flows.ts'
 import { histogram, offenders, reachedHandler, refusedAs, sweep } from './support/admin-sweep.ts'
 import { auditMark } from './support/audit.ts'
-import { enrolAtTheLoginService, enrolWith, randomCode } from './support/enrolment.ts'
+import { aal2AtTheLoginService, enrolWith, randomCode } from './support/enrolment.ts'
 import { ready } from './support/users.ts'
 
 /** The documented number of rows at the time of writing: the sweep's own floor (the contract file may grow, never shrink below it). */
@@ -91,8 +91,9 @@ test.describe('the access sweep of the admin API', () => {
     const refusedEnrolment = await enrolWith(request, password.access_token, { enrolment_code: randomCode() })
     expect(refusedEnrolment.status(), 'the platform does not enrol a disabled administrator').toBe(403)
     expect(await errorCode(refusedEnrolment), 'with the word of an enrolment the web does not do for this person').toBe('enrol_forbidden')
-    // ...but a person who knows the password can still make a GENUINE aal2 token, at the login service directly: the platform must refuse it whatever it says
-    const second = (await enrolAtTheLoginService(request, password.access_token, 'disabled')).accessToken
+    // ...but a person who knows the password can still make a GENUINE aal2 token, at the login service directly: the platform must refuse it whatever it says. The login service takes ONE enrolment of a login at aal1
+    // (a second is 403 insufficient_aal), and admin-monitor.spec.ts needs this very token too: this is the spec that enrols it (the first of the run), and the helper answers the kept factor every time after
+    const second = (await aal2AtTheLoginService(request, 'disabled')).accessToken
     expect(claimsOf(second).aal, 'the token of the disabled administrator really is aal2 (the control of what follows)').toBe('aal2')
     const hits = await sweep(request, SWEEP, second)
     expect(offenders(hits, refusedAs(403, 'forbidden')), 'routes that did not answer 403 forbidden to the disabled administrator at aal2').toEqual([])

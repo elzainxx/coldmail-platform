@@ -50,7 +50,7 @@ import {
 } from './support/admin-monitor-ui.ts'
 import { auditMark, auditMatches, detailsHoldNoAddress, expectAudit, expectNoAudit } from './support/audit.ts'
 import { createSendDraft, endJob, getJob, startJob, waitForStatus } from './support/cross-api.ts'
-import { enrolAtTheLoginService, passwordOnly } from './support/enrolment.ts'
+import { aal2AtTheLoginService } from './support/enrolment.ts'
 import { expectJobStatus, runId, signIn } from './support/cross-ui.ts'
 import { recipients } from './support/data.ts'
 import { h1 } from './support/flows-ui.ts'
@@ -638,8 +638,9 @@ test('8  a plain user: the admin pages are "Page not found" and ask the admin AP
   const { api, jobId, addresses, ownerEmail, owner } = S()
   const markCross = await auditMark(api)
   const plain = await ready(api, 's')
-  // Phase 8: the platform enrols nobody who is not an active administrator, so the disabled administrator's genuine aal2 token is made the way a person who knows the password would: at the login service directly
-  const disabledToken = (await enrolAtTheLoginService(api, await passwordOnly(api, 'disabled'), 'disabled')).accessToken
+  // Phase 8: the platform enrols nobody who is not an active administrator, so the disabled administrator's genuine aal2 token is the one a person who knows the password makes at the login service. That service takes ONE
+  // enrolment of a login at aal1 (a second is 403 insufficient_aal: run 46257096661), and admin-access.spec.ts already enrolled this login: the helper answers the factor that spec made (no enrolment here)
+  const disabledToken = (await aal2AtTheLoginService(api, 'disabled')).accessToken
   expect(aalOf(disabledToken), 'the disabled administrator\'s token is a valid aal2 token (the control: the refusal below is not about the second step)').toBe('aal2')
   expect(aalOf(plain.accessToken), 'a plain user\'s session is aal1').toBe('aal1')
 

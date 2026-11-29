@@ -74,11 +74,24 @@ export async function openAdminArea(page: Page, who: Extract<AdminTag, 'a' | 'b'
 
 export const themeOf = async (page: Page): Promise<'light' | 'dark'> => ((await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark' ? 'dark' : 'light')
 
-/** Switches the page to the theme with the theme button of the top bar (the button names what it will do). */
+/**
+ * Waits until no CSS colour transition is still running on the page. A change of theme starts the 150 ms `transition-colors` of every button, and an axe run in the middle of one measures a colour that is
+ * between the two themes (the contrast of "Refresh now", "Sign out" and every accent or danger button then reads below the threshold, in a theme where the settled colours pass). Only transitions are
+ * waited for, never the infinite animation of a spinner.
+ */
+export async function transitionsDone(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => document.getAnimations().filter((a) => a instanceof CSSTransition && a.playState === 'running').length), { message: 'no colour transition is still running', timeout: 5_000, intervals: [50, 100, 200] })
+    .toBe(0)
+}
+
+/** Switches the page to the theme with the theme button of the top bar (the button names what it will do), and returns once the colours have settled (`transitionsDone`). */
 export async function chooseTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
-  if ((await themeOf(page)) === theme) return
-  await page.getByRole('button', { name: t(theme === 'dark' ? 'common.theme.toDark' : 'common.theme.toLight'), exact: true }).click()
-  expect(await themeOf(page), `the page is in the ${theme} theme`).toBe(theme)
+  if ((await themeOf(page)) !== theme) {
+    await page.getByRole('button', { name: t(theme === 'dark' ? 'common.theme.toDark' : 'common.theme.toLight'), exact: true }).click()
+    expect(await themeOf(page), `the page is in the ${theme} theme`).toBe(theme)
+  }
+  await transitionsDone(page)
 }
 
 /** `shot` (shots.ts) with regions painted over (the field that holds a secret). Same naming rule and directory. */

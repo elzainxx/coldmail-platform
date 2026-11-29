@@ -37,7 +37,7 @@ import { adminNav, codeField, openAdminArea, openPage, secondStepShown, track, w
 import { auditMark, auditRows, expectAudit } from './support/audit.ts'
 import { expectNoA11yViolations } from './support/axe.ts'
 import { fillSignIn, pageHolds } from './support/cross-ui.ts'
-import { enrolAtTheLoginService, enrolWith, passwordOnly, randomCode, refusalOf, shownForm } from './support/enrolment.ts'
+import { aal2AtTheLoginService, enrolWith, passwordOnly, randomCode, refusalOf, shownForm } from './support/enrolment.ts'
 import { h1, signIn, signOut } from './support/flows-ui.ts'
 import { freshCode, normalizeSecret } from './support/totp.ts'
 import { appUrl } from './support/env.ts'
@@ -281,8 +281,8 @@ test.describe('a code does one thing, and every way it fails is one answer', () 
 test.describe('the attacker', () => {
   test('an authenticator enrolled at the login service directly gives a genuine aal2 token that every admin route refuses, because the platform never saw that session verified by a factor of its own', async ({ request }) => {
     test.setTimeout(300_000)
-    const aal1 = await passwordOnly(request, 'att')
-    const direct = await enrolAtTheLoginService(request, aal1, 'att')
+    // `att` has no factor anywhere until this test: it enrols one at the login service (and a repeat of the test, or a run of this file alone twice, answers that factor: the service takes one enrolment per login)
+    const direct = await aal2AtTheLoginService(request, 'att')
     expect(claimsOf(direct.accessToken).aal, 'the login service really gave an aal2 token: the control of what follows').toBe('aal2')
     expect(claimsOf(direct.accessToken).sub, 'it is this administrator\'s token').toBe(admin('att').id)
 
@@ -560,7 +560,8 @@ test.describe.serial('administrator management in the console', () => {
     await expect(adminNav(q)).toHaveCount(0)
     await expect(h1(q, t('admin.audit.title'))).toHaveCount(0)
     // they enrol again, with the new code
-    if (await signInShown.isVisible()) {
+    const signedOut = await signInShown.isVisible()
+    if (signedOut) {
       await fillSignIn(q, 'n')
       await q.goto('/admin/users')
     }
@@ -570,7 +571,10 @@ test.describe.serial('administrator management in the console', () => {
     await expect(alertWith(q, t('auth.error.enrol_code_invalid'))).toBeVisible()
     await typeEnrolmentCode(q, code2)
     rememberSecret('n', await finishEnrolment(q))
-    await expect(h1(q, t('admin.users.title'))).toBeVisible()
+    // the area opens where the person was going: the page they had asked for when the platform sent them to the enrol screen (the audit log, which they clicked), or the Users page they were taken to after signing in again
+    await expect(h1(q, t(signedOut ? 'admin.users.title' : 'admin.audit.title')), 'after the first verification of the new authenticator the area opens at the page they were on').toBeVisible()
+    await expect(q).toHaveURL(signedOut ? /\/admin\/users$/ : /\/admin\/audit$/)
+    await expect(adminNav(q)).toBeVisible()
     expect(await pageHoldsCode(q, code2), 'the code they typed is not kept on their page').toBe(false)
   })
 
@@ -601,11 +605,13 @@ test.describe.serial('administrator management in the console', () => {
     const refused = await request.get('/v1/admin/me', { headers: bearer(live) })
     expect(refused.status()).toBe(403)
     expect(await errorCode(refused)).toBe('forbidden')
-    // their next call from the page fails: the area is gone, and the page shows what an unknown address shows
+    // their next call from the page fails: the area is gone, and the page shows what an unknown address shows. The call is a page they are NOT on (they ended the last test on the audit log or the users): a click on
+    // the link of the page one is on makes no new request
     const q = nPage()
-    await adminNav(q).getByRole('link', { name: t('admin.nav.audit'), exact: true }).click()
+    await adminNav(q).getByRole('link', { name: t('admin.nav.costs'), exact: true }).click()
     await expect(h1(q, t('common.notFound.title')), 'their next call ends in the not-found page: they are no administrator').toBeVisible()
     await expect(adminNav(q)).toHaveCount(0)
+    await expect(h1(q, t('admin.costs.title'))).toHaveCount(0)
     await expect(h1(q, t('admin.audit.title'))).toHaveCount(0)
   })
 
