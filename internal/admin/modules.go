@@ -141,6 +141,9 @@ func RunModuleCall(ctx context.Context, w RowWriter, adminID string, c ModuleCal
 		if errors.Is(err, ErrNotAdmin) {
 			return ModuleRun{}, ErrNotAdmin
 		}
+		if errors.Is(err, ErrNoSession) { // a caller with no live session is refused as such (the call was NOT made), never as an audit fault
+			return ModuleRun{}, ErrNoSession
+		}
 		return ModuleRun{}, fmt.Errorf("%w: the request row was not written", ErrAuditUnavailable)
 	}
 

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"reflect"
 	"regexp"
 	"sort"
@@ -568,12 +569,21 @@ func TestAccessLog_FieldsLevelAndLogForgeryResistance(t *testing.T) {
 		t.Fatalf("one request produced %d log lines: %s", len(lines), e.logs.String())
 	}
 	l := lines[0]
-	if l["msg"] != "http_request" || l["method"] != "POST" || l["path"] != "/healthz" || l["status"] != float64(200) ||
+	if l["msg"] != "http_request" || l["method"] != "POST" || l["route"] != "/healthz" || l["status"] != float64(200) ||
 		l[logging.RequestIDKey] != rec.Header().Get(RequestIDHeader) {
 		t.Errorf("access line = %v", l)
 	}
 	if d, ok := l["duration_ms"].(float64); !ok || d < 0 {
 		t.Errorf("duration_ms = %v, want a non-negative number", l["duration_ms"])
+	}
+	if b, ok := l["bytes"].(float64); !ok || int(b) != rec.Body.Len() || b == 0 {
+		t.Errorf("bytes = %v, want the %d bytes of the body", l["bytes"], rec.Body.Len())
+	}
+	if _, has := l["path"]; has {
+		t.Errorf("the access line has a path: %v", l)
+	}
+	if _, has := l["user_id"]; has {
+		t.Errorf("an unauthenticated request has a user_id: %v", l)
 	}
 	if l["level"] != "INFO" {
 		t.Errorf("a 200 was logged at %v, want INFO", l["level"])
@@ -595,19 +605,139 @@ func TestAccessLog_FieldsLevelAndLogForgeryResistance(t *testing.T) {
 		t.Errorf("503 access line = %v, want WARN with status 503", access)
 	}
 
-	// A path carrying an encoded newline stays on ONE line (a structured attribute is JSON-escaped), and
-	// the decoded newline is really in the value: the control that the request was not sanitised away.
+	// A path carrying an encoded newline stays on ONE line and is not in the log at all (the line says which ROUTE served it: the catch-all), and the verb is one of the standard ones: a method is free text from
+	// the client. The control is the rendering of the same path as a plain key=value, which WOULD have forged a line.
 	fresh := newEnv(t, healthy, time.Second, nil)
 	fresh.do(http.MethodGet, "/a%0Aforged%20line")
-	if n := strings.Count(strings.TrimRight(fresh.logs.String(), "\n"), "\n"); n != 0 {
-		t.Fatalf("a request path forged extra log lines (%d newlines inside): %q", n, fresh.logs.String())
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req.Method = "FOO\nBAR"
+	fresh.h.ServeHTTP(httptest.NewRecorder(), req)
+	if n := strings.Count(strings.TrimRight(fresh.logs.String(), "\n"), "\n"); n != 1 {
+		t.Fatalf("two requests wrote %d line breaks between them, want exactly one: %q", n, fresh.logs.String())
 	}
 	got := fresh.logs.lines(t)
-	if len(got) != 1 || got[0]["path"] != "/a\nforged line" {
-		t.Fatalf("path in the log = %v, want the decoded path with its newline escaped inside the JSON string", got)
+	if len(got) != 2 || got[0]["route"] != "/" || strings.Contains(fresh.logs.String(), "forged") || got[1]["method"] != "OTHER" || strings.Contains(fresh.logs.String(), "FOO") {
+		t.Fatalf("the log holds the path or the odd verb: %v", got)
 	}
-	if line := fmt.Sprintf("path=%s", got[0]["path"]); !strings.Contains(line, "\n") {
+	if line := fmt.Sprintf("path=%s", "/a\nforged line"); !strings.Contains(line, "\n") {
 		t.Fatal("control failed: a plain key=value rendering of this path would not have forged a line, so the test proves nothing")
+	}
+}
+
+func TestRequestID_AnInboundIDIsBelievedOnlyFromATrustedProxyAndOnlyWhenWellFormed(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("10.1.0.0/16"), netip.MustParsePrefix("::1/128")}
+	h := NewHandler(Deps{Pinger: pingerFunc(healthy), ReadyTimeout: time.Second, TrustedProxies: trusted})
+	do := func(peer string, ids ...string) string {
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.RemoteAddr = peer
+		for _, id := range ids {
+			req.Header.Add(RequestIDHeader, id)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Header().Get(RequestIDHeader)
+	}
+	const good = "7f3c2a10-6a53-4c0a-9d6b-0f6b9f3a1e22"
+	for _, c := range []struct {
+		name, peer string
+		ids        []string
+		believed   bool
+	}{
+		{"a trusted IPv4 peer", "10.1.2.3:51000", []string{good}, true},
+		{"a trusted IPv6 peer", "[::1]:51000", []string{good}, true},
+		{"an IPv4 peer written as IPv6", "[::ffff:10.1.2.3]:51000", []string{good}, true},
+		{"the platform's own shape", "10.1.2.3:51000", []string{"req_0123456789abcdef0123456789abcdef"}, true},
+		{"64 characters", "10.1.2.3:51000", []string{strings.Repeat("a", 64)}, true},
+		{"an untrusted peer", "203.0.113.9:51000", []string{good}, false},
+		{"just outside the range", "10.2.0.1:51000", []string{good}, false},
+		{"65 characters", "10.1.2.3:51000", []string{strings.Repeat("a", 65)}, false},
+		{"an empty value", "10.1.2.3:51000", []string{""}, false},
+		{"a space", "10.1.2.3:51000", []string{"two words"}, false},
+		{"a leading dash", "10.1.2.3:51000", []string{"-abc"}, false},
+		{"a slash", "10.1.2.3:51000", []string{"a/b"}, false},
+		{"a non-ASCII letter", "10.1.2.3:51000", []string{"café"}, false},
+		{"two header lines", "10.1.2.3:51000", []string{good, "other-id"}, false},
+		{"no address at all", "", []string{good}, false},
+		{"an address that is not an address", "not-an-address", []string{good}, false},
+	} {
+		got := do(c.peer, c.ids...)
+		if c.believed && got != c.ids[0] {
+			t.Errorf("%s: the id is %q, want the inbound %q", c.name, got, c.ids[0])
+		}
+		if !c.believed && (!requestIDShape.MatchString(got) || len(c.ids) > 0 && got == c.ids[0]) {
+			t.Errorf("%s: the id is %q, want a freshly minted one", c.name, got)
+		}
+	}
+	// the control: with NO trusted proxy configured (the default) nobody is believed, not even a loopback peer
+	none := NewHandler(Deps{Pinger: pingerFunc(healthy), ReadyTimeout: time.Second})
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req.RemoteAddr = "10.1.2.3:51000"
+	req.Header.Set(RequestIDHeader, good)
+	rec := httptest.NewRecorder()
+	none.ServeHTTP(rec, req)
+	if rec.Header().Get(RequestIDHeader) == good {
+		t.Error("with no trusted proxy an inbound id was believed")
+	}
+	// the believed id is the one in the log lines and in the error envelope too
+	var raw syncBuffer
+	log, _ := logging.New("info", &raw)
+	h2 := NewHandler(Deps{Logger: log, Pinger: pingerFunc(healthy), ReadyTimeout: time.Second, TrustedProxies: trusted})
+	req = httptest.NewRequest(http.MethodGet, "/nope", nil)
+	req.RemoteAddr = "10.1.2.3:51000"
+	req.Header.Set(RequestIDHeader, good)
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, req)
+	if l := raw.lines(t); len(l) != 1 || l[0][logging.RequestIDKey] != good || !strings.Contains(rec.Body.String(), good) {
+		t.Errorf("the believed id is not the one in the log (%v) and the envelope (%s)", l, rec.Body.String())
+	}
+}
+
+func TestValidRequestID_TheShapeOfAnIDThatIsBelieved(t *testing.T) {
+	for _, ok := range []string{"a", "A1", "req_abc", "a.b-c_d:e", strings.Repeat("z", MaxRequestIDLength), "0123456789"} {
+		if !ValidRequestID(ok) {
+			t.Errorf("ValidRequestID(%q) = false", ok)
+		}
+	}
+	for _, bad := range []string{"", "_a", ".a", ":a", "a b", "a\nb", "a\x00b", "a,b", "a;b", "a=b", "a/b", "a\\b", "a\"b", strings.Repeat("z", MaxRequestIDLength+1)} {
+		if ValidRequestID(bad) {
+			t.Errorf("ValidRequestID(%q) = true", bad)
+		}
+	}
+}
+
+// the observer is told of every request, once, whatever the way it ends, and its route is the closed label
+type countingObserver struct {
+	mu      sync.Mutex
+	started int
+	done    []observedRequest
+}
+
+type observedRequest struct {
+	route  string
+	status int
+}
+
+func (o *countingObserver) RequestStarted() { o.mu.Lock(); o.started++; o.mu.Unlock() }
+func (o *countingObserver) RequestDone(route string, status int, _ time.Duration) {
+	o.mu.Lock()
+	o.done = append(o.done, observedRequest{route, status})
+	o.mu.Unlock()
+}
+
+func TestObserver_IsToldOfEveryRequestOnceWithTheRouteAndNotThePath(t *testing.T) {
+	obs := &countingObserver{}
+	h := newHandler(Deps{Pinger: pingerFunc(healthy), ReadyTimeout: time.Second, Observer: obs}, func(m *http.ServeMux) {
+		m.HandleFunc("GET /v1/thing/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+		m.HandleFunc("GET /boom", func(http.ResponseWriter, *http.Request) { panic("x") })
+	})
+	for _, p := range []string{"/healthz", "/v1/thing/abc", "/v1/thing/def", "/nope", "/boom", "/a%0Aforged"} {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, p, nil))
+	}
+	want := []observedRequest{{"/healthz", 200}, {"GET /v1/thing/{id}", 204}, {"GET /v1/thing/{id}", 204}, {"/", 404}, {"GET /boom", 500}, {"/", 404}}
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if obs.started != len(want) || !reflect.DeepEqual(obs.done, want) {
+		t.Fatalf("started %d, done %v, want %d and %v", obs.started, obs.done, len(want), want)
 	}
 }
 

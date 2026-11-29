@@ -87,7 +87,7 @@ func (s *Store) Confirm(ctx context.Context, userID string, req ConfirmReq) (Con
 	// a send job needs a working unsubscribe link (Phase 5 S3): a store that cannot make one refuses it here, before module 3 is asked anything and before anything is held (unsubscribe.go); a replay
 	// of a job that was confirmed under a key is answered above, whatever the configuration is now
 	if err := s.requireUnsubscribe(ctx, userID, req.JobID); err != nil {
-		s.log.Info("confirm refused", "job", req.JobID, "reason", refusalWord(err))
+		s.log.InfoContext(ctx, "confirm refused", "job", req.JobID, "reason", refusalWord(err))
 		return ConfirmResult{}, opErr("confirm", err)
 	}
 	if err := s.preCheck(ctx, userID, req); err != nil {
@@ -96,7 +96,7 @@ func (s *Store) Confirm(ctx context.Context, userID string, req ConfirmReq) (Con
 	// a module 1 job: module 1's vendor reachability is read now, before the transaction, and the stored flag made equal to it, so that the reserve below is made at the rate module 1 can really
 	// charge; an immediate confirm that module 1 cannot price (unreadable, and the flag off but never module 1's word) is refused here, with nothing held (vendor.go has the whole rule)
 	if _, err := s.syncVendor(ctx, userID, req.JobID, true, req.ScheduledStart == nil); err != nil {
-		s.log.Info("confirm refused", "job", req.JobID, "reason", refusalWord(err))
+		s.log.InfoContext(ctx, "confirm refused", "job", req.JobID, "reason", refusalWord(err))
 		return ConfirmResult{}, opErr("confirm", err)
 	}
 
@@ -227,10 +227,10 @@ func (s *Store) Confirm(ctx context.Context, userID string, req ConfirmReq) (Con
 		return nil
 	})
 	if err != nil {
-		s.log.Info("confirm refused", "job", req.JobID, "reason", refusalWord(err))
+		s.log.InfoContext(ctx, "confirm refused", "job", req.JobID, "reason", refusalWord(err))
 		return ConfirmResult{}, opErr("confirm", err)
 	}
-	s.log.Info("confirm done", "job", res.Job.ID, "module", res.Job.Module, "status", res.Job.Status, "replayed", res.Replayed, "reserved", res.Reserved, "pending", res.Pending, "suppressed", res.Suppressed, "missing_fields", res.MissingFields, "unrenderable", res.Unrenderable)
+	s.log.InfoContext(ctx, "confirm done", "job", res.Job.ID, "module", res.Job.Module, "status", res.Job.Status, "replayed", res.Replayed, "reserved", res.Reserved, "pending", res.Pending, "suppressed", res.Suppressed, "missing_fields", res.MissingFields, "unrenderable", res.Unrenderable)
 	return res, nil
 }
 
@@ -252,11 +252,11 @@ func (s *Store) preCheck(ctx context.Context, userID string, req ConfirmReq) err
 	}
 	f, err := s.pre.M3Feasibility(ctx, userID, j.ID, j.Preview.Units)
 	if err != nil {
-		s.log.Warn("the module 3 pre-check failed", "job", j.ID)
+		s.log.WarnContext(ctx, "the module 3 pre-check failed", "job", j.ID)
 		return fmt.Errorf("the module 3 pre-check failed: %w", err)
 	}
 	if f.Unavailable {
-		s.log.Info("module 3 could not be asked", "job", j.ID, "scheduled", req.ScheduledStart != nil)
+		s.log.InfoContext(ctx, "module 3 could not be asked", "job", j.ID, "scheduled", req.ScheduledStart != nil)
 	}
 	switch {
 	case f.Unavailable && req.ScheduledStart == nil:

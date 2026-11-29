@@ -81,20 +81,21 @@ func newAdminAPI(deps apiDeps, cfg config.Config, gt *gotrue.Client, ent *entitl
 	if err != nil {
 		return nil, fmt.Errorf("build the admin API: %w", err)
 	}
-	log.Info("admin API mounted", "routes", len(adminapi.Routes()), "invitations", inviter != nil, "break_glass_client", bg != nil,
+	log.Info("admin API mounted", "routes", len(adminapi.Routes()), "invitations", inviter != nil, "break_glass_client", bg != nil, "m1_operator_api", mods.M1Configured(),
 		"impersonation_minutes", int(cfg.ImpersonationTTL/time.Minute), "mfa_fresh_seconds", int(cfg.AdminMFAFresh/time.Second))
 	sweep := func(ctx context.Context) {
 		t := time.NewTicker(adminSweepEvery)
 		defer t.Stop()
+		sweepLog := log.With("loop", "admin_sweep") // a loop writes a `loop` attribute and never a request id it does not have (Phase 8 B2)
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
 				if closed, skipped, err := deps.Admin.CloseExpired(ctx); err != nil {
-					log.WarnContext(ctx, "closing expired impersonation windows failed", "error", err.Error())
+					sweepLog.WarnContext(ctx, "closing expired impersonation windows failed", "error", err.Error())
 				} else if closed > 0 || skipped > 0 {
-					log.InfoContext(ctx, "closed expired impersonation windows", "closed", closed, "skipped", skipped)
+					sweepLog.InfoContext(ctx, "closed expired impersonation windows", "closed", closed, "skipped", skipped)
 				}
 			}
 		}

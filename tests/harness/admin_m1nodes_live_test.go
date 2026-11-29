@@ -171,7 +171,7 @@ func TestM1LiveNodes_TheStoreReadsModuleOnesRealNodesAsAPlatformAppLoginAfterThe
 			t.Errorf("the serialised answer contains %q: an address, a credential, a token or an audit's text leaked", secret)
 		}
 	}
-	if len(modops.M1Note) == 0 || !strings.Contains(modops.M1Note, "no operator API") {
+	if len(modops.M1Note) == 0 || !strings.Contains(modops.M1Note, "database view") || strings.Contains(modops.M1Note, "no operator API") {
 		t.Errorf("the module 1 note is %q", modops.M1Note)
 	}
 

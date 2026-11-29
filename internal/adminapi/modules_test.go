@@ -616,7 +616,7 @@ func TestModules_ConfigPutRefusals(t *testing.T) {
 		{"an unknown dial", "/v1/admin/modules/m3/config/no_such_dial", `{"value":5,"reason":"because"}`, 404, "not_found"},
 		{"a key that is no name", "/v1/admin/modules/m3/config/Not-A-Key", `{"value":5,"reason":"because"}`, 404, "not_found"},
 		{"an unknown member", "/v1/admin/modules/m3/config/daily_limit_default", `{"value":5,"reason":"because","default_value":1}`, 400, "bad_request"},
-		{"module 1", "/v1/admin/modules/m1/config/daily_limit_default", `{"value":5,"reason":"because"}`, 404, "not_found"},
+		{"module 1, which has an operator API of its own and no key here", "/v1/admin/modules/m1/config/daily_limit_default", `{"value":5,"reason":"because"}`, 503, "module_unconfigured"},
 	} {
 		r2 := newModRig(t, modRigOpts{})
 		if rec := r2.req("PUT", c.path, c.body); rec.Code != c.status || code(t, rec) != c.code {

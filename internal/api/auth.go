@@ -11,6 +11,7 @@ import (
 	"github.com/coldmail-platform/platform/internal/actor"
 	"github.com/coldmail-platform/platform/internal/auth"
 	"github.com/coldmail-platform/platform/internal/httpapi"
+	"github.com/coldmail-platform/platform/internal/logging"
 	"github.com/coldmail-platform/platform/internal/tenant"
 )
 
@@ -164,6 +165,7 @@ func (a *API) authenticated(next func(w http.ResponseWriter, r *http.Request, p 
 			a.refuse(w, r, whyWrongTenantRow)
 			return
 		}
+		logging.SetUser(r.Context(), t.UserID) // the access log names the authenticated user by the platform's own UUID (Phase 8 B2); for an impersonation, the administrator's own login, not the one viewed
 		p, ctx := principal{UserID: t.UserID, AuthUserID: t.AuthUserID}, r.Context()
 		if impersonationRequested(r) { // Phase 7 C7: an administrator's read-only view as a user (impersonation.go); a request without the header takes the line above, unchanged
 			target, who, ok := a.impersonate(w, r, claims, t)

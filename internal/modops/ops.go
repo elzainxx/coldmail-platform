@@ -1,9 +1,9 @@
-// Package modops drives the OPERATOR APIs of module 2 and module 3 from the Go server, for the admin console (Phase 7, chunk C8), and reads the three modules' anonymous health and readiness.
+// Package modops drives the OPERATOR APIs of module 1 (Phase 8), module 2 and module 3 from the Go server, for the admin console (Phase 7, chunk C8), and reads the three modules' anonymous health and readiness.
 //
 // WHY ONE PACKAGE FOR TWO MODULES. Module 3 is a fork of module 2 and the two admin domains are the same code for everything this package touches: the same bearer scheme (a bcrypt-hashed key the
 // operator holds, a different credential from the service token), the same error envelope, the same `{items, next_cursor}` lists, the same account lifecycle and the same config dials. Only the
-// pools (module 2 alone), a few fields of the account object and the health summary differ, and the differences are handled where they arise. Module 1 has NO operator API: it appears here only
-// through its anonymous /healthz and /readyz.
+// pools (module 2 alone), a few fields of the account object and the health summary differ, and the differences are handled where they arise. Module 1's operator API (Phase 8, ADR-0026) is another shape
+// and has a client of its own (m1ops.go); the three modules' anonymous /healthz and /readyz are read here.
 //
 // THE OPERATOR TOKENS NEVER LEAVE THIS PACKAGE. Each module's operator token is a config.Secret held by a modclient.Client, revealed at exactly one place (the Authorization header). Nothing this
 // package returns carries one, and a response a module sends cannot put one into an error (modclient drops any field that contains it).
@@ -54,7 +54,7 @@ const DefaultSummaryTTL = 10 * time.Second
 type Ops struct {
 	module   modclient.Module
 	c        *modclient.Client
-	hasAdmin bool // false for module 1: it has no operator API, only the anonymous probes
+	hasAdmin bool // false for module 1: its operator client is Admin.M1 (m1ops.go), this one makes the anonymous probes only
 
 	ttl   time.Duration
 	now   func() time.Time

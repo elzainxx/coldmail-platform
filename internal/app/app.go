@@ -21,9 +21,10 @@ import (
 	"github.com/coldmail-platform/platform/internal/dsnscrub"
 	"github.com/coldmail-platform/platform/internal/entitlements"
 	"github.com/coldmail-platform/platform/internal/httpapi"
-	"github.com/coldmail-platform/platform/internal/logging"
 	"github.com/coldmail-platform/platform/internal/m3admin"
+	"github.com/coldmail-platform/platform/internal/metrics"
 	"github.com/coldmail-platform/platform/internal/server"
+	"github.com/coldmail-platform/platform/internal/watch"
 )
 
 // Version is reported in the startup log line. A release build sets it with
@@ -80,7 +81,7 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 	if err != nil {
 		return err
 	}
-	log, err := logging.New(cfg.LogLevel, logw)
+	log, err := newLogger(cfg, logw) // the format of PLATFORM_LOG_FORMAT, the request id of every line's context and the redaction net of internal/logging (observability.go)
 	if err != nil {
 		return fmt.Errorf("build logger: %w", err)
 	}
@@ -145,7 +146,7 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 	ent, err := entitlements.New(entitlements.Config{
 		Pool:           pool,
 		M3:             m3,
-		Log:            log,
+		Log:            log.With("loop", "entitlements"), // the loops and the election log with a `loop` attribute, never a request id they do not have
 		ExpireEvery:    cfg.EntitlementExpireInterval,
 		ReconcileEvery: cfg.M3ReconcileInterval,
 		ReverifyEvery:  cfg.M3ReverifyInterval,
@@ -160,6 +161,23 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 	if err != nil {
 		return err
 	}
+
+	// THE ALERT WATCH and the METRICS (Phase 8 chunk B2: watch.go, metrics.go, observability.go): built over the election, the one notifier, the pool and the engine just built. The watch needs the election: a
+	// service built with none (a test of the loops' rhythm) has no watch.
+	var wch *watch.Watcher
+	if ld := ent.Leader(); ld != nil {
+		var probes moduleProber
+		if wch, probes, err = newWatcher(cfg, pool, ld, deps.Alerts.Notifier(), instance, log); err != nil {
+			return err
+		}
+		defer probes.close()
+	}
+	proxies, err := trustedProxies(cfg)
+	if err != nil {
+		return err
+	}
+	reg := metrics.NewRegistry()
+	httpObs := registerMetrics(reg, appMetricsSources(cfg, pool, eng, deps.Alerts, wch))
 
 	// The admin console (Phase 7, admin.go): built over the same stores, after the engine and the entitlement service it reports on.
 	adm, err := newAdminAPI(deps, cfg, gt, ent, eng, log)
@@ -181,6 +199,9 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 		Now:          time.Now,
 		Mount:        withAdmin(withSession(deps.mount(), sess), adminAPI), // the job API's routes (or nil: then every one of them is the catch-all's 404) and, with the app served, the /session/ routes
 		Web:          web,                                                  // the built web app, or nil: then every path no route took is the catch-all's 404
+
+		TrustedProxies: proxies, // the peers whose X-Request-Id is believed (PLATFORM_TRUSTED_PROXIES; none by default)
+		Observer:       httpObs, // the request counters and the duration histogram of the metrics
 	})
 
 	// The startup line names what an operator needs and nothing from the Config struct as a whole.
@@ -196,7 +217,7 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 	if deps.Vendor != nil {
 		reach := newReachabilitySetter(pool, deps.Money, cfg)
 		background = append(background, func(loopCtx context.Context) {
-			syncReachability(loopCtx, deps.Vendor, reach, log, sleepContext)
+			syncReachability(loopCtx, deps.Vendor, reach, log.With("loop", "reachability"), sleepContext)
 		})
 	} else {
 		log.Info("the reachability sync is not started: module 1 cannot be asked in this process", "set", config.VarM1URL+" and "+config.VarM1KeySecret, "effect", "the price of a module 1 job follows the flag stored in the database")
@@ -206,6 +227,13 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 	}
 	// the alert webhook's worker (drained at the end) and the break-glass watch, in every instance
 	background = append(background, deps.Alerts.Background()...)
+	// the alert watch (every instance probes; the leader judges) and the private metrics listener (when PLATFORM_METRICS_ADDR is set): both stop with the loops, before the pool closes
+	if wch != nil {
+		background = append(background, wch.Run)
+	}
+	if ml := metricsListener(cfg, reg, log); ml != nil {
+		background = append(background, ml)
+	}
 	var engine loopRunner // a nil *jobengine.Engine must not become a non-nil interface
 	if eng != nil {
 		engine = eng

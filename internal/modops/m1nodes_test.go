@@ -1,30 +1,30 @@
 package modops
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 )
 
-// TestM1ConfigView_IsAnHonestEmptyListThatSaysWhy: module 1's dials are environment variables read at boot, so the list is [] (never null: a screen must not have to guess), it is not editable, and the note names
-// the reason. The paired control is the node note, which must carry the same fact about the missing API but not the dial sentence: a note rewritten to say something else, or the two collapsed into one, is caught.
-func TestM1ConfigView_IsAnHonestEmptyListThatSaysWhy(t *testing.T) {
-	b, err := json.Marshal(NewM1ConfigView())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := `{"items":[],"editable":false,"note":"` + M1ConfigNote + `"}`; string(b) != want {
-		t.Fatalf("the dial list is %s, want %s", b, want)
-	}
-	for name, note := range map[string]string{"config note": M1ConfigNote, "node note": M1Note} {
-		if !strings.Contains(note, "module 1 has no operator API") {
-			t.Errorf("%s = %q: it must say that module 1 has no operator API", name, note)
+// TestM1Note_SaysWhatTheDatabaseViewIsAndWhereTheActionsAre: the legacy node view is read-only and says it is the database's, and says where the actions are; it no longer claims that module 1 has no operator
+// API (it has one since Phase 8). The paired control is the sentence it replaced, which must fail the same check.
+func TestM1Note_SaysWhatTheDatabaseViewIsAndWhereTheActionsAre(t *testing.T) {
+	check := func(note string) []string {
+		var bad []string
+		for _, want := range []string{"read-only", "database view", "operator API"} {
+			if !strings.Contains(note, want) {
+				bad = append(bad, "lacks "+want)
+			}
 		}
+		if strings.Contains(note, "no operator API") {
+			bad = append(bad, "still says module 1 has no operator API")
+		}
+		return bad
 	}
-	if !strings.Contains(M1ConfigNote, "environment") || !strings.Contains(M1ConfigNote, "restart") {
-		t.Errorf("the config note %q must say that a change is an environment edit and a restart", M1ConfigNote)
+	if bad := check(M1Note); len(bad) != 0 {
+		t.Fatalf("the note %q: %v", M1Note, bad)
 	}
-	if M1Note == M1ConfigNote || strings.Contains(M1Note, "environment variables read at boot") {
-		t.Error("control: the node note and the config note are the same sentence; the check cannot tell them apart")
+	old := "module 1 has no operator API: node actions and dial changes are configuration and restart operations"
+	if bad := check(old); len(bad) < 2 {
+		t.Fatalf("control: the Phase 7 sentence passed the check (%v): the check cannot fail", bad)
 	}
 }

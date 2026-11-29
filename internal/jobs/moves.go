@@ -37,10 +37,10 @@ func (s *Store) lockedMove(ctx context.Context, op, userID, jobID string, withMo
 		return err
 	})
 	if err != nil {
-		s.log.Info("job move refused", "op", op, "job", jobID, "reason", refusalWord(err))
+		s.log.InfoContext(ctx, "job move refused", "op", op, "job", jobID, "reason", refusalWord(err))
 		return Job{}, opErr(op, err)
 	}
-	s.log.Info("job moved", "op", op, "job", out.ID, "status", out.Status)
+	s.log.InfoContext(ctx, "job moved", "op", op, "job", out.ID, "status", out.Status)
 	return out, nil
 }
 

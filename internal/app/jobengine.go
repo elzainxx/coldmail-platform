@@ -12,7 +12,6 @@ import (
 	"github.com/coldmail-platform/platform/internal/adapters/m1"
 	"github.com/coldmail-platform/platform/internal/adapters/m2"
 	"github.com/coldmail-platform/platform/internal/adapters/m3"
-	"github.com/coldmail-platform/platform/internal/alerts"
 	"github.com/coldmail-platform/platform/internal/config"
 	"github.com/coldmail-platform/platform/internal/entitlements"
 	"github.com/coldmail-platform/platform/internal/jobengine"
@@ -167,8 +166,8 @@ func newJobEngine(cfg config.Config, deps apiDeps, leader *entitlements.Leader, 
 	if deps.Jobs == nil || deps.Registry == nil {
 		return nil, errors.New("the job store or the module registry was not built")
 	}
-	// TODO(B2): the engine's alerts go to the app's own notifier (the webhook, or the log) once chunk B2 builds it; until then they are logged by the engine alone (a `flag` job event and a warning line).
-	eng, err := jobengine.New(jobengine.Deps{Store: deps.Jobs, Modules: deps.Registry, Leader: leader, Log: log, Alerts: alerts.Nop}, engineConfig(cfg))
+	// The engine's alerts (a cancel that is slow: alerts.KindJobCancelSlow) go to the process's one notifier (alerts.go: the webhook, or the log when there is none); its lines carry `loop=jobengine` and a `job`.
+	eng, err := jobengine.New(jobengine.Deps{Store: deps.Jobs, Modules: deps.Registry, Leader: leader, Log: log.With("loop", "jobengine"), Alerts: deps.Alerts.Notifier()}, engineConfig(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("build the job engine: %w", err)
 	}

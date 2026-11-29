@@ -31,6 +31,14 @@ const (
 	codeImpersonating     = "impersonation_active"
 	codeAuthUnavailable   = "auth_unavailable"
 	codeInternal          = "internal_error"
+
+	// The codes of module 1's operator routes (Phase 8, chunk A5; internal/modops M1Error, modules_m1_ops.go): the console words each differently.
+	codeRestartRequired   = "restart_required"
+	codeInvalidValue      = "invalid_value"
+	codeAlreadyInState    = "already_in_state"
+	codeModuleUnavailable = "module_unavailable"
+	codeRateLimited       = "rate_limited"
+	codeModuleError       = "module_error"
 )
 
 // messages are the only texts a client ever sees for a code. Nothing a caller sent is reflected and nothing internal is serialised.
@@ -54,6 +62,12 @@ var messages = map[string]string{
 	codeImpersonating:     "You are already viewing as a user. End that first.",
 	codeAuthUnavailable:   "Authentication is unavailable.",
 	codeInternal:          "Something went wrong.",
+	codeRestartRequired:   "This setting can only be changed by restarting module 1.",
+	codeInvalidValue:      "Module 1 did not accept this value.",
+	codeAlreadyInState:    "Module 1 is already in the state you asked for, or cannot move to it from where it is.",
+	codeModuleUnavailable: "Module 1 could not be reached, or could not do this right now.",
+	codeRateLimited:       "Module 1 is receiving too many operator requests: wait a moment and try again.",
+	codeModuleError:       "Module 1 answered in a way the console could not use.",
 }
 
 // codeStatus is the HTTP status of each code.
@@ -77,6 +91,12 @@ var codeStatus = map[string]int{
 	codeImpersonating:     http.StatusConflict,
 	codeAuthUnavailable:   http.StatusServiceUnavailable,
 	codeInternal:          http.StatusInternalServerError,
+	codeRestartRequired:   http.StatusUnprocessableEntity,
+	codeInvalidValue:      http.StatusBadRequest,
+	codeAlreadyInState:    http.StatusConflict,
+	codeModuleUnavailable: http.StatusServiceUnavailable,
+	codeRateLimited:       http.StatusTooManyRequests,
+	codeModuleError:       http.StatusBadGateway,
 }
 
 // Mapped is what a slice's error mapper answers: the code, and details (key/value pairs) when the code has numbers or a word to give.

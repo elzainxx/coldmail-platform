@@ -145,6 +145,7 @@ func base(dsn string) map[string]string {
 		config.VarHTTPAddr:           "127.0.0.1:0",
 		config.VarReadyzTimeoutMS:    "500",
 		config.VarShutdownTimeoutSec: "5",
+		config.VarLogFormat:          "json", // the tests read the log as JSON; with PLATFORM_ENV unset the format is text (Phase 8 B2)
 	})
 }
 

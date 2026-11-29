@@ -13,8 +13,8 @@
 // well-formed one's), a token is only ever compared in constant time (internal/unsubscribe), and the store's ErrNotFound is the unknown item. Nothing here enumerates.
 //
 // WHAT IS NEVER LOGGED. The token, the address and the owner. A line that has to name an item names a 12-character hash of the item id (itemTag), which is not reversible to the id and cannot be
-// used to build a link. The access log of internal/httpapi writes the request path, which for these routes would be the token: it writes `/u/[token]` instead (a test in this package runs the whole
-// handler stack and searches every log line for the token).
+// used to build a link. The access log of internal/httpapi writes the ROUTE PATTERN that served the request (`/u/{token...}`) and never the path, which for these routes would be the token (a test in this
+// package runs the whole handler stack and searches every log line for the token).
 //
 // EVERY RESPONSE, whatever its status, carries Cache-Control: no-store, X-Robots-Tag: noindex, Referrer-Policy: no-referrer, X-Content-Type-Options: nosniff and a Content-Security-Policy of
 // `default-src 'none'; form-action 'self'; style-src 'unsafe-inline'`: the pages are static HTML with one inline style and no external resource, and they do not frame or script.

@@ -60,7 +60,7 @@ func (s *Store) OptOutPolicyConfigured() bool { return s.vendor.optOut != nil }
 func (s *Store) requireOptOutPolicy(ctx context.Context, jobID string) error {
 	src := s.vendor.optOut
 	if src == nil {
-		s.log.Info("confirm refused: the platform has no source for module 1's opt-out policy", "job", jobID, "reason", ReasonOptOutPolicyUnavailable)
+		s.log.InfoContext(ctx, "confirm refused: the platform has no source for module 1's opt-out policy", "job", jobID, "reason", ReasonOptOutPolicyUnavailable)
 		return notAllowed(ReasonOptOutPolicyUnavailable)
 	}
 	cctx, cancel := context.WithTimeout(ctx, vendorReadTimeout)
@@ -76,7 +76,7 @@ func (s *Store) requireOptOutPolicy(ctx context.Context, jobID string) error {
 	if err != nil && !errors.Is(err, ErrNoOptOutPolicy) {
 		word = vendorFailureWord(err)
 	}
-	s.log.Info("confirm refused: module 1's opt-out policy is not known", "job", jobID, "reason", ReasonOptOutPolicyUnavailable, "module_1", word)
+	s.log.InfoContext(ctx, "confirm refused: module 1's opt-out policy is not known", "job", jobID, "reason", ReasonOptOutPolicyUnavailable, "module_1", word)
 	return notAllowed(ReasonOptOutPolicyUnavailable)
 }
 

@@ -308,7 +308,7 @@ func (s *Store) AuditImpersonatedView(ctx context.Context, adminID string, v Imp
 		return ErrAuditUnavailable // never a row with a hole in it
 	}
 	err := s.Tx(ctx, adminID, func(tx pgx.Tx, _ Admin) error { return s.writeAudit(ctx, tx, adminID, impViewAudit(v)) })
-	if err == nil || errors.Is(err, ErrNotAdmin) {
+	if err == nil || errors.Is(err, ErrNotAdmin) || errors.Is(err, ErrNoSession) { // a caller with no live session is refused as such, never as an audit fault
 		return err
 	}
 	return ErrAuditUnavailable // anything else (a pool that cannot give a connection, a commit that failed): the row is not known to be on record

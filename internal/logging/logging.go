@@ -38,25 +38,62 @@ func ParseLevel(s string) (slog.Level, error) {
 	return 0, fmt.Errorf("unknown log level (want one of: %s)", strings.Join(levelNames, ", "))
 }
 
+// The two formats of PLATFORM_LOG_FORMAT.
+const (
+	FormatJSON = "json"
+	FormatText = "text"
+)
+
+// FormatNames returns the accepted format names (a copy).
+func FormatNames() []string { return []string{FormatJSON, FormatText} }
+
+// ParseFormat maps a format name (case-insensitive, surrounding space ignored; empty means json) to FormatJSON or FormatText. The error never echoes the input.
+func ParseFormat(s string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", FormatJSON:
+		return FormatJSON, nil
+	case FormatText:
+		return FormatText, nil
+	}
+	return "", fmt.Errorf("unknown log format (want one of: %s)", strings.Join(FormatNames(), ", "))
+}
+
+// Options is what NewWith builds a logger from.
+type Options struct {
+	// Level is a name of LevelNames.
+	Level string
+	// Format is FormatJSON (the default when empty) or FormatText.
+	Format string
+	// SafeKey, when set, is asked about the value of an attribute whose key is exactly `key` (redact.go): true keeps it. It exists for the alerts' own `key` attribute; nil redacts every bare `key`.
+	SafeKey func(value string) bool
+}
+
 // New returns a JSON logger writing to w at the given level. Timestamps are UTC. Every call that passes a
-// context carrying a request id (see WithRequestID) gets a request_id attribute on its line.
+// context carrying a request id (see WithRequestID) gets a request_id attribute on its line, and the value of every attribute whose key looks like a secret is replaced (redact.go).
 func New(level string, w io.Writer) (*slog.Logger, error) {
-	lv, err := ParseLevel(level)
+	return NewWith(Options{Level: level}, w)
+}
+
+// NewWith is New with a format and the exemption of redact.go. Whatever the format, the logger attaches the request id of the call's context and redacts secret-shaped keys.
+func NewWith(o Options, w io.Writer) (*slog.Logger, error) {
+	lv, err := ParseLevel(o.Level)
+	if err != nil {
+		return nil, err
+	}
+	format, err := ParseFormat(o.Format)
 	if err != nil {
 		return nil, err
 	}
 	if w == nil {
 		return nil, errors.New("logging: writer is nil")
 	}
-	h := slog.NewJSONHandler(w, &slog.HandlerOptions{
-		Level: lv,
-		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
-			if len(groups) == 0 && a.Key == slog.TimeKey && a.Value.Kind() == slog.KindTime {
-				a.Value = slog.TimeValue(a.Value.Time().UTC())
-			}
-			return a
-		},
-	})
+	opts := &slog.HandlerOptions{Level: lv, ReplaceAttr: redact(o.SafeKey)}
+	var h slog.Handler
+	if format == FormatText {
+		h = slog.NewTextHandler(w, opts)
+	} else {
+		h = slog.NewJSONHandler(w, opts)
+	}
 	return slog.New(ctxHandler{h}), nil
 }
 

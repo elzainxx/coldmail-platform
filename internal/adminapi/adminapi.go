@@ -72,8 +72,10 @@ type Deps struct {
 	// ImpersonationTTL is how long a read-only view as a user lasts (the dial PLATFORM_IMPERSONATION_MINUTES, Config.ImpersonationTTL); 0 means 30 minutes.
 	ImpersonationTTL time.Duration
 
-	// M1Nodes is what the module 1 node view calls (module 1 has no operator API: it reads the install function platform.m1_nodes()); nil means Store (the production wiring). Tests give a fake.
+	// M1Nodes is what the legacy module 1 node view calls (`?source=database`: it reads the install function platform.m1_nodes()); nil means Store (the production wiring). Tests give a fake.
 	M1Nodes M1NodeSource
+	// M1Store is what the module 1 operator routes write their audit rows with (admin.RunM1Call: the request row first, module 1's operation id in the second); nil means Store (the production wiring). Tests give a fake.
+	M1Store M1CallStore
 
 	// BreakGlass is the module 3 credential break-glass (*breakglass.Service, built by internal/app over module 3's operator key and the dial PLATFORM_ADMIN_MFA_FRESH_SECONDS); nil: POST /v1/admin/m3/break-glass answers 503 `module_unconfigured`.
 	BreakGlass BreakGlass

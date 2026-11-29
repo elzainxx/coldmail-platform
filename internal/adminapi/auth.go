@@ -9,6 +9,7 @@ import (
 	"github.com/coldmail-platform/platform/internal/admin"
 	"github.com/coldmail-platform/platform/internal/auth"
 	"github.com/coldmail-platform/platform/internal/httpapi"
+	"github.com/coldmail-platform/platform/internal/logging"
 	"github.com/coldmail-platform/platform/internal/tenant"
 )
 
@@ -94,6 +95,7 @@ func (a *API) authenticated(next func(w http.ResponseWriter, r *http.Request, p 
 			a.refuse(w, r, whyLogin)
 			return
 		}
+		logging.SetUser(r.Context(), t.UserID) // the access log names the authenticated login by the platform's own UUID (Phase 8 B2)
 		// The administrator check and the session check are ONE statement (admin.Store.Authenticate: the session is the context's). An administrator at aal1 and one whose session has no live row get the same
 		// 403 `mfa_required`: nothing tells a caller which of the two it was (the log does, in one word).
 		sctx := admin.WithSession(r.Context(), claims.SessionID)

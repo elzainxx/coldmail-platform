@@ -277,3 +277,27 @@ What a failure usually means:
 - **`module 2's worker ... heartbeat`** (from `requireWorker`): the worker is not connected; the stage waits for a heartbeat before it runs, so this means it stopped in between.
 - **`the confirm of a chain ... answered ..., want ErrUnknownChoiceRequired`**: the store defaulted a missing choice again (owner ruling OD-4).
 - **`module 2's own job table holds ... job(s) of the campaign for [...], want exactly the N selected`**: an excluded row reached module 2, or a selected one did not.
+
+## A5, the console's module 1 operator routes against the real node (`m1_node_operator_test.go`): what to look for
+
+Phase 8, chunk A5. Module 1 (`m1n`) is started with `TM_OPERATOR_KEY_HASHES` = the SHA-256 of a key `m1n_mint` makes (`H_M1_OPERATOR_KEY`, masked, never printed; `H_M1_OPERATOR_HASH` is what module 1 is given) and the test process plays the platform: the real admin API over a `platform_app` login on the live database and the real module 1 operator client holding the key. **This is the first real run of these tests**: nothing in this section has been seen yet, so each line below says what a green run must show and what a red one most likely means.
+
+| What to look for | What it proves | Status |
+|---|---|---|
+| `M1N-4` lists six more tests, `TestM1Node_Operator*`, and `floor:` counts them (the count in `M1N_TESTS` plus the three outage phases) | the tests are declared, run and counted | **NOT YET RUN** |
+| the drain test: the probe before the drain has a RCPT in the fixture and `meta.node_id` the node, the probe while drained has neither and `smtp_skipped_reason` `no_eligible_node`, the probe after the undrain is served again | module 1's router refused the real node because of the console's drain | **NOT YET RUN** |
+| the quarantine test, the same with `unquarantine`; the node's `status` stays `active` while the hold stands | an operator quarantine is a hold beside the lifecycle | **NOT YET RUN** |
+| the cap test: two probes under the cap served, the third `smtp_skipped_reason` `warmup_cap` and no RCPT, a probe after the removal served | the node honours the cap of its own | **NOT YET RUN** |
+| the dial test: `audit_max_age_seconds` set to 1 gives `audit_red` (module 1 names a stale audit with the health failures) and `eligibility.blocked_by` `audit_stale`; cleared, served; `verify.nodes.registered_at` and `status` unchanged | a reloadable dial took effect with no restart, read back from module 1 itself | **NOT YET RUN** |
+| the same test: `listen_addr` is `422 restart_required`, `queue_drain_batch_size` 0 and `"many"` are `invalid_value` (`value`), `canary_warmup_cap` 3 is `invalid_value` with `why` `ordering` | module 1's own refusals map to the console's codes, and none of them wrote a row of module 1's audit | **NOT YET RUN** |
+| the re-audit test prints `NOTE re-audit: branch ...` | which branch ran; this stack's control plane has no watcher loop, so `no watcher loop` (module 1's 503, the console `module_unavailable`, the platform's `requested` and `failed` rows, module 1's audit unchanged) is the expected one | **NOT YET RUN** |
+| the control test: module 1 answers 401 to no key, a wrong key and a caller's key, and to the operator key on `POST /v1/verify`; the platform with no key answers `503 module_unconfigured`; the node and both audits are unchanged | the same action without the key is refused and changes nothing | **NOT YET RUN** |
+| `wantJoined` never fails: module 1's `verify.operator_audit` row has the administrator's id and name, the reason, the key the platform's outcome row records and the first 8 characters of the hash of the key | the two audits are one record | **NOT YET RUN** |
+
+What a failure usually means:
+
+- **`required environment variable HARNESS_M1_OPERATOR_KEY is not set`**: the compose twin did not pass it (`docker-compose.m1node.yml`; the selftest checks the line).
+- **`module 1's audit row ... does not exist` or a `404` on `/v1/admin/...`**: module 1 was not started with `TM_OPERATOR_KEY_HASHES` (the subtree is then not mounted at all), or the pinned commit is older than module 1's migration 0021 and operator API (`tools/modules.lock`).
+- **`the verification was NOT served by the node` before any move**: the node is not promoted (see M1N-3): every verdict is `risky/plausible` with `no_eligible_node`; the same as the failure of M1N-4.
+- **`smtp_skipped_reason ... want audit_red`**: module 1 names a stale audit with the health failures (`skipTokenFor`); if a later module 1 changes that word the test follows it.
+- **a `409 idempotency_key_reused` (`module_error`)**: the platform sent one key for two different requests: the key is `plat-<request row id>-<nonce>` and the nonce is random per attempt.

@@ -256,7 +256,7 @@ type Var struct {
 
 // Vars returns every dial the platform reads, in documentation order. The slice is a fresh copy.
 func Vars() []Var {
-	return []Var{
+	return append([]Var{
 		{Name: VarHTTPAddr, Default: ":8080",
 			Doc: "TCP listen address of the HTTP server, as host:port. Port 0 picks a free port."},
 		{Name: VarDatabaseURL, Required: true, Secret: true,
@@ -285,6 +285,7 @@ func Vars() []Var {
 			Doc: fmt.Sprintf("Seconds one request to module 3's admin route may take before it counts as failed and is retried later. Integer, 1 to %d.", maxM3RequestSec)},
 		{Name: VarM2AdminToken, Default: unsetMarker, Secret: true,
 			Doc: "Module 2's operator (admin) key, sent as a bearer token on its `/v1/admin/` routes, which the admin console uses to read and change module 2's accounts, pools and config dials. A different credential from `PLATFORM_M2_SERVICE_TOKEN`, and module 2 serves those routes only when its own `ADMIN_API_KEY_HASHES` is set. Printable ASCII with no spaces. The default (unset) means the console's module 2 operations answer 503 `module_unconfigured` (the module's anonymous health probes still run when `PLATFORM_M2_URL` is set); the service still starts. Consumed by `internal/modops.FromConfig`. Never printed or logged."},
+		{Name: VarM1OperatorKey, Default: unsetMarker, Secret: true, Doc: m1OperatorKeyDoc},
 		{Name: VarStuckJobMinutes, Default: "30",
 			Doc: fmt.Sprintf("Minutes a running, cancelling or completing job may make no progress (no row handed over, no result recorded, counted from its last progress, else its start, else its confirm, by the database's clock) before the admin console's `GET /v1/admin/ops/stuck-jobs` lists it as stuck. A paused job is the user's and is never listed. The job is not touched, and this is separate from the engine's own `stale` event (`PLATFORM_JOB_STALE_AFTER_MIN_M1`, `_M2`, `_M3`). Integer, %d to %d. Consumed by `internal/app` (`adminapi.Deps.StuckAfter`).", minStuckJobMin, maxStuckJobMin)},
 		{Name: VarMoneyLockTimeoutMS, Default: "10000",
@@ -375,7 +376,7 @@ func Vars() []Var {
 		{Name: VarBreakGlassProbeSeconds, Default: "60", Doc: breakGlassProbeDoc},
 		{Name: VarInstanceID, Default: instanceIDDefault,
 			Doc: fmt.Sprintf("Name of this platform instance, 1 to %d printable ASCII characters. With more than one instance running, only the one holding the leader lock runs the expiry and reconcile loops; the name is the application_name of the database session that holds it (pg_stat_activity) and appears in the loop log lines. Each instance needs its own. The default (hostname) means this machine's host name.", maxInstanceIDBytes)},
-	}
+	}, observabilityVars()...) // the observability dials of Phase 8 chunk B2 (observability.go)
 }
 
 // Config is the resolved configuration. It prints without its secret: see String, GoString, LogValue and
@@ -397,6 +398,7 @@ type Config struct {
 	M3RequestTimeout          time.Duration
 
 	M2AdminToken  Secret        // module 2's operator key; "" means not configured (internal/modops FromConfig)
+	M1OperatorKey Secret        // module 1's operator key (its operator API, ADR-0026); "" means not configured (internal/modops FromConfig; m1operator.go)
 	StuckJobAfter time.Duration // how long an executing job may make no progress before the console lists it as stuck (internal/app: adminapi.Deps.StuckAfter)
 
 	MoneyLockTimeout time.Duration // how long a money operation waits for the lock of a balance (internal/money WithLockTimeout)
@@ -463,6 +465,20 @@ type Config struct {
 	BreakGlassProbe      time.Duration // how often module 3 is asked whether the route is mounted (internal/app: breakglass.WatchConfig.Every)
 
 	InstanceID string // this instance's name; "" means the default, the host name, which the service resolves (internal/entitlements ResolveInstanceID)
+
+	LogFormat             string        // "json" or "text"; "" means by the environment (EffectiveLogFormat; internal/app: logging.NewWith)
+	TrustedProxies        string        // the canonical, comma-separated ranges whose X-Request-Id is believed; "" trusts nobody (ParseTrustedProxies; internal/app: httpapi.Deps.TrustedProxies)
+	MetricsAddr           string        // where the private metrics listener listens; "" means off (internal/app: internal/metrics)
+	Version               string        // the version label of coldmail_build_info; "" means the version the binary was built with (internal/app)
+	BackupMarkerFile      string        // the backup marker last_success the metrics read; "" means no backup metrics (internal/app)
+	WatchInterval         time.Duration // the time between passes of the alert watch (internal/app: watch.Config.Interval)
+	AlertModuleDownProbes int           // failed probes in a row before module_down (internal/app: watch.Config.ModuleDownProbes)
+	DriftCheck            time.Duration // the time between runs of the live balance check (internal/app: watch.Config.DriftEvery)
+	AlertM3Sync           time.Duration // how long an unconverged module 3 state may stand before m3_sync_stuck (internal/app: watch.Config.M3SyncAfter)
+	AlertNoLeader         time.Duration // how long no leader may be seen before leader_lost (internal/app: watch.Config.NoLeaderAfter)
+	DiskPath              string        // the filesystem the disk alert judges (internal/app: watch.Config.DiskPath)
+	AlertDiskPercent      int           // the percent of the disk that may be used (internal/app: watch.Config.DiskPercent)
+	AlertDBConnPercent    int           // the percent of max_connections that may be in use (internal/app: watch.Config.DBConnPercent)
 }
 
 // Problem is one invalid or missing variable. Reason is a fixed sentence: it never contains a value, so
@@ -582,6 +598,14 @@ func Load(getenv func(string) string) (Config, error) {
 					continue
 				}
 				c.M2AdminToken = Secret(raw)
+			}
+		case VarM1OperatorKey:
+			if raw != v.Default { // the default stands for "not configured", which leaves the field empty (see unsetMarker)
+				if ok, why := validM1OperatorKey(raw); !ok {
+					fail(v.Name, why)
+					continue
+				}
+				c.M1OperatorKey = Secret(raw)
 			}
 		case VarStuckJobMinutes:
 			if n, ok := intIn(v.Name, raw, minStuckJobMin, maxStuckJobMin); ok {
@@ -877,6 +901,11 @@ func Load(getenv func(string) string) (Config, error) {
 				}
 				c.InstanceID = raw
 			}
+		case VarLogFormat, VarTrustedProxies, VarMetricsAddr, VarVersion, VarBackupMarkerFile, VarWatchIntervalSeconds, VarAlertModuleDownProbes, VarDriftCheckMinutes, VarAlertM3SyncMinutes,
+			VarAlertNoLeaderSeconds, VarDiskPath, VarAlertDiskPercent, VarAlertDBConnPercent: // the observability dials (observability.go)
+			if !c.loadObservability(v.Name, raw, intIn, fail) {
+				continue
+			}
 		default:
 			// A Var that Load has no case for would be read and then dropped: a dial with no consumer.
 			fail(v.Name, "is declared in Vars() but Load does not consume it (programming error)")
@@ -1042,6 +1071,7 @@ func (c Config) attrs() []slog.Attr {
 		slog.Duration("m3_reverify_interval", c.M3ReverifyInterval),
 		slog.Duration("m3_request_timeout", c.M3RequestTimeout),
 		slog.String("m2_admin_token", secretState(c.M2AdminToken)),
+		slog.String("m1_operator_key", secretState(c.M1OperatorKey)),
 		slog.Duration("stuck_job_after", c.StuckJobAfter),
 		slog.Duration("money_lock_timeout", c.MoneyLockTimeout),
 		slog.Duration("module_timeout", c.ModuleTimeout),
@@ -1094,6 +1124,19 @@ func (c Config) attrs() []slog.Attr {
 		slog.Duration("break_glass_alert_after", c.BreakGlassAlertAfter),
 		slog.Duration("break_glass_probe", c.BreakGlassProbe),
 		slog.String("instance_id", c.InstanceID),
+		slog.String("log_format", c.EffectiveLogFormat()),
+		slog.String("trusted_proxies", urlState(c.TrustedProxies)),
+		slog.String("metrics_addr", urlState(c.MetricsAddr)),
+		slog.String("version", urlState(c.Version)),
+		slog.String("backup_marker_file", urlState(c.BackupMarkerFile)),
+		slog.Duration("watch_interval", c.WatchInterval),
+		slog.Int("alert_module_down_probes", c.AlertModuleDownProbes),
+		slog.Duration("drift_check", c.DriftCheck),
+		slog.Duration("alert_m3_sync", c.AlertM3Sync),
+		slog.Duration("alert_no_leader", c.AlertNoLeader),
+		slog.String("disk_path", c.DiskPath),
+		slog.Int("alert_disk_percent", c.AlertDiskPercent),
+		slog.Int("alert_db_conn_percent", c.AlertDBConnPercent),
 	}
 }
 

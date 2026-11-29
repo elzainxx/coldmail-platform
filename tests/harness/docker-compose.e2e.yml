@@ -152,6 +152,7 @@ services:
       PLATFORM_HTTP_ADDR: ":8080"
       PLATFORM_ENV: e2e
       PLATFORM_LOG_LEVEL: info
+      PLATFORM_LOG_FORMAT: json # the stage reads the platform's log as JSON (`"msg":"http_request"`); PLATFORM_ENV=e2e would otherwise give the text format (Phase 8 B2)
       PLATFORM_INSTANCE_ID: e2e-platform
       PLATFORM_M1_URL: http://m1j:8080
       PLATFORM_M1_KEY_SECRET: ${H_JOBS_M1_KEY_SECRET:?}

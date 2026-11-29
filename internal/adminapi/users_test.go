@@ -873,10 +873,11 @@ func TestAuditLog_NoRouteOfTheAdminAPICanChangeIt(t *testing.T) {
 			audit = append(audit, rt)
 		}
 	}
-	want := []string{"GET /v1/admin/audit", "GET /v1/admin/audit.csv"}
+	// the two reads of the platform's own log, and (Phase 8, A5) the one read of MODULE 1's own audit through its operator API: a GET, a different table in a different service
+	want := []string{"GET /v1/admin/audit", "GET /v1/admin/audit.csv", "GET /v1/admin/modules/m1/audit"}
 	sort.Strings(audit)
 	if !reflect.DeepEqual(audit, want) {
-		t.Fatalf("the routes that mention the audit log are %v, want exactly the two reads %v", audit, want)
+		t.Fatalf("the routes that mention the audit log are %v, want exactly the three reads %v", audit, want)
 	}
 	// and no route of any group takes an audit row as its target: a path parameter named for it, or a method that writes
 	for _, rt := range allRoutes() {

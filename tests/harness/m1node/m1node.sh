@@ -45,6 +45,12 @@ M1N_TESTS=(
   TestM1Node_Tier4ABadJobIDIsA400NotA500
   TestM1Node_OutageChecksBite
   TestM1Node_ContractEdgeCases
+  TestM1Node_OperatorDrainStopsRoutingAndUndrainRestoresIt
+  TestM1Node_OperatorQuarantineHoldsTheNodeOutAndUnquarantineLiftsIt
+  TestM1Node_OperatorWarmupCapIsHonouredByTheNode
+  TestM1Node_OperatorALiveDialTakesEffectWithoutARestartAndARestartOnlyDialIsRefused
+  TestM1Node_OperatorReauditIsAnsweredByModule1AndRecordedAsItIs
+  TestM1Node_OperatorWithoutTheKeyNothingIsDoneAndNothingChanges
   TestM1Node_ZContractDrift
 )
 # the three phases of the outage proof: each runs in a process of its own, in this order, between the stop and the start of the control plane (m1n_outage). The ordinary run of stage M1N-4
@@ -67,6 +73,7 @@ M1N_CHAIN_RE='^TestM1Node_Chain'
 M1N_CHAIN_BIN="harness-m1node-chain.test"
 M1N_READY_SECS=90       # how long m1n_outage waits for the restarted control plane to answer /readyz with ready=true over the private network
 M1N_NODE_TOKEN=""
+M1N_OPERATOR_KEY=""
 M1N_T0=$SECONDS
 
 m1n_ip() { printf '%s.%s' "$M1N_PREFIX" "$1"; }                 # an address of the fixture network: 2 = the fixture, 3 = the node
@@ -82,9 +89,14 @@ m1n_nodeprobe() { DC exec -T verifier-node ruby - "$@" < "$M1N_DIR/node-probe.rb
 m1n_mint() {
   M1N_PREFIX="${H_FX_PREFIX:-100.128.0}"
   [[ "$M1N_PREFIX" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || die "H_FX_PREFIX='$M1N_PREFIX' is not a three-octet prefix (the fixture network is <prefix>.0/24)"
-  local t="$WORK/m1fx" tok
+  local t="$WORK/m1fx" tok opkey ophash
   tok="$(openssl rand -hex 24)"; [ -n "$tok" ] || die "could not mint the verifier node's token"
   mask "$tok"; M1N_NODE_TOKEN="$tok"
+  # the OPERATOR KEY of module 1's operator API (Phase 8, A5): the platform's PLATFORM_M1_OPERATOR_KEY is this key, module 1 (m1n) holds only its SHA-256 (TM_OPERATOR_KEY_HASHES). Minted per run, masked BEFORE it is written, mode 600 like
+  # the node token, never printed: the hash is not a secret but is never printed either, so a log shows neither
+  opkey="$(openssl rand -hex 32)"; [ -n "$opkey" ] || die "could not mint module 1's operator key"
+  ophash="$(printf %s "$opkey" | sha256sum | cut -d' ' -f1)"; [[ "$ophash" =~ ^[0-9a-f]{64}$ ]] || die "could not hash module 1's operator key (sha256sum)"
+  mask "$opkey"; M1N_OPERATOR_KEY="$opkey"
   rm -rf "$t"; mkdir -p "$t/tls"
   cat > "$t/openssl.cnf" <<'EOF'
 [req]
@@ -121,8 +133,8 @@ EOF
   # (resolver_hygiene.rb) goes red on any of them. timeout:2 attempts:1 makes a silent zone settle in 2 s instead of 10.
   printf 'nameserver %s.2\noptions timeout:2 attempts:1\n' "$M1N_PREFIX" > "$t/node-resolv.conf"
   cp "$t/node-resolv.conf" "$t/cp-resolv.conf"; chmod 644 "$t/node-resolv.conf" "$t/cp-resolv.conf"
-  ( umask 077; printf 'H_M1_NODE_TOKEN=%s\nH_FX_PREFIX=%s\n' "$tok" "$M1N_PREFIX" >> "$WORK/harness.env" )
-  echo "  minted for the module-1 node stack: 1 node token, a CA and an api.ipify.org certificate valid 2 days (CA key deleted; certificate key mode 600), 2 resolv.conf files; fixture network prefix $M1N_PREFIX — none of the secrets printed"
+  ( umask 077; printf 'H_M1_NODE_TOKEN=%s\nH_FX_PREFIX=%s\nH_M1_OPERATOR_KEY=%s\nH_M1_OPERATOR_HASH=%s\n' "$tok" "$M1N_PREFIX" "$opkey" "$ophash" >> "$WORK/harness.env" )
+  echo "  minted for the module-1 node stack: 1 node token, module 1's operator key and its hash (the key is the platform's PLATFORM_M1_OPERATOR_KEY, module 1 holds the hash), a CA and an api.ipify.org certificate valid 2 days (CA key deleted; certificate key mode 600), 2 resolv.conf files; fixture network prefix $M1N_PREFIX — none of the secrets printed"
 }
 
 # ── M1N-1: the fixtures alone ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -482,7 +494,7 @@ m1n_secret_leak() {
   STAGE=m1n-secret-leak; banner "M1N-6" "none of this run's credentials is in the logs of the module-1 node stack"
   local f v n bad=0 name
   for f in fx verifier-node m1n; do DC logs --no-color "$f" > "$WORK/m1n-svc-$f.log" 2>&1 || die "could not read the logs of $f"; done
-  for name in M1N_NODE_TOKEN M1_KEY M1_PEPPER M1_QUEUE_KEY M1_APP_PASS PG_PASS; do
+  for name in M1N_NODE_TOKEN M1N_OPERATOR_KEY M1_KEY M1_PEPPER M1_QUEUE_KEY M1_APP_PASS PG_PASS; do
     v="${!name:-}"; [ -n "$v" ] || die "$name is empty: the leak scan would vouch for nothing"
     for f in "$WORK"/m1n-svc-*.log "$WORK"/m1n-selfcheck.log "$WORK"/m1n-list.log "$WORK"/m1n-run.log; do
       n="$(grep -cF -- "$v" "$f" || true)"
@@ -490,7 +502,7 @@ m1n_secret_leak() {
     done
   done
   [ "$bad" = 0 ] || die "$bad credential(s) of this run appear in a log of the module-1 node stack (the files are named above; the values are not printed)"
-  echo "  scanned $(ls "$WORK"/m1n-svc-*.log "$WORK"/m1n-selfcheck.log "$WORK"/m1n-list.log "$WORK"/m1n-run.log | wc -l | tr -d ' ') logs for 6 credentials: none present"
+  echo "  scanned $(ls "$WORK"/m1n-svc-*.log "$WORK"/m1n-selfcheck.log "$WORK"/m1n-list.log "$WORK"/m1n-run.log | wc -l | tr -d ' ') logs for 7 credentials: none present"
 }
 
 m1n_exposure() {
@@ -541,6 +553,10 @@ m1n_not_checked() {
     session starts per 60 s per domain), the vendor path (ZeroBounce stays disabled), the warm-up cap (set to 0), and the recipes the shipped wiring cannot produce (smtp_unwired, warmup_cap, M1-16 no-token,
     unknown_error). The wired control plane is a second service (m1n) on the same database, not the m1 of the other stages.
   - a verdict module 1 derived from a transcript is only as real as the fixture's conversation: the fixture is hand-written (tests/harness/fx), the node is not.
+  - the console's module 1 operator routes (Phase 8, A5: TestM1Node_Operator*) ran against module 1's REAL operator API and the REAL node: a drain, a quarantine, a warm-up cap and a live dial each stopped the router from using the node and
+    each was undone, with the platform's audit and module 1's own audit joined on the operation id, and every control without the key refused. Not exercised: a re-audit that SUCCEEDS (this stack's control plane runs its health watcher for one pass at
+    start and has no loop, so module 1 answers a re-audit 503 and the test proves that answer), a second node, a node quarantined by module 1's own health checks, an operator key rotation (two hashes), the operator rate limit, a restart
+    of module 1 with an override in force (module 1's own tests cover it), and the browser.
 EOF
   if [ "${M2W_ON:-0}" = 1 ]; then
     cat <<'EOF'

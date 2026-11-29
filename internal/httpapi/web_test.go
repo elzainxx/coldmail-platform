@@ -89,13 +89,13 @@ func serve(h http.Handler, method, target string) *httptest.ResponseRecorder {
 }
 
 func TestIsPlatformPath_ListsExactlyThePlatformsOwnPaths(t *testing.T) {
-	for _, p := range []string{"/v1", "/v1/", "/v1/jobs", "/v1/anything/else/at/all", "/v2/jobs", "/v10/x", "/v99", "/u", "/u/", "/u/token", "/session", "/session/", "/session/login", "/session/mfa/enroll", "/healthz", "/healthz/", "/healthz/x", "/readyz", "/readyz/x"} {
+	for _, p := range []string{"/v1", "/v1/", "/v1/jobs", "/v1/anything/else/at/all", "/v2/jobs", "/v10/x", "/v99", "/u", "/u/", "/u/token", "/session", "/session/", "/session/login", "/session/mfa/enroll", "/healthz", "/healthz/", "/healthz/x", "/readyz", "/readyz/x", "/metrics", "/metrics/", "/metrics/x"} {
 		if !IsPlatformPath(p) {
 			t.Errorf("%q is the platform's own path and IsPlatformPath says it is not", p)
 		}
 	}
 	// the twins: each differs from a platform path in one thing, and is the web app's to answer
-	for _, p := range []string{"/", "/jobs", "/jobs/v1", "/v", "/vx", "/v1abc", "/v1.2", "/V1/jobs", "/U/x", "/uploads", "/u-x", "/sessions", "/Session/x", "/sessionx", "/me/session", "/healthzz", "/ready", "/me/v1", "/assets/app.js", "/config.json", "/index.html", ""} {
+	for _, p := range []string{"/", "/jobs", "/jobs/v1", "/v", "/vx", "/v1abc", "/v1.2", "/V1/jobs", "/U/x", "/uploads", "/u-x", "/sessions", "/Session/x", "/sessionx", "/me/session", "/healthzz", "/ready", "/me/metrics", "/metricsx", "/Metrics", "/me/v1", "/assets/app.js", "/config.json", "/index.html", ""} {
 		if IsPlatformPath(p) {
 			t.Errorf("%q is not the platform's path and IsPlatformPath says it is", p)
 		}
@@ -113,7 +113,7 @@ func TestWeb_EveryAnswerForAPlatformPathIsByteIdenticalWithTheAppOnOrOff(t *test
 		"/v2/jobs", "/v10/anything",
 		"/u", "/u/", "/u/abc", "/u/abc/def",
 		"/session", "/session/", "/session/only-post", "/session/nothing-here", "/session/mfa/enroll",
-		"/healthz", "/healthz/x", "/readyz", "/readyz/x",
+		"/healthz", "/healthz/x", "/readyz", "/readyz/x", "/metrics", "/metrics/x",
 	}
 	compared := 0
 	for _, p := range paths {
@@ -206,7 +206,7 @@ func TestWeb_TheMiddlewareStillWrapsTheAppsAnswers(t *testing.T) {
 	}
 	var logged bool
 	for _, l := range logs.lines(t) {
-		if l["msg"] == "http_request" && l["path"] == "/jobs/7" && l["status"] == float64(200) && l[logging.RequestIDKey] == rid {
+		if l["msg"] == "http_request" && l["route"] == "/" && l["status"] == float64(200) && l[logging.RequestIDKey] == rid {
 			logged = true
 		}
 	}

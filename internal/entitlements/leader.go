@@ -236,7 +236,8 @@ type Leader struct {
 	mu      sync.Mutex // guards what Status reads; never held across a database call, so Status never waits for one
 	leading bool
 	since   time.Time
-	decided bool // Ensure has answered at least once
+	decided bool   // Ensure has answered at least once
+	losses  uint64 // times a held lock was lost (see LeaderStatus.Losses)
 }
 
 // ctxLock is a mutex whose waiter can give up when its context ends. The two loops of the entitlement service and the job engine (Phase 4) share ONE Leader, and the engine is stopped before the loops:
@@ -276,6 +277,9 @@ type LeaderStatus struct {
 	Since   time.Time
 	// Decided is true once the first Ensure has answered: before it, nothing is known about this instance's role.
 	Decided bool
+	// Losses counts the times this instance LOST a lock it held (its session failed or answered as another backend). A release at shutdown is not a loss. The alert watch (internal/watch) reads it, because a
+	// loss that was made good by the next tick (the engine asks every second and a half) is gone from Leading by the time anyone looks.
+	Losses uint64
 }
 
 // NewLeader builds the election of one instance over pool. instance names the session that holds the lock (see ResolveInstanceID: empty means the host name); log and now may be nil.
@@ -308,7 +312,7 @@ func (l *Leader) Instance() string { return l.instance }
 func (l *Leader) Status() LeaderStatus {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return LeaderStatus{Leading: l.leading, Since: l.since, Decided: l.decided}
+	return LeaderStatus{Leading: l.leading, Since: l.since, Decided: l.decided, Losses: l.losses}
 }
 
 func (l *Leader) isLeading() bool {
@@ -322,6 +326,9 @@ func (l *Leader) publish(leading bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.decided = true
+	if !leading && l.leading {
+		l.losses++
+	}
 	if leading && !l.leading {
 		l.since = l.now()
 	}

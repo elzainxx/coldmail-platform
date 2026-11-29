@@ -1,9 +1,9 @@
 --- a/internal/adminapi/auth.go
 +++ b/internal/adminapi/auth.go
-@@ -95,13 +95,10 @@
- 		}
- 		adm, err := a.admins.Authenticate(r.Context(), t.UserID)
- 		if err != nil {
+@@ -100,13 +100,10 @@
+ 		adm, err := a.admins.Authenticate(sctx, t.UserID)
+ 		sessionLive := err == nil
+ 		if err != nil && !errors.Is(err, admin.ErrNoSession) {
 -			if errors.Is(err, admin.ErrNotAdmin) {
 -				a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNotAdmin, "method", r.Method, "path", r.URL.Path)
 -				httpapi.WriteError(w, r, http.StatusForbidden, codeForbidden, messages[codeForbidden])

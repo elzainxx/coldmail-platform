@@ -1,8 +1,7 @@
 # Phase 7, the admin API's first wall: a login that is not an ACTIVE administrator (a plain user, or an administrator that was disabled) gets 403 `forbidden` on every route, at either assurance level (so it learns
-# nothing about MFA). The fault makes the authentication middleware (internal/adminapi/auth.go) tolerate admins.Authenticate's "not an administrator" answer instead of refusing it: the caller goes on with an empty
-# administrator, and a plain user or a disabled administrator at aal2 reaches the handler (a plain user at aal1 is refused, but for the wrong reason, the missing second factor, which tells it the admin API exists
-# and wants a code). The same sweep as admin-mfa-gate must say so for the non-administrator cases, not the MFA one. (The handler is then reached with a store that has no database, so the sweep also panics on a nil
-# pool a few routes later: a consequence of the fault; the messages below are printed first, by the first route.) The control side is the real repository, where the sweep is green.
+# nothing about MFA). The fault makes the authentication middleware (internal/adminapi/auth.go) tolerate admins.Authenticate's "not an administrator" answer instead of refusing it: the caller goes on, and since Phase 8 the session
+# check that follows refuses it for the WRONG reason: a plain user or a disabled administrator is told `mfa_required` (it has no admin session), which tells it that the admin API exists and wants a code. The same sweep as
+# admin-mfa-gate must say so for the non-administrator cases, not the MFA one. The control side is the real repository, where the sweep is green.
 # Needs Go only: no database, no module. The patch changes one branch of one function, so it applies only to a HEAD whose auth.go carries that branch.
 GATE=admin-active-check
 TARGET=platform
@@ -10,6 +9,6 @@ SETUP=
 STEP=go test TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFactor (the sweep over every admin route)
 CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFactor$' ./internal/adminapi/
 MESSAGE=--- FAIL: TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFactor
-MESSAGE=as a plain user at aal2: got 200 "", want 403 "forbidden"
-MESSAGE=as a disabled administrator at aal2: got 200 "", want 403 "forbidden"
+MESSAGE=as a plain user at aal2: got 403 "mfa_required", want 403 "forbidden"
+MESSAGE=as a disabled administrator at aal2: got 403 "mfa_required", want 403 "forbidden"
 MESSAGE=as a plain user at aal1: got 403 "mfa_required", want 403 "forbidden"

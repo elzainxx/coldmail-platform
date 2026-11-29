@@ -180,13 +180,13 @@ func (s *Store) syncVendor(ctx context.Context, userID, jobID string, confirm, i
 				return false, err
 			}
 			if changed {
-				s.log.Info("module 1's vendor reachability changed the price flag", "reachable", r.reachable, "while", whileWord(confirm))
+				s.log.InfoContext(ctx, "module 1's vendor reachability changed the price flag", "reachable", r.reachable, "while", whileWord(confirm))
 			}
 		}
 		return true, nil
 	}
 	if fresh {
-		s.log.Warn("module 1's vendor reachability could not be read: the stored flag stands", "reason", r.failure, "while", whileWord(confirm))
+		s.log.WarnContext(ctx, "module 1's vendor reachability could not be read: the stored flag stands", "reason", r.failure, "while", whileWord(confirm))
 	}
 	if !confirm {
 		return false, nil
@@ -196,7 +196,7 @@ func (s *Store) syncVendor(ctx context.Context, userID, jobID string, confirm, i
 		return false, err
 	}
 	if vendorRefuses(immediate, stored) {
-		s.log.Info("confirm refused: module 1's vendor reachability is unknown and the stored flag was never module 1's word", "job", jobID, "reason", refusalWord(ErrModuleUnavailable))
+		s.log.InfoContext(ctx, "confirm refused: module 1's vendor reachability is unknown and the stored flag was never module 1's word", "job", jobID, "reason", refusalWord(ErrModuleUnavailable))
 		return false, ErrModuleUnavailable
 	}
 	return false, nil

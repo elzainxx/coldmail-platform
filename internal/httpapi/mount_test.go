@@ -49,10 +49,10 @@ func TestMount_RoutesAreServedBeneathTheSameMiddleware(t *testing.T) {
 	if !requestIDShape.MatchString(rid) || decode(t, rec)["id"] != rid {
 		t.Fatalf("the mounted route saw request id %v, the response carries %q", decode(t, rec)["id"], rid)
 	}
-	// the access log names the path and never the query
+	// the access log names the route and never the query
 	var logged bool
 	for _, l := range e.logs.lines(t) {
-		if l["msg"] == "http_request" && l["path"] == "/v1/thing" && l[logging.RequestIDKey] == rid {
+		if l["msg"] == "http_request" && l["route"] == "GET /v1/thing" && l[logging.RequestIDKey] == rid {
 			logged = true
 		}
 	}

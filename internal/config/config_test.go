@@ -118,7 +118,7 @@ func TestVars_AreWellFormed(t *testing.T) {
 		}
 	}
 	// Every other variable is a non-secret dial: a new secret must be added to the list above on purpose.
-	knownSecrets := map[string]bool{VarDatabaseURL: true, VarM3AdminToken: true, VarM1KeySecret: true, VarM2ServiceToken: true, VarM3ServiceToken: true, VarM2AdminToken: true, VarJWTSecret: true, VarUnsubscribeSecret: true, VarGoTrueServiceKey: true,
+	knownSecrets := map[string]bool{VarDatabaseURL: true, VarM3AdminToken: true, VarM1KeySecret: true, VarM2ServiceToken: true, VarM3ServiceToken: true, VarM2AdminToken: true, VarM1OperatorKey: true, VarJWTSecret: true, VarUnsubscribeSecret: true, VarGoTrueServiceKey: true,
 		VarAlertWebhookURL: true, VarAlertWebhookSecret: true}
 	for _, v := range vars {
 		if v.Secret && !knownSecrets[v.Name] {
@@ -150,6 +150,7 @@ func TestLoad_DefaultsAreTheDocumentedOnes(t *testing.T) {
 		"PLATFORM_M3_REQUEST_TIMEOUT_SEC":          "10",
 
 		"PLATFORM_M2_ADMIN_TOKEN":    "(unset)",
+		"PLATFORM_M1_OPERATOR_KEY":   "(unset)",
 		"PLATFORM_STUCK_JOB_MINUTES": "30",
 
 		"PLATFORM_MONEY_LOCK_TIMEOUT_MS": "10000",
@@ -214,6 +215,10 @@ func TestLoad_DefaultsAreTheDocumentedOnes(t *testing.T) {
 		"PLATFORM_BREAKGLASS_PROBE_SECONDS":       "60",
 
 		"PLATFORM_INSTANCE_ID": "(hostname)",
+
+		"PLATFORM_LOG_FORMAT": "(by environment)", "PLATFORM_TRUSTED_PROXIES": "(unset)", "PLATFORM_METRICS_ADDR": "(unset)", "PLATFORM_VERSION": "(unset)", "PLATFORM_BACKUP_MARKER_FILE": "(unset)",
+		"PLATFORM_WATCH_INTERVAL_SECONDS": "30", "PLATFORM_ALERT_MODULE_DOWN_PROBES": "3", "PLATFORM_DRIFT_CHECK_MINUTES": "60", "PLATFORM_ALERT_M3_SYNC_MINUTES": "15", "PLATFORM_ALERT_NO_LEADER_SECONDS": "120",
+		"PLATFORM_DISK_PATH": "/", "PLATFORM_ALERT_DISK_PERCENT": "85", "PLATFORM_ALERT_DB_CONN_PERCENT": "80",
 	}
 	got := map[string]string{}
 	for _, v := range Vars() {
@@ -406,6 +411,7 @@ var alternatives = map[string]string{
 	VarM3RequestTimeoutSec:          "25",
 
 	VarM2AdminToken:    "alt-m2-admin-token",
+	VarM1OperatorKey:   strings.Repeat("alt-m1-op-", 4), // 40 bytes
 	VarStuckJobMinutes: "45",
 
 	VarMoneyLockTimeoutMS: "2500",
@@ -470,6 +476,10 @@ var alternatives = map[string]string{
 	VarBreakGlassProbeSeconds:      "30",
 
 	VarInstanceID: "platform-2",
+
+	VarLogFormat: "text", VarTrustedProxies: "10.1.0.0/16, fd00::/8", VarMetricsAddr: "127.0.0.1:9100", VarVersion: "2026.12.1", VarBackupMarkerFile: "/var/backups/coldmail/last_success",
+	VarWatchIntervalSeconds: "45", VarAlertModuleDownProbes: "5", VarDriftCheckMinutes: "120", VarAlertM3SyncMinutes: "25", VarAlertNoLeaderSeconds: "300",
+	VarDiskPath: "/var/lib/data", VarAlertDiskPercent: "90", VarAlertDBConnPercent: "70",
 }
 
 func TestLoad_EveryVarChangesTheConfig(t *testing.T) {

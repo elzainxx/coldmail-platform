@@ -297,11 +297,11 @@ func (s *Store) engineTx(ctx context.Context, op, jobID string, fn func(tx pgx.T
 		return err
 	})
 	if err != nil {
-		s.log.Info("engine step refused", "op", op, "job", jobID, "reason", refusalWord(err))
+		s.log.InfoContext(ctx, "engine step refused", "op", op, "job", jobID, "reason", refusalWord(err))
 		return Job{}, opErr(op, err)
 	}
 	if before.Status != after.Status {
-		s.log.Info("job moved by the engine", "op", op, "job", after.ID, "module", after.Module, "from", before.Status, "to", after.Status)
+		s.log.InfoContext(ctx, "job moved by the engine", "op", op, "job", after.ID, "module", after.Module, "from", before.Status, "to", after.Status)
 	}
 	return after, nil
 }
@@ -876,7 +876,7 @@ func (s *Store) recordResults(ctx context.Context, tx pgx.Tx, j Job, metered boo
 			return RecordSummary{}, s.fail(err)
 		}
 	}
-	s.log.Info("results recorded", "job", j.ID, "module", j.Module, "recorded", sum.Recorded, "already", sum.AlreadyRecorded, "charged", sum.Charged, "unmapped", sum.Unmapped, "rejected", sum.Rejected, "not_final", sum.NotFinal)
+	s.log.InfoContext(ctx, "results recorded", "job", j.ID, "module", j.Module, "recorded", sum.Recorded, "already", sum.AlreadyRecorded, "charged", sum.Charged, "unmapped", sum.Unmapped, "rejected", sum.Rejected, "not_final", sum.NotFinal)
 	return sum, nil
 }
 

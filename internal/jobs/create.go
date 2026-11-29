@@ -112,10 +112,10 @@ func (s *Store) CreateDraft(ctx context.Context, userID string, req CreateReq) (
 		return nil
 	})
 	if err != nil {
-		s.log.Info("draft refused", "reason", refusalWord(err))
+		s.log.InfoContext(ctx, "draft refused", "reason", refusalWord(err))
 		return Job{}, opErr("create", err)
 	}
-	s.log.Info("draft created", "job", out.ID, "module", out.Module, "chained", out.SourceJobID != "")
+	s.log.InfoContext(ctx, "draft created", "job", out.ID, "module", out.Module, "chained", out.SourceJobID != "")
 	return out, nil
 }
 

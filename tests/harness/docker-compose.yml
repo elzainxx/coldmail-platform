@@ -371,6 +371,7 @@ services:
       PLATFORM_HTTP_ADDR: ":8080"
       PLATFORM_ENV: development
       PLATFORM_LOG_LEVEL: debug
+      PLATFORM_LOG_FORMAT: json # the scripts of the harness read the platform's log as JSON (`"msg":"..."`); with PLATFORM_ENV=development the format would otherwise be text (Phase 8 B2)
       # Module 3's control and its OPERATOR (admin) key, a different credential from the service token above: the entitlement loops suspend and resume users through its admin route.
       PLATFORM_M3_URL: http://m3:8080
       PLATFORM_M3_ADMIN_TOKEN: ${H_M3_ADMIN_KEY:?}
@@ -396,6 +397,7 @@ services:
       PLATFORM_HTTP_ADDR: ":8080"
       PLATFORM_ENV: development
       PLATFORM_LOG_LEVEL: debug
+      PLATFORM_LOG_FORMAT: json # the scripts of the harness read the platform's log as JSON (`"msg":"..."`); with PLATFORM_ENV=development the format would otherwise be text (Phase 8 B2)
       PLATFORM_M3_URL: http://m3:8080
       PLATFORM_M3_ADMIN_TOKEN: ${H_M3_ADMIN_KEY:?}
       PLATFORM_ENTITLEMENT_EXPIRE_INTERVAL_SEC: "2"

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # stage-selftest.sh — proves the checks of tests/harness/m1node/m1node.sh go RED, for the reason they name, and stay green on a good input; and that the files of the module-1 node stack agree with
 # each other (the list of tests, the recipe domains, the compose services). No Docker, no Go build, no Ruby needed: the functions are sourced and run against stubs. What it covers:
-#   m1n_mint         makes the CA and the api.ipify.org certificate with openssl (the leaf verifies against the CA for that host name; the CA key is gone afterwards), writes exactly two lines to the env file,
-#                    masks the node token BEFORE it is written, never prints it, writes two resolv.conf files with a nameserver and nothing that turns the node's audit red; refuses a prefix that is not three octets
-#   m1n_secret_leak  green on clean logs; red, naming the CREDENTIAL (never printing its value), when any of the six credentials is in a log of the stack; red when a credential is empty (a scan with nothing to look for)
+#   m1n_mint         makes the CA and the api.ipify.org certificate with openssl (the leaf verifies against the CA for that host name; the CA key is gone afterwards), writes exactly four lines to the env file (the node token, the prefix, module 1's operator key and its SHA-256),
+#                    masks the token and the operator key BEFORE they are written, never prints them or the hash, writes two resolv.conf files with a nameserver and nothing that turns the node's audit red; refuses a prefix that is not three octets
+#   m1n_secret_leak  green on clean logs; red, naming the CREDENTIAL (never printing its value), when any of the seven credentials is in a log of the stack; red when a credential is empty (a scan with nothing to look for)
 #   outage sub-stage m1n_outage_phase, m1n_outage_stop, m1n_outage_start, m1n_outage and m1n_floor run against stubs of docker compose: each failure sentence (a phase that fails or has no PASS line, a stop that did
 #                    not stop, a probe that proves nothing, a start that never becomes healthy or ready, a node that is not green, a promotion that changes no row, a missing phase log, the floor) has a case that
 #                    asserts it, and the order phase 1, stop, phase 2, start, phase 3 is asserted on the output
@@ -42,11 +42,17 @@ mint_run() { # label [prefix]
 if command -v openssl >/dev/null 2>&1; then
   out="$(mint_run good)"; rc=$?
   verdict "m1n_mint: a good mint" 0 "none of the secrets printed" "$out" "$rc"
-  W="$T/w-good"; env="$W/harness.env"; tok="$(sed -n 's/^H_M1_NODE_TOKEN=//p' "$env")"
-  verdict "m1n_mint: exactly two lines in the env file, the token and the prefix" 0 "two" "$([ "$(grep -c '' "$env")" = 2 ] && grep -q '^H_M1_NODE_TOKEN=[0-9a-f]\{48\}$' "$env" && grep -q '^H_FX_PREFIX=100.128.0$' "$env" && echo two || echo "$(grep -c '' "$env") lines")" 0
-  verdict "m1n_mint: the token was masked BEFORE it was written to the env file" 0 "1 before, 0 after" "$(printf '%s before, %s after' "$(grep -c BEFORE_WRITE "$W/mask.log")" "$(grep -c AFTER_WRITE "$W/mask.log" || true)")" 0
+  W="$T/w-good"; env="$W/harness.env"; tok="$(sed -n 's/^H_M1_NODE_TOKEN=//p' "$env")"; opkey="$(sed -n 's/^H_M1_OPERATOR_KEY=//p' "$env")"; ophash="$(sed -n 's/^H_M1_OPERATOR_HASH=//p' "$env")"
+  verdict "m1n_mint: exactly four lines in the env file, the token, the prefix, module 1's operator key and its hash" 0 "four" "$([ "$(grep -c '' "$env")" = 4 ] && grep -q '^H_M1_NODE_TOKEN=[0-9a-f]\{48\}$' "$env" && grep -q '^H_FX_PREFIX=100.128.0$' "$env" && grep -q '^H_M1_OPERATOR_KEY=[0-9a-f]\{64\}$' "$env" && grep -q '^H_M1_OPERATOR_HASH=[0-9a-f]\{64\}$' "$env" && echo four || echo "$(grep -c '' "$env") lines")" 0
+  verdict "m1n_mint: the token and the operator key were each masked BEFORE they were written to the env file" 0 "2 before, 0 after" "$(printf '%s before, %s after' "$(grep -c BEFORE_WRITE "$W/mask.log")" "$(grep -c AFTER_WRITE "$W/mask.log" || true)")" 0
+  # module 1 holds only the SHA-256 of the operator key: the hash in the env file IS the hash of the key in the env file, and the two are not the same string
+  verdict "m1n_mint: the operator hash is the SHA-256 of the operator key, and is not the key" 0 "hash of the key" "$([ -n "$opkey" ] && [ "$ophash" = "$(printf %s "$opkey" | sha256sum | cut -d' ' -f1)" ] && [ "$ophash" != "$opkey" ] && echo "hash of the key" || echo "the hash is not the SHA-256 of the key")" 0
+  # the control: a different key does not have that hash, so the check above is a real one
+  verdict "m1n_mint: another key does not have that hash (the control)" 0 "differs" "$([ "$ophash" != "$(printf %s "${opkey}0" | sha256sum | cut -d' ' -f1)" ] && echo differs || echo same)" 0
   case "$out" in *"$tok"*) leaked=yes;; *) leaked=no;; esac
   verdict "m1n_mint: the output never shows the token" 0 "no" "$leaked" 0
+  case "$out" in *"$opkey"*|*"$ophash"*) leaked=yes;; *) leaked=no;; esac
+  verdict "m1n_mint: the output never shows the operator key or its hash" 0 "no" "$leaked" 0
   verdict "m1n_mint: the CA key does not outlive the signing" 0 "gone" "$([ ! -e "$W/m1fx/ca.key" ] && [ ! -e "$W/m1fx/ca.srl" ] && echo gone || echo "still there")" 0
   c="$W/m1fx"
   verdict "m1n_mint: the leaf verifies against the CA for api.ipify.org" 0 "OK" "$(openssl verify -CAfile "$c/ca.pem" -verify_hostname api.ipify.org "$c/tls/ipify.crt" 2>&1)" 0
@@ -68,7 +74,7 @@ leak_run() { # label  secret-name-or-empty  [empty-credential-name]
   for s in fx verifier-node m1n; do echo "a clean log line of $s" > "$W/svc-$s.txt"; done
   : > "$W/m1n-selfcheck.log"; : > "$W/m1n-list.log"; : > "$W/m1n-run.log"
   ( set -u; WORK="$W"; PLATFORM_DIR=/x; . "$T/env.sh"; . "$HERE/m1node.sh"       # sourced FIRST: m1node.sh starts M1N_NODE_TOKEN empty, like run.sh before m1n_mint
-    M1N_NODE_TOKEN=tokenvalue111; M1_KEY=callerkeyvalue222; M1_PEPPER=peppervalue333; M1_QUEUE_KEY=queuekeyvalue444; M1_APP_PASS=apppassvalue555; PG_PASS=pgpassvalue666
+    M1N_NODE_TOKEN=tokenvalue111; M1N_OPERATOR_KEY=operatorkeyvalue777; M1_KEY=callerkeyvalue222; M1_PEPPER=peppervalue333; M1_QUEUE_KEY=queuekeyvalue444; M1_APP_PASS=apppassvalue555; PG_PASS=pgpassvalue666
     [ -z "${3:-}" ] || eval "$3=''"
     [ -z "${2:-}" ] || { v="$(eval echo "\$$2")"; echo "oops: $v appeared" >> "$W/svc-m1n.txt"; }
     DC() { if [ "$1" = logs ]; then cat "$W/svc-${3}.txt"; else return 1; fi; }
@@ -76,9 +82,9 @@ leak_run() { # label  secret-name-or-empty  [empty-credential-name]
 }
 out="$(leak_run clean)"; rc=$?
 verdict "m1n_secret_leak: clean logs are green" 0 "none present" "$out" "$rc"
-for name in M1N_NODE_TOKEN M1_KEY M1_PEPPER M1_QUEUE_KEY M1_APP_PASS PG_PASS; do
+for name in M1N_NODE_TOKEN M1N_OPERATOR_KEY M1_KEY M1_PEPPER M1_QUEUE_KEY M1_APP_PASS PG_PASS; do
   out="$(leak_run "L$name" "$name")"; rc=$?
-  case "$name" in M1N_NODE_TOKEN) val=tokenvalue111;; M1_KEY) val=callerkeyvalue222;; M1_PEPPER) val=peppervalue333;; M1_QUEUE_KEY) val=queuekeyvalue444;; M1_APP_PASS) val=apppassvalue555;; PG_PASS) val=pgpassvalue666;; esac
+  case "$name" in M1N_NODE_TOKEN) val=tokenvalue111;; M1N_OPERATOR_KEY) val=operatorkeyvalue777;; M1_KEY) val=callerkeyvalue222;; M1_PEPPER) val=peppervalue333;; M1_QUEUE_KEY) val=queuekeyvalue444;; M1_APP_PASS) val=apppassvalue555;; PG_PASS) val=pgpassvalue666;; esac
   verdict "m1n_secret_leak: $name in a log is red and the value is not printed" 1 "the value of $name appears 1 time(s)" "$out" "$rc" "$val"
 done
 out="$(leak_run empty "" M1_PEPPER)"; rc=$?
@@ -101,6 +107,9 @@ for row in $( ( WORK=/x; . "$T/env.sh"; HERE="$HARNESS"; PLATFORM_DIR=/x; . "$HE
 verdict "every domain of the direct-node table is an SMTP domain of fixture.json" 0 "none missing" "$([ -z "$miss" ] && echo "none missing" || echo "missing:$miss")" 0
 verdict "the exposure check names the stack's three services" 0 "fx verifier-node m1n" "$(grep -o 'check-exposure.sh" "\$WORK/ps-m1n.json" fx verifier-node m1n' "$HERE/m1node.sh" | sed 's/.*json" //')" 0
 verdict "the compose file defines exactly the four services the scripts start" 0 "fx m1n m1node-tests verifier-node" "$(awk '/^services:/{s=1;next} s && /^  [a-z0-9-]+:/{gsub(/[ :]/,""); print}' "$HARNESS/docker-compose.m1node.yml" | sort | tr '\n' ' ' | sed 's/ $//')" 0
+verdict "the compose file gives m1n the HASH of the operator key and the tests the KEY, and never the key to m1n" 0 "hash to m1n, key to the tests" "$([ "$(grep -c 'TM_OPERATOR_KEY_HASHES: ${H_M1_OPERATOR_HASH:?}' "$HARNESS/docker-compose.m1node.yml")" = 1 ] && [ "$(grep -c 'HARNESS_M1_OPERATOR_KEY: ${H_M1_OPERATOR_KEY:?}' "$HARNESS/docker-compose.m1node.yml")" = 1 ] && ! grep -E '^[[:space:]]+TM_[A-Z_]*: .*H_M1_OPERATOR_KEY' "$HARNESS/docker-compose.m1node.yml" && echo "hash to m1n, key to the tests" || echo wrong)" 0
+# the control: a compose file that handed the key itself to module 1 would be found by the same pattern
+verdict "a line that gives module 1 the key itself is found (the control)" 0 "found" "$(echo '      TM_OPERATOR_KEY_HASHES: ${H_M1_OPERATOR_KEY:?}' | grep -qE '^[[:space:]]+TM_[A-Z_]*: .*H_M1_OPERATOR_KEY' && echo found || echo missed)" 0
 verdict "the fixture's compose service publishes no port (no ports: key in the file)" 0 "no ports" "$(grep -qE '^[[:space:]]+ports:' "$HARNESS/docker-compose.m1node.yml" && echo "has ports" || echo "no ports")" 0
 if command -v ruby >/dev/null 2>&1; then
   verdict "node-probe.rb is valid Ruby" 0 "Syntax OK" "$(ruby -c "$HERE/node-probe.rb" 2>&1)" 0

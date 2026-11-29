@@ -96,7 +96,7 @@ asked anything and before anything is held. A verify job is unaffected. The same
 
 ## What is logged
 
-The token, the address and the user are never logged. The access log records the path of these routes as `/u/[token]`; a line that must name an item names a 12-character one-way tag of its id. The one
+The token, the address and the user are never logged. The access log records the **route pattern** of these routes (`/u/{token...}`) and never the path, which holds the token; a line that must name an item names a 12-character one-way tag of its id. The one
 informational line is `unsubscribe recorded` with that tag and whether the row was newly written.
 
 ## Not checked, not done

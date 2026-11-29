@@ -18,8 +18,8 @@ const DefaultHealthBudget = 5 * time.Second
 // operator API gives. Error is the closed reason of the first thing that failed, nil when nothing did.
 type ModuleHealth struct {
 	Module string `json:"module"`
-	// Configured is true when the platform has an address for the module (its anonymous probes can run); AdminConfigured when it also has the module's operator token (modules 2 and 3 only:
-	// module 1 has no operator API).
+	// Configured is true when the platform has an address for the module (its anonymous probes can run); AdminConfigured when it also has the module's operator key (PLATFORM_M2_ADMIN_TOKEN,
+	// PLATFORM_M3_ADMIN_TOKEN, and for module 1 PLATFORM_M1_OPERATOR_KEY, its operator API of ADR-0026: the row of module 1 carries no summary of the module's own, which it has no route for).
 	Configured      bool          `json:"configured"`
 	AdminConfigured bool          `json:"admin_configured"`
 	Healthz         Healthz       `json:"healthz"`

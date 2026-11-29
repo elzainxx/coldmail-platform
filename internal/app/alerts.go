@@ -59,7 +59,7 @@ func newAlerts(cfg config.Config, instance string, log *slog.Logger) (*alertsBun
 		Notifier:   hook,
 		Every:      cfg.BreakGlassProbe,
 		AlertAfter: cfg.BreakGlassAlertAfter,
-		Log:        log,
+		Log:        log.With("loop", "breakglass"), // a loop writes a `loop` attribute and never a request id it does not have (Phase 8 B2)
 	})
 	if err != nil {
 		return nil, &config.Error{Problems: []config.Problem{{Name: config.VarBreakGlassProbeSeconds, Reason: err.Error()}}}

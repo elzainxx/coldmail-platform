@@ -64,10 +64,10 @@ func (s *Store) adminMoveIn(ctx context.Context, tx pgx.Tx, op, adminID, jobID s
 	}
 	before, after, err := s.moveIn(ctx, tx, adminMover(adminID), jobID, withMoney, fn)
 	if err != nil {
-		s.log.Info("job move by an administrator refused", "op", op, "job", jobID, "reason", refusalWord(err))
+		s.log.InfoContext(ctx, "job move by an administrator refused", "op", op, "job", jobID, "reason", refusalWord(err))
 		return AdminMoved{}, opErr(op, err)
 	}
-	s.log.Info("job moved by an administrator", "op", op, "job", after.ID, "status", after.Status)
+	s.log.InfoContext(ctx, "job moved by an administrator", "op", op, "job", after.ID, "status", after.Status)
 	return AdminMoved{Job: after, Owner: after.UserID, From: before.Status, To: after.Status}, nil
 }
 

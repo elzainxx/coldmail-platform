@@ -15,12 +15,13 @@ import (
 	"github.com/coldmail-platform/platform/internal/modclient"
 )
 
-// Settings builds an Admin. A module is CONFIGURED when its URL is set; its operator API is usable only when its operator token is set too (module 1 has no operator API, so its token field does
-// not exist).
+// Settings builds an Admin. A module is CONFIGURED when its URL is set; its operator API is usable only when its operator token is set too (module 1's is its own client, M1Ops, behind M1OperatorKey).
 type Settings struct {
 	M1URL, M2URL, M3URL string
 	// M2Token and M3Token are the modules' operator keys (PLATFORM_M2_ADMIN_TOKEN, PLATFORM_M3_ADMIN_TOKEN): a different credential from each module's service token.
 	M2Token, M3Token config.Secret
+	// M1OperatorKey is module 1's operator key (PLATFORM_M1_OPERATOR_KEY; module 1 holds only its SHA-256): the credential of its operator API (M1Ops), not of its callers' API, which takes each user's own key.
+	M1OperatorKey config.Secret
 	// HTTPClient is the transport (copied by modclient, which never follows a redirect); nil gets a fresh one with no proxy.
 	HTTPClient *http.Client
 	// Options are modclient's dials (timeout, retries, backoff); modclient.FromConfig(cfg) builds them.
@@ -40,6 +41,7 @@ const placeholderToken = "anonymous-probe-only"
 // Admin holds the operator clients of the modules. The zero value and a nil *Admin are valid and have no module configured.
 type Admin struct {
 	ops    map[modclient.Module]*Ops
+	m1     *M1Ops // module 1's operator client: nil unless module 1's address AND its operator key are set
 	budget time.Duration
 }
 
@@ -88,21 +90,40 @@ func New(s Settings) (*Admin, error) {
 		}
 		a.ops[m.module] = &Ops{module: m.module, c: c, hasAdmin: hasAdmin, ttl: ttl, now: now, cache: &summaryCache{}}
 	}
+	// module 1's operator API has a client of its own (the probe client above holds the placeholder token and sends no credential): built only when both the address and the key are set
+	if s.M1URL != "" && s.M1OperatorKey.Reveal() != "" {
+		c, err := modclient.New(modclient.M1, s.M1URL, s.M1OperatorKey, s.HTTPClient, s.Options)
+		if err != nil {
+			return nil, errors.New("modops: the m1 address or operator key cannot be used")
+		}
+		a.m1 = &M1Ops{c: c}
+	}
 	return a, nil
 }
 
-// FromConfig builds an Admin from the platform's configuration: module 1's address (anonymous probes only), module 2's address with PLATFORM_M2_ADMIN_TOKEN, module 3's address with
-// PLATFORM_M3_ADMIN_TOKEN, and modclient's dials. hc may be nil.
+// FromConfig builds an Admin from the platform's configuration: module 1's address (anonymous probes, and its operator API with PLATFORM_M1_OPERATOR_KEY), module 2's address with
+// PLATFORM_M2_ADMIN_TOKEN, module 3's address with PLATFORM_M3_ADMIN_TOKEN, and modclient's dials. hc may be nil.
 func FromConfig(cfg config.Config, hc *http.Client) (*Admin, error) {
 	return New(Settings{
 		M1URL: cfg.M1URL, M2URL: cfg.M2URL, M3URL: cfg.M3URL,
-		M2Token: cfg.M2AdminToken, M3Token: cfg.M3AdminToken,
+		M2Token: cfg.M2AdminToken, M3Token: cfg.M3AdminToken, M1OperatorKey: cfg.M1OperatorKey,
 		HTTPClient: hc, Options: modclient.FromConfig(cfg),
 	})
 }
 
-// Ops returns the operator client of module 2 or module 3. ReasonUnconfigured when the platform has no address or no operator token for it; ReasonNotFound for any other module name (module 1 has
-// no operator API).
+// M1 returns the operator client of module 1 (its operator API, ADR-0026). ReasonUnconfigured when the platform has no address or no operator key (PLATFORM_M1_OPERATOR_KEY) for it.
+func (a *Admin) M1() (*M1Ops, error) {
+	if a == nil || a.m1 == nil {
+		return nil, newError(modclient.M1, ReasonUnconfigured)
+	}
+	return a.m1, nil
+}
+
+// M1Configured reports whether module 1's operator API is usable here (an address and an operator key): the one fact about it a log line may carry.
+func (a *Admin) M1Configured() bool { return a != nil && a.m1 != nil }
+
+// Ops returns the operator client of module 2 or module 3. ReasonUnconfigured when the platform has no address or no operator token for it; ReasonNotFound for any other module name (module 1's
+// operator client is M1: it is not the same shape).
 func (a *Admin) Ops(m modclient.Module) (*Ops, error) {
 	if m != modclient.M2 && m != modclient.M3 {
 		return nil, newError(m, ReasonNotFound)
@@ -139,6 +160,11 @@ func (a *Admin) Health(ctx context.Context) []ModuleHealth {
 		wg.Go(func() { out[i] = o.Health(ctx, budget) })
 	}
 	wg.Wait()
+	// module 1's operator API has no health summary of its own (its anonymous /healthz and /readyz are the row), but the console must be told whether the platform holds the key for it: the operator routes of
+	// module 1 answer 503 module_unconfigured without it
+	if a != nil && a.m1 != nil {
+		out[0].AdminConfigured = true
+	}
 	return out
 }
 
@@ -149,5 +175,8 @@ func (a *Admin) Close() {
 	}
 	for _, o := range a.ops {
 		o.c.CloseIdleConnections()
+	}
+	if a.m1 != nil {
+		a.m1.c.CloseIdleConnections()
 	}
 }

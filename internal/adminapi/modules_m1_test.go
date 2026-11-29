@@ -82,7 +82,7 @@ func m1DecodeObj(t *testing.T, rec *httptest.ResponseRecorder) map[string]json.R
 func TestM1Nodes_AnswersTheNodesTheQuarantineListAndWhatTheScreenCannotDo(t *testing.T) {
 	src := &fakeM1Nodes{nodes: m1Fleet()}
 	r := newM1Rig(t, src)
-	rec := r.do(http.MethodGet, "/v1/admin/modules/m1/nodes", m1Tok(r))
+	rec := r.do(http.MethodGet, "/v1/admin/modules/m1/nodes?source=database", m1Tok(r))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
@@ -119,7 +119,7 @@ func TestM1Nodes_AnswersTheNodesTheQuarantineListAndWhatTheScreenCannotDo(t *tes
 	// the control: nothing quarantined is an empty list
 	src2 := &fakeM1Nodes{nodes: m1Fleet()[:1]}
 	r2 := newM1Rig(t, src2)
-	got := m1DecodeObj(t, r2.do(http.MethodGet, "/v1/admin/modules/m1/nodes", m1Tok(r2)))
+	got := m1DecodeObj(t, r2.do(http.MethodGet, "/v1/admin/modules/m1/nodes?source=database", m1Tok(r2)))
 	if string(got["quarantined"]) != "[]" {
 		t.Fatalf("control: an all-active fleet has quarantined = %s, want []", got["quarantined"])
 	}
@@ -130,7 +130,7 @@ func TestM1Nodes_AnswersTheNodesTheQuarantineListAndWhatTheScreenCannotDo(t *tes
 func TestM1Nodes_NoNodeIsAnEmptyListNotNull(t *testing.T) {
 	for name, nodes := range map[string][]admin.M1Node{"an empty list": {}, "nil": nil} {
 		r := newM1Rig(t, &fakeM1Nodes{nodes: nodes})
-		rec := r.do(http.MethodGet, "/v1/admin/modules/m1/nodes", m1Tok(r))
+		rec := r.do(http.MethodGet, "/v1/admin/modules/m1/nodes?source=database", m1Tok(r))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s: status %d", name, rec.Code)
 		}
@@ -144,7 +144,7 @@ func TestM1Nodes_NoNodeIsAnEmptyListNotNull(t *testing.T) {
 // type has no member for them (the audit's checks are a closed set of words) and the test looks at the bytes. The paired control hands the same check a body that does carry one, which must be flagged.
 func TestM1Nodes_TheAnswerHoldsNoAddressTokenOrAuditText(t *testing.T) {
 	r := newM1Rig(t, &fakeM1Nodes{nodes: m1Fleet()})
-	body := strings.ToLower(r.do(http.MethodGet, "/v1/admin/modules/m1/nodes", m1Tok(r)).Body.String())
+	body := strings.ToLower(r.do(http.MethodGet, "/v1/admin/modules/m1/nodes?source=database", m1Tok(r)).Body.String())
 	bad := []string{"base_url", "baseurl", "http://", "https://", "token", "secret", "password", "credential", "authorization", "current_host_ip", "warnings", "bearer"}
 	for _, w := range bad {
 		if strings.Contains(body, w) {
@@ -178,7 +178,7 @@ func TestM1Nodes_TheInstallStepNotRunIsModuleUnconfiguredAndARealFaultIsASilent5
 		{"the admin was disabled a moment ago", admin.ErrNotAdmin, 403, "forbidden"},
 	} {
 		r := newM1Rig(t, &fakeM1Nodes{err: c.err})
-		rec := r.do(http.MethodGet, "/v1/admin/modules/m1/nodes", m1Tok(r))
+		rec := r.do(http.MethodGet, "/v1/admin/modules/m1/nodes?source=database", m1Tok(r))
 		if rec.Code != c.status || code(t, rec) != c.code {
 			t.Errorf("%s: %d %q, want %d %q (%s)", c.name, rec.Code, code(t, rec), c.status, c.code, rec.Body.String())
 		}
@@ -192,75 +192,91 @@ func TestM1Nodes_TheInstallStepNotRunIsModuleUnconfiguredAndARealFaultIsASilent5
 			Details map[string]any `json:"details"`
 		} `json:"error"`
 	}
-	_ = json.Unmarshal(r.do(http.MethodGet, "/v1/admin/modules/m1/nodes", m1Tok(r)).Body.Bytes(), &env)
+	_ = json.Unmarshal(r.do(http.MethodGet, "/v1/admin/modules/m1/nodes?source=database", m1Tok(r)).Body.Bytes(), &env)
 	if env.Error.Details["module"] != "m1" || len(env.Error.Details) != 1 {
 		t.Fatalf("details = %v, want exactly module = m1", env.Error.Details)
 	}
 }
 
-// TestM1_OnlyGETExistsAndACallerTheMiddlewareRefusesNeverReachesTheStore: module 1 has no operator API, so the console's module 1 routes are two GETs and nothing else: every other verb is a 405 and the store is
-// not asked; a plain user, an administrator on aal1 and a request with no token are refused before the store; and the routes are in the table. The paired control is the administrator at aal2, who reaches it.
-func TestM1_OnlyGETExistsAndACallerTheMiddlewareRefusesNeverReachesTheStore(t *testing.T) {
+// TestM1LegacyView_StillAnswersAndNeedsNoOperatorKey: the Phase 7 database view is superseded by module 1's operator API (the same route without `?source=database`), and it still answers, additively: on a
+// platform with NO operator key (nothing of module 1 is configured here) the administrator at aal2 gets the legacy shape (`nodes`, `quarantined`, `editable: false`, the note that says it is the database view)
+// from the store, and the same route without the parameter says `module_unconfigured`. The paired control is a source value the route does not know, which is a refusal, and a verb that is not GET, which is a 405.
+func TestM1LegacyView_StillAnswersAndNeedsNoOperatorKey(t *testing.T) {
+	src := &fakeM1Nodes{nodes: m1Fleet()}
+	r := newM1Rig(t, src) // no Modules: no module is configured
+	rec := r.do(http.MethodGet, "/v1/admin/modules/m1/nodes?source=database", m1Tok(r))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the legacy view with no operator key: %d %s", rec.Code, rec.Body.String())
+	}
+	got := m1DecodeObj(t, rec)
+	for _, k := range []string{"nodes", "quarantined", "editable", "note"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("the legacy answer lacks %q: %s", k, rec.Body.String())
+		}
+	}
+	if string(got["editable"]) != "false" || !strings.Contains(string(got["note"]), "database view") {
+		t.Errorf("the legacy answer says editable %s, note %s", got["editable"], got["note"])
+	}
+	if src.calls != 1 {
+		t.Fatalf("the store was asked %d time(s), want once", src.calls)
+	}
+	// the same route without the parameter is the operator API: with no key it is unconfigured, and the store is not asked
+	rec = r.do(http.MethodGet, "/v1/admin/modules/m1/nodes", m1Tok(r))
+	if rec.Code != http.StatusServiceUnavailable || code(t, rec) != "module_unconfigured" || src.calls != 1 {
+		t.Fatalf("the operator list with no key: %d %q (store asked %d times), want 503 module_unconfigured and the store untouched", rec.Code, code(t, rec), src.calls)
+	}
+	// the control
+	if rec := r.do(http.MethodGet, "/v1/admin/modules/m1/nodes?source=elsewhere", m1Tok(r)); rec.Code != http.StatusBadRequest || code(t, rec) != "validation_failed" {
+		t.Errorf("control: an unknown source: %d %q, want 400 validation_failed", rec.Code, code(t, rec))
+	}
+	if rec := r.do(http.MethodDelete, "/v1/admin/modules/m1/nodes?source=database", m1Tok(r)); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("control: DELETE on the node list = %d, want 405", rec.Code)
+	}
+}
+
+// TestM1Nodes_ACallerTheMiddlewareRefusesNeverReachesTheStoreOrTheModule: a plain user, an administrator on aal1 and a request with no token are refused before the store (the legacy view) and before any module call, on
+// every route of module 1; the administrator at aal2 is the paired control and reaches the store. The route table lists every row of the group.
+func TestM1Nodes_ACallerTheMiddlewareRefusesNeverReachesTheStoreOrTheModule(t *testing.T) {
 	src := &fakeM1Nodes{nodes: m1Fleet()}
 	r := newM1Rig(t, src)
-	for _, p := range []string{"/v1/admin/modules/m1/nodes", "/v1/admin/modules/m1/config"} {
-		for _, verb := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-			if rec := r.do(verb, p, m1Tok(r)); rec.Code != http.StatusMethodNotAllowed {
-				t.Errorf("%s %s = %d, want 405: module 1 has no write route", verb, p, rec.Code)
-			}
+	var mine []route
+	for _, rt := range allRoutes() {
+		if strings.HasPrefix(rt.pattern, "/v1/admin/modules/m1/") {
+			mine = append(mine, rt)
 		}
+	}
+	if len(mine) != len(modulesM1Routes) || len(mine) < 8 {
+		t.Fatalf("found %d module 1 routes in the table, want the %d of modulesM1Routes (and at least 8)", len(mine), len(modulesM1Routes))
+	}
+	for _, rt := range mine {
+		p := concretePath(rt.pattern)
 		for name, bearer := range map[string]string{
 			"no token":           "",
 			"a plain user, aal2": r.m.Mint(r.m.Good(plainLogin).With("aal", "aal2")),
 			"an admin on aal1":   r.m.Mint(r.m.Good(adminLogin).With("aal", "aal1")),
 		} {
-			if rec := r.do(http.MethodGet, p, bearer); rec.Code != 401 && rec.Code != 403 {
-				t.Errorf("GET %s as %s = %d, want a refusal", p, name, rec.Code)
+			if rec := r.do(rt.method, p+"?source=database", bearer); rec.Code != 401 && rec.Code != 403 {
+				t.Errorf("%s %s as %s = %d, want a refusal", rt.method, rt.pattern, name, rec.Code)
 			}
 		}
 	}
 	if src.calls != 0 {
 		t.Fatalf("the store was asked %d time(s) by requests that must never reach it", src.calls)
 	}
-	for _, p := range []string{"/v1/admin/modules/m1/nodes", "/v1/admin/modules/m1/config"} {
-		if rec := r.do(http.MethodGet, p, m1Tok(r)); rec.Code != http.StatusOK {
-			t.Fatalf("control: GET %s as the administrator at aal2 = %d", p, rec.Code)
-		}
-	}
-	if src.calls != 1 {
-		t.Fatalf("control: the store was asked %d time(s), want 1 (the nodes route; the config route needs no store)", src.calls)
+	if rec := r.do(http.MethodGet, "/v1/admin/modules/m1/nodes?source=database", m1Tok(r)); rec.Code != http.StatusOK || src.calls != 1 {
+		t.Fatalf("control: GET as the administrator at aal2 = %d, store asked %d time(s), want 200 and once", rec.Code, src.calls)
 	}
 	have := map[string]bool{}
 	for _, route := range Routes() {
 		have[route] = true
-		if strings.Contains(route, "/modules/m1/") && !strings.HasPrefix(route, "GET ") {
-			t.Errorf("route %q: module 1 has no operator API, so its routes are GET only", route)
-		}
 	}
-	for _, want := range []string{"GET /v1/admin/modules/m1/nodes", "GET /v1/admin/modules/m1/config"} {
+	for _, want := range []string{
+		"GET /v1/admin/modules/m1/nodes", "GET /v1/admin/modules/m1/nodes/{id}", "POST /v1/admin/modules/m1/nodes/{id}/{verb}", "PUT /v1/admin/modules/m1/nodes/{id}/warmup-cap",
+		"GET /v1/admin/modules/m1/config", "PUT /v1/admin/modules/m1/config/{key}", "POST /v1/admin/modules/m1/config/{key}/clear", "GET /v1/admin/modules/m1/audit",
+	} {
 		if !have[want] {
 			t.Errorf("route %q is not in the route table", want)
 		}
-	}
-}
-
-// TestM1Config_IsAnEmptyHonestListAndNeedsNoStore: GET /v1/admin/modules/m1/config answers `items: []`, `editable: false` and the note, whatever the store would say (a store that always fails is never asked), and
-// still only for an administrator at aal2. The paired control is the node route over the same failing store, which does fail.
-func TestM1Config_IsAnEmptyHonestListAndNeedsNoStore(t *testing.T) {
-	src := &fakeM1Nodes{err: errors.New("the store must not be asked for the dial list")}
-	r := newM1Rig(t, src)
-	rec := r.do(http.MethodGet, "/v1/admin/modules/m1/config", m1Tok(r))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
-	}
-	if want := `{"items":[],"editable":false,"note":"` + modops.M1ConfigNote + `"}`; strings.TrimSpace(rec.Body.String()) != want {
-		t.Fatalf("body %s, want %s", rec.Body.String(), want)
-	}
-	if src.calls != 0 {
-		t.Fatalf("the dial list asked the store %d time(s)", src.calls)
-	}
-	if rec := r.do(http.MethodGet, "/v1/admin/modules/m1/nodes", m1Tok(r)); rec.Code != http.StatusInternalServerError {
-		t.Fatalf("control: the node route over the failing store = %d, want 500", rec.Code)
 	}
 }
 

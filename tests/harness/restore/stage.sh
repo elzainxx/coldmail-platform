@@ -278,7 +278,7 @@ restore_fresh() {
   local d f n missing linked
   # the offsite copy is fetched and the keys come back FIRST: the bundle, the private key and a new directory (every `docker compose` call needs the key variables to exist)
   cp "$RS/offsite/$RS_SET".dump.age "$RS/offsite/$RS_SET".manifest.json "$RS/offsite/$RS_SET".sha256 "$RS/restore-in/" || die "R5: cannot fetch the set from the offsite copy"
-  bash "$PLATFORM_DIR/deploy/backup/import-keys.sh" --bundle "$RS/offsite/keys.age" --to "$RS/secrets-b" --identity "$RS/offline/age.key" > "$WORK/restore-import-keys.log" 2>&1 || { cat "$WORK/restore-import-keys.log"; die "R5: import-keys.sh failed"; }
+  AGE="$RS/bin/age" bash "$PLATFORM_DIR/deploy/backup/import-keys.sh" --bundle "$RS/offsite/keys.age" --to "$RS/secrets-b" --identity "$RS/offline/age.key" > "$WORK/restore-import-keys.log" 2>&1 || { cat "$WORK/restore-import-keys.log"; die "R5: import-keys.sh failed"; }
   sed 's/^/     | /' "$WORK/restore-import-keys.log" | head -14
   [ "$(ls -A "$RS/secrets-b" | wc -l | tr -d ' ')" = "${#RS_KEYS[@]}" ] || die "R5: secrets-b holds $(ls -A "$RS/secrets-b" | wc -l | tr -d ' ') files, want ${#RS_KEYS[@]}"
   rs_give "$RS/secrets-b/m2.master-key" "$(rs_uid_of "$M2")"; rs_give "$RS/secrets-b/m3.master-key" "$(rs_uid_of "$M3")"

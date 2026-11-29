@@ -134,6 +134,9 @@ func TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFac
 		{"a plain user at aal2", aal2(plainLogin), 403, "forbidden"},
 		{"a disabled administrator at aal2", aal2(disabledUser), 403, "forbidden"},
 		{"an administrator at aal1", aal1(adminLogin), 403, "mfa_required"},
+		// the assurance wall stands on its own: a session the platform DOES hold (live row) does not let an aal1 token or one with no aal claim through (Phase 8: the session check alone would otherwise refuse these two cases, and removing the assurance check would go unseen)
+		{"an administrator at aal1 whose session is live", r.m.Mint(r.m.Good(adminLogin).With("aal", "aal1", "session_id", liveSession)), 403, "mfa_required"},
+		{"an administrator with no aal claim whose session is live", r.m.Mint(r.m.Good(adminLogin).With("session_id", liveSession)), 403, "mfa_required"},
 		{"an administrator whose token has no aal claim", noAAL(adminLogin), 403, "mfa_required"},
 		{"an administrator at aal2 whose session the platform never saw (another session id)", r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2", "session_id", "5e55e550-0000-4000-8000-0000000000ff")), 403, "mfa_required"},
 		{"an administrator at aal2 whose token has no session_id claim", r.m.Mint(r.m.Good(adminLogin).With("aal", "aal2")), 403, "mfa_required"},

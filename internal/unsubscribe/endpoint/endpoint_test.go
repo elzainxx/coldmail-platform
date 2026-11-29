@@ -598,8 +598,12 @@ func TestLogs_NeverHoldTheTokenTheAddressTheUserOrTheItem(t *testing.T) {
 				t.Errorf("%s: the log holds %s:\n%s", name, what, logs)
 			}
 		}
-		if !strings.Contains(logs, `"/u/[token]"`) && name == "the mixed run" {
-			t.Errorf("%s: the access log does not name the path as /u/[token]:\n%s", name, logs)
+		// the access log names the ROUTE PATTERN (Phase 8 B2), never the path: the token is not in the pattern
+		if !strings.Contains(logs, `"route":"`+Pattern+`"`) && name == "the mixed run" {
+			t.Errorf("%s: the access log does not name the route %s:\n%s", name, Pattern, logs)
+		}
+		if strings.Contains(logs, `"path"`) {
+			t.Errorf("%s: the access log has a path attribute:\n%s", name, logs)
 		}
 	}
 	if !regexp.MustCompile(`"item":"[0-9a-f]{12}"`).MatchString(s.logs.String()) {

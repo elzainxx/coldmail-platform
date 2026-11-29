@@ -105,6 +105,8 @@ services:
       TM_NODE_ENABLED: "true"
       TM_NODE_PUBLIC_EGRESS_IP: "${H_FX_PREFIX:?}.3"
       TM_NODE_TOKENS: harness-node-1=${H_M1_NODE_TOKEN:?}
+      # module 1's OPERATOR API (ADR-0026, Phase 8 A5): mounted only because this variable names the SHA-256 of an operator key; the key itself is the harness's per-run H_M1_OPERATOR_KEY (m1n_mint), which only the tests hold
+      TM_OPERATOR_KEY_HASHES: ${H_M1_OPERATOR_HASH:?}
       # the dials of the harness profile (tests/harness/m1node/FIRST-RUN.md says why each): no warm-up cap; ONE audit at boot and no loop (a later fetch error after a first audit would
       # quarantine the node); an audit that does not go stale during the run; a client deadline above the node's own session timeouts; a transient settles at its first attempt; a capacity
       # wait ends in 90 s; the cache is on
@@ -150,6 +152,7 @@ services:
     environment:
       HARNESS_M1_URL: http://m1n:8080
       HARNESS_M1_KEY: ${H_M1_CALLER_KEY:?}
+      HARNESS_M1_OPERATOR_KEY: ${H_M1_OPERATOR_KEY:?}   # the key of module 1's operator API that the platform side of the console tests holds (PLATFORM_M1_OPERATOR_KEY): minted per run by m1n_mint, masked; module 1 holds only its SHA-256 (m1n)
       HARNESS_M1NODE_FX_URL: http://fx:8025
       CONTRACT_RECORD: ${H_CONTRACT_RECORD:-}      # "1" only in a dispatch with contract_record: see docker-compose.yml
       HARNESS_M1NODE_NODE_ID: harness-node-1

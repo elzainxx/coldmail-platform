@@ -1,6 +1,6 @@
 --- a/internal/adminapi/auth.go
 +++ b/internal/adminapi/auth.go
-@@ -103,11 +103,6 @@
+@@ -108,11 +108,6 @@
  			a.fail(w, r, err)
  			return
  		}
@@ -9,6 +9,6 @@
 -			httpapi.WriteError(w, r, http.StatusForbidden, codeMFARequired, messages[codeMFARequired])
 -			return
 -		}
- 		p := principal{AdminID: adm.ID, DisplayName: adm.DisplayName, AuthUserID: t.AuthUserID, Claims: claims}
- 		next(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)), p)
- 	})
+ 		if !sessionLive {
+ 			a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNoSession, "method", r.Method, "path", r.URL.Path)
+ 			httpapi.WriteError(w, r, http.StatusForbidden, codeMFARequired, messages[codeMFARequired])
