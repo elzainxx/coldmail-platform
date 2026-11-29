@@ -684,7 +684,7 @@ load_result_table() {
   echo "  (3) TWENTY USERS at once beside those two (ten verification jobs of $LOAD_VERIFY_ROWS rows, ten send jobs of $LOAD_SEND_SMALL_ROWS recipients)"
   for l in $(load_small_labels); do
     fl="$(grep -m1 "^{\"fact\":\"load_fair\",\"label\":\"$l\"" "$WORK/load/report.out" || true)"
-    echo "      $l: took $(load_fv "$fl" took_s) s from its confirm to its end; the bound derived from this run is $(load_fv "$fl" bound_s) s (backlog $(load_fv "$fl" backlog_rows) rows at $(load_fv "$fl" module_rate_per_s) rows/s, twice that, plus $LOAD_FAIR_SLACK_S s)"
+    echo "      $l: took $(load_fv "$fl" took_s) s from its confirm to its end; the bound derived from this run is $(load_fv "$fl" bound_s) s (all the module's $(load_fv "$fl" backlog_rows) rows confirmed with it at $(load_fv "$fl" module_rate_per_s) rows/s, plus $(load_fv "$fl" lead_s) s before the module's first result, plus $LOAD_FAIR_SLACK_S s)"
   done
   echo "      no user's result is another's; no stale event; the leader lock is held by e2e-platform; the aggregates: $(grep '^{"fact":"load_aggregate"' "$WORK/load/report.out" | sed 's/^{"fact":"load_aggregate",//; s/}$//' | tr '\n' ';')"
   echo "  (4) CANCEL of a second job of $LOAD_CANCEL_ROWS lines while the others run"
@@ -777,8 +777,8 @@ load_not_checked() {
     kill of a service during the load and a restore under load are other scopes' (jobs, sendjobs, restore).
   - the cancelled job is cancelled when module 1 holds it, which behind 100,000 other rows means it has settled few or no rows of its own: the cancel's books are judged (every row one result, no charge for a row module 1 did not settle), but the money half of
     the cancel of a job that had settled a great many rows is the jobs scope's J8 proof.
-  - the fairness bound is DERIVED from the run (twice the work ahead of a job at the module's measured rate, plus a slack): it proves no small job was starved relative to the work in front of it, not that the engine is fair by any other definition; module 1's
-    queue is one drainer taking the oldest first, so a small job behind a big one waits for it, and that is what the bound allows for.
+  - the fairness bound is DERIVED from the run (the time the module needs for all the work confirmed with a job at its measured rate, plus the time before the module's first result, plus a slack): it proves no small job outlived the whole drain of its
+    module, not that a small job overtakes a big one: module 1 claims by domain across every job and module 2 gets its rows one call each, so a small job ends with the big one it shares the module with (Docs/load-test.md, "The bounds").
 EOF
   echo "NOT CHECKED: any other machine, the rate limits ON, a real DNS or SMTP probe, a real mailbox provider, a warm cache or a real network for the page loads, more than one job per user, hours of load, a kill during the load"
 }

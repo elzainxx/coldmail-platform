@@ -4,14 +4,14 @@ Source visible for transparency only; all rights reserved (see LICENSE and NOTIC
 
 The **coldmail platform**: the product shell that users and the admin touch, plus the cross-module record that the three modules were built against.
 It is the first real caller of the module contract. Operating rules: [`CLAUDE.md`](CLAUDE.md). Roadmap and locked decisions: [`Docs/coldmail-platform-build-plan.md`](Docs/coldmail-platform-build-plan.md).
-Phase 0 (groundwork) is specified in [`Docs/phase-0-spec.md`](Docs/phase-0-spec.md).
+**Status: the build is complete** (Phase 8, the last, is [`Docs/phase-8-spec.md`](Docs/phase-8-spec.md); every phase has its spec and its runs in `Docs/`). What is left is the owner's real-world actions (the parent repository's `OWNER-ACTIONS.md`) and the work decided against for now ([`Docs/future-work.md`](Docs/future-work.md)).
 Running it: [`Docs/runbook.md`](Docs/runbook.md), [`Docs/go-live-checklist.md`](Docs/go-live-checklist.md), [`Docs/onboarding-runbook.md`](Docs/onboarding-runbook.md); the draft customer wordings: [`Docs/terms-disclosures-draft.md`](Docs/terms-disclosures-draft.md).
 
-**Code** (Phase 0 ships skeletons only — no screens, no business tables): a Go service at the repository root (`cmd/`, `internal/`), a React + TypeScript + Tailwind app in `web/`,
+**Code**: a Go service at the repository root (`cmd/`, `internal/`), a React + TypeScript + Tailwind app in `web/`,
 migrations in `db/migrations/`, and a real-infrastructure harness in `tests/harness/` that builds the three modules from the commits pinned in `tools/modules.lock` and runs them as
 real services beside the platform and one real Postgres.
 
-**CI** (`.github/workflows/`, all on a GitHub runner — the only admissible evidence): `go`, `web`, `gates`, `harness`, `gitleaks` (full-history secret scan) and `platform-check`
+**CI** (`.github/workflows/`, all on a GitHub runner — the only admissible evidence): `go`, `web`, `gates`, `harness`, `db-tests`, `supabase`, `gitleaks` (full-history secret scan), `platform-check`, and since Phase 8 `security` (govulncheck, npm audit, an image scan), `deploy` (the production bundle brought up from nothing and smoke-tested) and `install` (a clean install reproduced from the documents), with `fault-proofs` on dispatch
 (`tools/platform-check.sh`: every JSON file parses, every internal link resolves, every cross-repo citation resolves, every cited commit SHA exists). The last needs the three
 module repositories, which `tools/fetch-modules.sh` clones over SSH with one **read-only deploy key per module repository** when the key is supplied (secrets `DEPLOY_KEY_COLDMAIL_VERIFY`,
 `DEPLOY_KEY_COLDMAIL_SEND_MANAGED`, `DEPLOY_KEY_COLDMAIL_SEND_BYO` on this repository) and **anonymously over https** when a key's variable is empty (the module repositories are public, so

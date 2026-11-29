@@ -524,18 +524,18 @@ A `PLATFORM_DATABASE_URL` that does not say `pool_max_conns` gets that (never fe
 
 **The lease of a send, and the duplicates a long queue makes.** Module 2 and module 3 give every pushed job a lease (`job_max_processing_time_sec`, 120 seconds by default, counted from the push). A job that has not reported by then is taken back and sent again, and if the first send was only slow, the recipient gets the message twice (the modules document this window). A worker's queue counts against the lease, so the lease has to be longer than the longest a job waits: twelve workers that send a message a second drain about 1,400 pushed jobs in the 120 seconds. If a sender is saturated (the load run, with eleven users and 68,000 rows being handed over, sent 32 of 10,000 messages twice at the default), either send less at once, add workers, or raise the lease (it must stay above `smtp_operation_timeout_sec`, which is 30; the module's operator API sets it, and module 2's runbook shows the call). Watch for it: rows of module 2's `job_events` whose actor is `reclaim_loop` (a job moved from `assigned` or `sending` back to `queued`) are the sign.
 
-**Measured on the runner (Phase 8 load test).** To be filled by the lead from the `load` scope's recorded numbers; empty cells mean not yet measured. The runner is a shared machine of a different size from your VPS: use these as relative numbers, not promises.
+**Measured on the runner (Phase 8 load test).** The scope is `harness.yml -f scope=load` and the record is [`load-test.md`](load-test.md) ("Results"): [run 46279440458](https://github.com/elzainxx/coldmail-platform/actions/runs/46279440458), a GitHub-hosted runner of 4 vCPU and 16 GiB running the whole stack, rate limits off, module 1 on a fixture DNS, module 2 to a sink with its pacing dials at zero. The runner is a shared machine of a different size from your VPS: use these as relative numbers, not promises.
 
 | What | Size of the test | Measured | Where the evidence is |
 |---|---|---|---|
-| Module 1 job: submit to the last result recorded | | | |
-| Module 1 job: a cancel until `cancelled` | 100,000 rows | | |
-| Module 2 job: settlement, item by item, equal to the module's report | | | |
-| Module 3 job: settlement, item by item, equal to the module's report | | | |
-| Job creation (a list of the largest allowed size) | | | |
-| Results page and CSV download of the largest job | | | |
-| The platform process: peak memory under load | | | |
-| The database: size and growth per 100,000 job rows | | | |
+| Module 1 job: confirmation to the last result recorded | 99,960 rows, with 20 other jobs and a 10,000-recipient send running | 306 s until module 1 holds the list (the hand-over), then 572 s to the end: 175 results a second; the job ends 12.5 s after the last result | load run 46279440458 |
+| Module 1 job: a cancel until `cancelled` | 100,000 rows | 43.7 s on a quiet system, 35.6 s with the whole load running (target 60 s, `PLATFORM_CANCEL_TARGET_SECONDS`) | jobs run 46263048126 (J8), load run 46279440458 |
+| Module 2 job: settlement, item by item, equal to the module's report | 9,960 recipients | the sink holds 9,960 messages to 9,960 addresses, the platform recorded 9,960 sent, module 2 says 9,960 sent; 12 messages a second under load, 45 on an idle sender | load run 46279440458 |
+| Module 3 job: settlement, item by item, equal to the module's report | the small jobs of the `sendjobs-m3` scope (12 and 24 lines, with kills) | exact at the sink every time; module 3 is not in the load scope (it is up and unused there), so its rate at size is not measured: the first customers' use of it is small, and the lease note above applies to it as to module 2 | sendjobs-m3 run 46263103616 |
+| Job creation | a list of 100,000 lines | 12.3 s to create, 0.4 s to confirm | load run 46279440458 |
+| Results page and CSV download of the largest job | 100 pages of 1,000 | the job's detail page with its results table loads in 826 ms at the 95th percentile with twenty users; the CSV is streamed a page at a time and was not timed here | load run 46279440458 |
+| The platform process: peak memory under load | not measured by the scope | read it on your host in the first week (`docker stats`); the container limit is 768 MB | the operator's |
+| The database: size and growth per 100,000 job rows | not measured by the scope | read it on your host after the first big job (`\dt+ platform.*`); results, charges and events are the rows that grow | the operator's |
 
 ## 13. What this runbook does not cover
 
