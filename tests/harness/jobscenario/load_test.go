@@ -59,9 +59,9 @@ func TestLoadFairness_BoundFromTheRun(t *testing.T) {
 	if p := loadFairControlIsDetected(); len(p) != 0 {
 		t.Fatalf("the fairness check's own control failed: %s", strings.Join(p, "; "))
 	}
-	// the bound is twice the time the work ahead takes at the measured rate, plus the slack
-	if got := loadFairBound(1000, 100, 60); got != 80 {
-		t.Errorf("the bound of 1000 rows at 100 rows/s with a slack of 60 s is %.1f, want 80", got)
+	// the bound is the time the whole module backlog takes at the measured rate, plus the slack
+	if got := loadFairBound(1000, 100, 60); got != 70 {
+		t.Errorf("the bound of 1000 rows at 100 rows/s with a slack of 60 s is %.1f, want 70", got)
 	}
 	if got := loadFairBound(1000, 0, 60); got != 60 {
 		t.Errorf("with no rate the bound is %.1f, want the slack alone (60): a missing rate is judged separately", got)

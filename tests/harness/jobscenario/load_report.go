@@ -146,25 +146,16 @@ func cmdLoadReport(args []string) error {
 		if !loadSmall.MatchString(f.Label) || f.Confirmed == nil || f.Finished == nil {
 			continue
 		}
-		var backlog int
-		switch f.Module {
-		case "m1":
-			// the module drains one queue, oldest first: what was ahead of this job when it was confirmed is the results of the module's jobs confirmed no later than it that were recorded after that moment,
-			// this job's own among them (a result the platform recorded for a row a cancel swept is no work ahead of anyone)
-			var n int64
-			if err := d.c.QueryRow(ctx, `SELECT count(*) FROM platform.job_results r JOIN platform.jobs j ON j.id = r.job_id
-				WHERE j.id::text = ANY($1::text[]) AND j.module_id = 'm1' AND j.confirmed_at <= $2 AND r.origin = 'module' AND r.module_state <> 'cancelled' AND r.created_at > $2`, ids, *f.Confirmed).Scan(&n); err != nil {
-				return d.scrub(err)
-			}
-			backlog = int(n)
-		default:
-			// the module's dispatcher visits every user with work at every tick, so the users who are active share its workers: this job waits for its own rows, as many times over as there are active users
-			var n int64
-			if err := d.c.QueryRow(ctx, `SELECT count(*) FROM platform.jobs j WHERE j.id::text = ANY($1::text[]) AND j.module_id = $3 AND j.confirmed_at <= $2 AND (j.finished_at IS NULL OR j.finished_at > $2)`, ids, *f.Confirmed, f.Module).Scan(&n); err != nil {
-				return d.scrub(err)
-			}
-			backlog = int(f.Pending) * int(n)
+		// THE BACKLOG IS THE MODULE'S WHOLE WORK, not the work "ahead" of the job: the first runs refuted the queue the earlier bound assumed. Module 1 drains by domain across every job (its claim orders by
+		// domain, to spread a mail server's load), so a small job ends with the big one it shares the module with; module 2 receives its rows through one call per row at a rate of its own, so the platform's hand-over
+		// is part of every send job's time. A job is starved when it outlives the time the module needs for everything confirmed with it, at the rate the module measured: the results of ALL the module's jobs of the
+		// run recorded after this job was confirmed (a result a cancel swept is no work).
+		var n int64
+		if err := d.c.QueryRow(ctx, `SELECT count(*) FROM platform.job_results r JOIN platform.jobs j ON j.id = r.job_id
+			WHERE j.id::text = ANY($1::text[]) AND j.module_id = $3 AND r.origin = 'module' AND r.module_state <> 'cancelled' AND r.created_at > $2`, ids, *f.Confirmed, f.Module).Scan(&n); err != nil {
+			return d.scrub(err)
 		}
+		backlog := int(n)
 		r := loadFairRow{Label: f.Label, Backlog: backlog, Rate: rate[f.Module], Observed: secs(f.Confirmed, f.Finished)}
 		r.Bound = loadFairBound(backlog, r.Rate, float64(slack))
 		fair = append(fair, r)

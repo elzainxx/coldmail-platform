@@ -114,13 +114,15 @@ func loadSinkCorruptionIsDetected() []string {
 	return out
 }
 
-// loadFairBound is how long a small job may take from its confirm to its end: twice the time the work ahead of it takes at the rate the run measured, plus a slack for the engine's own lag (a pass, the
-// settle interval, the page it records). backlog is the rows ahead of it and its own; rate is rows per second measured over the run.
+// loadFairBound is how long a small job may take from its confirm to its end: the time the module needs for ALL the work confirmed with it at the rate the run measured, plus a slack for the engine's own lag (a
+// pass, the settle interval, the page it records). backlog is the module's results recorded after the job was confirmed (every job of the module in the run, the job's own and the big ones among them); rate is
+// rows per second measured over the run. A job past it has outlived the whole module's drain: it was not served in any order, it was starved or lost. (Until the first load runs the bound was twice the work
+// "ahead of" the job in a queue the modules do not keep: module 1 drains by domain across jobs, so that bound called every small job behind a big one starved: Docs/load-test.md, "What the first runs showed".)
 func loadFairBound(backlog int, rate, slackS float64) float64 {
 	if rate <= 0 {
 		return slackS
 	}
-	return 2*float64(backlog)/rate + slackS
+	return float64(backlog)/rate + slackS
 }
 
 // loadFairness holds each small job's observed time against its bound. A job that is past its bound is a starved one.
@@ -142,7 +144,7 @@ func loadFairProblems(rows []loadFairRow) []string {
 			continue
 		}
 		if r.Observed > r.Bound {
-			out = append(out, fmt.Sprintf("%s took %.0f s from its confirm to its end, the bound derived from this run (backlog %d rows at %.1f rows/s, twice that, plus the slack) is %.0f s", r.Label, r.Observed, r.Backlog, r.Rate, r.Bound))
+			out = append(out, fmt.Sprintf("%s took %.0f s from its confirm to its end, the bound derived from this run (all the module's %d rows confirmed with it at %.1f rows/s, plus the slack) is %.0f s", r.Label, r.Observed, r.Backlog, r.Rate, r.Bound))
 		}
 	}
 	return out
