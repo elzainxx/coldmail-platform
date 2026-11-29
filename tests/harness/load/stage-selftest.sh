@@ -443,7 +443,7 @@ if [ "${CI:-}" = true ] && command -v docker >/dev/null 2>&1; then
   MERGED="$(mergecfg)"; mrc=$?
   verdict "merge: docker compose config accepts the e2e overlay and the load overlay together" 0 "load-m2-worker-12:" "$MERGED" "$mrc"
   svc_of() { printf '%s\n' "$MERGED" | awk -v s="  $1:" '$0 == s {f=1; next} f && /^  [a-z0-9-]+:$/ {exit} f'; }
-  verdict "merge: module 1's vendor fallback is off in the merged configuration (the load overlay wins over the e2e overlay's on)" 0 "TM_FALLBACK_MODE: off" "$(svc_of m1j)" 0 "TM_FALLBACK_MODE: enabled"
+  verdict "merge: module 1's vendor fallback is off in the merged configuration (the load overlay wins over the e2e overlay's on)" 0 'TM_FALLBACK_MODE: "off"' "$(svc_of m1j)" 0 "TM_FALLBACK_MODE: enabled"
   verdict "merge: the engine's tick is the load overlay's, not the e2e overlay's 200 ms" 0 'PLATFORM_JOB_TICK_MS: "500"' "$(svc_of e2e-platform)" 0 '"200"'
   verdict "merge: the sink's pause is zero" 0 'SINK_REPLY_DELAY_MS: "0"' "$(svc_of smtp-ctl)" 0
   verdict "merge: the browser's container has the script, the fixtures and the output directory beside the e2e overlay's mounts" 0 "target: /loadkit" "$(svc_of e2e-runner)" 0
