@@ -1,0 +1,13 @@
+diff --git a/internal/switches/plan.go b/internal/switches/plan.go
+index 676fe6a..c537d06 100644
+--- a/internal/switches/plan.go
++++ b/internal/switches/plan.go
+@@ -101,7 +101,7 @@ func Decide(module string, engaged bool, prior *Prior, obs Observation) Decision
+ 		return Decision{Converged: true, ForgetPrior: true}
+ 	}
+ 	d := Decision{Desired: prior.Value, ForgetAfter: true}
+-	if prior.Source == SourceEnv {
++	if false {
+ 		d.Clear = true
+ 	} else {
+ 		d.Push = prior.Value

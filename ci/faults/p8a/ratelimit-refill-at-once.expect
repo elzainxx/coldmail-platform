@@ -1,0 +1,10 @@
+# Phase 8 B4 (rule 31), the token bucket refills at its rate and no faster: a bucket of N a minute gives one token back every 60/N seconds, so a client that has used its allowance waits the time the 429 names. A bucket that refills at once is a limit that limits nothing as soon as the clock moves.
+# The fault makes `refill` (internal/ratelimit/limiter.go) fill the bucket to its size as soon as any time has passed, instead of adding what the elapsed time earned. The limiter test must say so: four seconds after the bucket emptied (one token is ten seconds) it already has a token. The control side is the real repository, where the test (with its controls: the token comes back after the wait, only one token comes back, a long silence banks nothing) is green.
+# Needs Go only: no database, no module. The patch changes one line of one function, so it applies only to a HEAD whose limiter.go carries that line.
+GATE=ratelimit-refill-at-once
+TARGET=platform
+SETUP=
+STEP=go test TestLimiter_RetryAfterIsTheTrueWaitAndTheBucketRefillsEvenly (a bucket that is refilled at once)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestLimiter_RetryAfterIsTheTrueWaitAndTheBucketRefillsEvenly$' ./internal/ratelimit/
+MESSAGE=--- FAIL: TestLimiter_RetryAfterIsTheTrueWaitAndTheBucketRefillsEvenly
+MESSAGE=4 seconds after the bucket emptied it already has a token

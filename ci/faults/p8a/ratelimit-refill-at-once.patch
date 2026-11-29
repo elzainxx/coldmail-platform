@@ -1,0 +1,13 @@
+diff --git a/internal/ratelimit/limiter.go b/internal/ratelimit/limiter.go
+index 25701c6..bd49c46 100644
+--- a/internal/ratelimit/limiter.go
++++ b/internal/ratelimit/limiter.go
+@@ -172,7 +172,7 @@ func (l *Limiter) sweep(now time.Time) {
+ // refill brings a bucket up to date with the clock. size is the bucket's capacity and mult the refill multiple (OverflowMultiple for the overflow bucket).
+ func (l *Limiter) refill(b *bucket, now time.Time, mult float64, size float64) {
+ 	if dt := now.Sub(b.last).Seconds(); dt > 0 {
+-		b.tokens = min(size, b.tokens+dt*l.perMin*mult/60)
++		b.tokens = size
+ 		b.last = now
+ 	} else if dt < 0 { // the clock went backwards: start again from here, keeping the tokens
+ 		b.last = now

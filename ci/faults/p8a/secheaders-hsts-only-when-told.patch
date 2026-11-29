@@ -1,0 +1,13 @@
+diff --git a/internal/secheaders/secheaders.go b/internal/secheaders/secheaders.go
+index d218534..62bfbd5 100644
+--- a/internal/secheaders/secheaders.go
++++ b/internal/secheaders/secheaders.go
+@@ -74,7 +74,7 @@ func Defaults(c Config) map[string]string {
+ 		HeaderPermissions:  PermissionsPolicy,
+ 		HeaderCacheControl: NoStore,
+ 	}
+-	if c.HSTS {
++	if true {
+ 		h[HeaderHSTS] = HSTSValue
+ 	}
+ 	return h

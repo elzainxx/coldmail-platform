@@ -1,0 +1,10 @@
+# Phase 8 B4 (rule 31), the client-address rule: behind the proxy the platform believes `X-Forwarded-For` ONLY from a peer the operator named (PLATFORM_TRUSTED_PROXIES); a request that comes straight from anywhere else is counted by its own address, so a caller cannot choose its own rate-limit bucket (or hide from one) by sending a header.
+# The fault makes internal/clientip believe the header from every peer once any proxy is named (the `!c.Trusts(peer)` half of the first condition of `Addr` is removed). The unit test of an untrusted peer must say so: the forged header chose the key. The control side is the real repository, where the test (and its control, the same header from a trusted peer) is green.
+# Needs Go only: no database, no module. The patch changes one line, so it applies only to a HEAD whose clientip.go carries that line.
+GATE=clientip-untrusted-peer
+TARGET=platform
+SETUP=
+STEP=go test TestAddr_AnUntrustedPeerChoosesNothing (a forged X-Forwarded-For from a peer that is not a trusted proxy)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestAddr_AnUntrustedPeerChoosesNothing$' ./internal/clientip/
+MESSAGE=--- FAIL: TestAddr_AnUntrustedPeerChoosesNothing
+MESSAGE=an untrusted peer's forged X-Forwarded-For chose the key "198.51.100.99"

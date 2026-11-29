@@ -1,0 +1,10 @@
+# Phase 8 B2 (rule 31), the alert webhook is signed, the other half: with a secret configured no delivery may go out without its signature header, because a receiver that checks signatures would refuse every alert, and one that does not check would be trusting an unsigned post.
+# The fault makes the delivery skip the signature (`if false && len(w.secret) > 0` in internal/alerts/webhook.go), so the body goes out unsigned although a secret is set. The signature test must say so: the header the receiver got is empty. The control side is the real repository, where the test is green.
+# Needs Go only: no database, no module (the receiver is a local test server on the loopback). The patch changes one line of one function, so it applies only to a HEAD whose webhook.go carries that line.
+GATE=alert-webhook-unsigned
+TARGET=platform
+SETUP=
+STEP=go test TestWebhook_SignatureIsTheHMACOfTimestampDotBodyAndAnyChangeBreaksIt (a delivery with no signature)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestWebhook_SignatureIsTheHMACOfTimestampDotBodyAndAnyChangeBreaksIt$' ./internal/alerts/
+MESSAGE=--- FAIL: TestWebhook_SignatureIsTheHMACOfTimestampDotBodyAndAnyChangeBreaksIt
+MESSAGE=signature header = ""

@@ -1,0 +1,12 @@
+# Phase 8 B1 (rule 27), the platform never loosens a stricter rung: a module whose own dial already holds a rung above `accept_and_defer` (module 1's `reject`, modules 2 and 3's `refuse_new` or `stopped`) was put there by an operator; it counts as halted, nothing is pushed, nothing is remembered, and a release leaves it alone.
+# The fault makes the policy (internal/switches/plan.go, `Decide`) call a module converged only when its dial is EXACTLY at `accept_and_defer` (`==` instead of `>=`), so a stricter rung is pushed down to `accept_and_defer` and its prior recorded. The policy table must say so, naming the three rows of a stricter rung and showing the push it got where it wanted a converged module.
+# The control side is the real repository, where the table is green. Needs Go only: no database, no module (`Decide` is a pure function). The patch changes one line, so it applies only to a HEAD whose plan.go carries it.
+GATE=switch-never-loosen
+TARGET=platform
+SETUP=
+STEP=go test TestDecide_TheWholePolicy (the rows of a stricter rung)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestDecide_TheWholePolicy$' ./internal/switches/
+MESSAGE=--- FAIL: TestDecide_TheWholePolicy
+MESSAGE=a stricter rung of modules 2 and 3 is the operator's and is never loosened (stopped):
+MESSAGE=a stricter rung of modules 2 and 3 (refuse_new):
+MESSAGE=a stricter rung of module 1 (reject):

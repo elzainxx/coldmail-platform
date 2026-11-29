@@ -1,0 +1,13 @@
+diff --git a/internal/ratelimit/limiter.go b/internal/ratelimit/limiter.go
+index 25701c6..47f3cf3 100644
+--- a/internal/ratelimit/limiter.go
++++ b/internal/ratelimit/limiter.go
+@@ -185,7 +185,7 @@ func (l *Limiter) take(b *bucket, now time.Time, shared bool, n float64) Decisio
+ 		mult, size = OverflowMultiple, l.burst*OverflowMultiple
+ 	}
+ 	l.refill(b, now, mult, size)
+-	if b.tokens >= n {
++	if b.tokens >= n-1 {
+ 		b.tokens -= n
+ 		return Decision{Allowed: true, Shared: shared}
+ 	}

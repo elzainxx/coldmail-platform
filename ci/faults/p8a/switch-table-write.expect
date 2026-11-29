@@ -1,0 +1,10 @@
+# Phase 8 B1 (rule 27), no write statement names the switch tables outside the two functions: platform_app holds SELECT on platform.switches and platform.switch_events and nothing else, so a statement that writes them straight is either dead code or a way around the administrator's transaction and the audit row.
+# The fault adds a second non-test Go file under internal/ (internal/adminapi/zz_switch_table_write.go) that holds a raw string with an UPDATE platform.switches SET engaged = false; the gate must name the file and the line and the kind of write. The control side is the real repository, which must be green. Needs bash only: no database, no module, no Go.
+# The patch adds a new file, so it depends on no committed file; the control needs scripts/check-switch-writers.sh, internal/admin/switches.go and internal/switches/store.go at HEAD.
+GATE=switch-table-write
+TARGET=platform
+SETUP=
+STEP=check-switch-writers on the real repository
+CMD=bash scripts/check-switch-writers.sh
+MESSAGE=internal/adminapi/zz_switch_table_write.go:4: write to platform.switches (UPDATE)
+MESSAGE=check-switch-writers: RED

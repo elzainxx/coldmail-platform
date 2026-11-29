@@ -1,0 +1,10 @@
+# Phase 8 C2 (rule 29), the runbook says what the code says: every PLATFORM_* dial the four operational documents name is defined in Docs/config-reference.md, Docs/migrator-reference.md or deploy/.env.example. A dial that exists nowhere is a typo or a dial that was removed, and an owner who sets it changes nothing.
+# The fault drops the last letter of a dial name in the runbook (`PLATFORM_BREAKGLASS_ALERT_AFTER_MINUTES` becomes `..._MINUTE`), so the document names a setting the code does not read; the gate must name the document, the line and the dial. The control side is the real repository, which must be green. Needs bash only: no database, no module, no Go.
+# The patch changes one line of Docs/runbook.md, so it applies only to a HEAD whose runbook has that line at that place.
+GATE=runbook-dial-name
+TARGET=platform
+SETUP=
+STEP=check-runbook on the real repository
+CMD=bash scripts/check-runbook.sh --min-kinds 12 --min-items 40
+MESSAGE=PLATFORM_BREAKGLASS_ALERT_AFTER_MINUTE is named in none of Docs/config-reference.md, Docs/migrator-reference.md and deploy/.env.example
+MESSAGE=check-runbook: RED

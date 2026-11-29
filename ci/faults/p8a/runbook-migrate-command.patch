@@ -1,0 +1,13 @@
+diff --git a/Docs/runbook.md b/Docs/runbook.md
+index d6a1e9d..147fbbb 100644
+--- a/Docs/runbook.md
++++ b/Docs/runbook.md
+@@ -86,7 +86,7 @@ Each step is idempotent; a repeat is safe. A step that fails stops the list: rea
+ **2.6 The first administrator.** Create the person's login in the Supabase dashboard (Authentication, Users: an email and a password) and copy its id. Put the id in `AUTH_USER_ID` and the person's name in `ADMIN_NAME` in your shell, then:
+ 
+ ```
+-docker compose --profile setup run --rm -T setup-platform create-first-admin --auth-user-id "${AUTH_USER_ID}" --display-name "${ADMIN_NAME}"
++docker compose --profile setup run --rm -T setup-platform create-first-adminn --auth-user-id "${AUTH_USER_ID}" --display-name "${ADMIN_NAME}"
+ ```
+ 
+ It prints **one enrolment code, once** (eight groups of four characters, valid 30 minutes by default). Copy it at once; it is stored only as a hash and appears nowhere else. Do not run this in a shared terminal recording or a CI log. The administrator signs in to the web app with the password, enters the code on the enrolment screen, scans the QR code with an authenticator app and enters the first six-digit code: **that last step completes the enrolment**. Until then the account is half-made. The command refuses to run once any administrator exists (an administrator makes the others, in the console: Administrators). If the code is lost or ran out, or the only administrator lost the authenticator, section 9 has the recovery.

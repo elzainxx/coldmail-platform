@@ -1,0 +1,10 @@
+# Phase 8 A4, the break-glass watch: once the route has been ON for PLATFORM_BREAKGLASS_ALERT_AFTER_MINUTES the watcher raises the critical alert `break_glass_on`, and not before (the first sighting only logs a warning). A dial that is ignored would page the owner at the first probe of a short, deliberate test window.
+# The fault drops the dial in internal/breakglass/watch.go (the alert is raised whenever the route is on, `on >= 0`, instead of when it has been on for the dial). The watcher test must say so: with a two-hour dial an alert was raised at the first probe. The same test also holds the other side (the alert is there exactly at the dial, and a dial of zero alerts at once), so a fault that never alerts is red in it too.
+# The control side is the real repository, where the test is green. Needs Go only: no database, no module. The patch changes one line, so it applies only to a HEAD whose watch.go carries that line.
+GATE=breakglass-alert-dial
+TARGET=platform
+SETUP=
+STEP=go test TestWatcher_OnWarnsOnTheFirstProbeAndAlertsExactlyAfterTheDial (the alert waits for the dial)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestWatcher_OnWarnsOnTheFirstProbeAndAlertsExactlyAfterTheDial$' ./internal/breakglass/
+MESSAGE=--- FAIL: TestWatcher_OnWarnsOnTheFirstProbeAndAlertsExactlyAfterTheDial
+MESSAGE=an alert at the first probe with a two-hour dial

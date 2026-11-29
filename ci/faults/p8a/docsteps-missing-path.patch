@@ -1,0 +1,13 @@
+diff --git a/Docs/install.md b/Docs/install.md
+index d41be1c..43b7fc7 100644
+--- a/Docs/install.md
++++ b/Docs/install.md
+@@ -33,7 +33,7 @@ chmod +x bin/platform-migrate
+ Run once, as `postgres`, **before any module migrates**:
+ 
+ ```bash install-step id=provision order=3
+-psql "${MIGRATE_DATABASE_URL}" -v ON_ERROR_STOP=1 -f db/install/preprovision.sql
++psql "${MIGRATE_DATABASE_URL}" -v ON_ERROR_STOP=1 -f db/install/preprovisionn.sql
+ ```
+ 
+ Why: on PostgreSQL 16 and later the creator of a role holds only `ADMIN OPTION` on it, with neither `SET` nor `INHERIT`, so `postgres` cannot create objects as the owner roles of modules 2 and 3 and their own migrations stop with `42501` (measured on every run by the `supabase` workflow's BASELINE leg: exactly eight statements fail without this step, and none with it). The file creates `send_managed_owner` and `send_byo_owner` if missing and grants both to `postgres` `WITH INHERIT TRUE, SET TRUE`. It is idempotent and changes no module.

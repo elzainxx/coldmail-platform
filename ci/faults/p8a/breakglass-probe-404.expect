@@ -1,0 +1,11 @@
+# Phase 8 A4, the break-glass watch: module 3's credential reveal route is OFF in production, and the platform raises the critical alert `break_glass_on` only when the route is mounted. The watcher asks module 3 with one anonymous GET of the route: 405 `method_not_allowed` in module 3's own envelope is ON, 404 `not_found` in its envelope is OFF.
+# The fault makes the probe read the 404 of an unmounted route as ON (internal/breakglass/probe.go): the production state, the route that is not there, would read as a route left open, and the watcher would warn on every start and raise the alert after the dial, every window, in every healthy installation. The probe test must say so, naming the answer it got for the unmounted route.
+# The control side is the real repository, where the test is green. The other half (a mounted route read as off, which would be silence) is the leg breakglass-probe-405.
+# Needs Go only: no database, no module (the probe is run against a local simulation of module 3's two answers). The patch changes one line, so it applies only to a HEAD whose probe.go carries that line.
+GATE=breakglass-probe-404
+TARGET=platform
+SETUP=
+STEP=go test TestProbe_OnWhenTheRouteIsMountedAndOffWhenItIsNot (the 404 of an unmounted route)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestProbe_OnWhenTheRouteIsMountedAndOffWhenItIsNot$' ./internal/breakglass/
+MESSAGE=--- FAIL: TestProbe_OnWhenTheRouteIsMountedAndOffWhenItIsNot
+MESSAGE=an unmounted route read as {State:on Reason: Status:404}, want off (404)

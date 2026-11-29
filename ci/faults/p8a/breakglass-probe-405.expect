@@ -1,0 +1,11 @@
+# Phase 8 A4, the break-glass watch, the silent direction: a credential reveal route that IS mounted (module 3 answers the anonymous GET with 405 `method_not_allowed` in its own envelope) must read as ON, so that the console shows its banner and the alert `break_glass_on` is raised after the dial.
+# The fault makes the probe read that 405 as OFF (internal/breakglass/probe.go): a route left open in production would be reported as closed, the one failure the watch exists to catch. The probe test must say so, naming the answer it got for the mounted route.
+# The control side is the real repository, where the test is green. The false-alarm direction (the 404 of an unmounted route read as on) is the leg breakglass-probe-404.
+# Needs Go only: no database, no module (the probe is run against a local simulation of module 3's two answers). The patch changes one line, so it applies only to a HEAD whose probe.go carries that line.
+GATE=breakglass-probe-405
+TARGET=platform
+SETUP=
+STEP=go test TestProbe_OnWhenTheRouteIsMountedAndOffWhenItIsNot (the 405 of a mounted route)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestProbe_OnWhenTheRouteIsMountedAndOffWhenItIsNot$' ./internal/breakglass/
+MESSAGE=--- FAIL: TestProbe_OnWhenTheRouteIsMountedAndOffWhenItIsNot
+MESSAGE=a mounted route read as {State:off Reason: Status:405}, want on (405)

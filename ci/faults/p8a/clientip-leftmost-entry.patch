@@ -1,0 +1,13 @@
+diff --git a/internal/clientip/clientip.go b/internal/clientip/clientip.go
+index b090197..6877178 100644
+--- a/internal/clientip/clientip.go
++++ b/internal/clientip/clientip.go
+@@ -82,7 +82,7 @@ func (c *Resolver) walk(peer netip.Addr, lines []string) netip.Addr {
+ 	}
+ 	best := peer // the last address a trusted hop vouched for
+ 	for i, n := len(entries)-1, 0; i >= 0 && n < maxEntries; i, n = i-1, n+1 {
+-		a, ok := parseEntry(entries[i])
++		a, ok := parseEntry(entries[0])
+ 		if !ok {
+ 			return best
+ 		}

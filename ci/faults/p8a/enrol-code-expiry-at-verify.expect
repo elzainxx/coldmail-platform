@@ -1,0 +1,11 @@
+# Phase 8 A2 (rule 26), the enrolment code stays a condition until the factor's first verification: a code that ran out (or was replaced or used) between the enrolment and the first verification does not let the administrator register the factor or get a session row. `POST /session/mfa/verify` for a factor still waiting for its first code asks the platform's record whether the code that authorised the factor is still live, and refuses with 403 `enrol_code_invalid` before the login service is asked to check the TOTP code.
+# The fault removes that refusal (the `!fs.Verified && !fs.CodeLive` case of internal/session/adminside.go), so the handler goes on to the login service. The expiry test must say so: the clock is moved past the code's thirty minutes and then something was done for a code that was no longer live (the login service was asked to verify the TOTP code).
+# (The platform's record, `CompleteVerification`, is a second wall that still refuses to use an expired code and writes no row, so the answer stays 403: the red is the call to the login service. The SQL that decides "live" is run by the database tests of tests/harness only.) The control side is the real repository, where the test is green.
+# Needs Go only: no database, no module. The patch removes one case of one switch, so it applies only to a HEAD whose adminside.go carries that case.
+GATE=enrol-code-expiry-at-verify
+TARGET=platform
+SETUP=
+STEP=go test TestVerify_ACodeThatExpiredBetweenEnrolAndFirstVerifyIsRefusedAndWritesNothing (the code ran out before the first verification)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestVerify_ACodeThatExpiredBetweenEnrolAndFirstVerifyIsRefusedAndWritesNothing$' ./internal/session/
+MESSAGE=--- FAIL: TestVerify_ACodeThatExpiredBetweenEnrolAndFirstVerifyIsRefusedAndWritesNothing
+MESSAGE=something was done for a code that was no longer live

@@ -1,0 +1,13 @@
+diff --git a/internal/breakglass/watch.go b/internal/breakglass/watch.go
+index 7e06c8c..3571e1f 100644
+--- a/internal/breakglass/watch.go
++++ b/internal/breakglass/watch.go
+@@ -178,7 +178,7 @@ func (w *Watcher) Check(ctx context.Context) Status {
+ 	}
+ 
+ 	if res.State == StateOn {
+-		if on := now.Sub(onSince); on >= w.alertAfter {
++		if on := now.Sub(onSince); on >= 0 {
+ 			w.notifier.Notify(ctx, alerts.Alert{
+ 				Key:      AlertKey,
+ 				Kind:     alerts.KindBreakGlassOn,

@@ -1,0 +1,13 @@
+diff --git a/Docs/install.md b/Docs/install.md
+index d41be1c..6595b0d 100644
+--- a/Docs/install.md
++++ b/Docs/install.md
+@@ -46,7 +46,7 @@ Why: on PostgreSQL 16 and later the creator of a role holds only `ADMIN OPTION`
+    PLATFORM_MIGRATE_DATABASE_URL="${MIGRATE_DATABASE_URL}" \
+    PLATFORM_MIGRATIONS_DIR=db/migrations \
+    PLATFORM_APP_PASSWORD="${PLATFORM_APP_PASSWORD}" \
+-   bin/platform-migrate up-and-set-password
++   bin/platform-migrate up-and-set-passwords
+    ```
+ 
+ 2. **Module 1**: its migrations (its own migrator, the one-shot step `setup-m1` of the bundle, built from its pinned commit), then the runtime password out of band (`ALTER ROLE verify_app PASSWORD …`, which `deploy/sql/m1-set-password.sql` does without putting the password on a command line: `psql` reads it from its environment). Then run **step 3b** below (it needs module 1's schema and nothing of modules 2 and 3, so it may run before or after their migrations). `-T` keeps compose from asking for a terminal, so these steps also run where there is none.

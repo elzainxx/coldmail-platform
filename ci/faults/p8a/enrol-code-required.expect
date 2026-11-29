@@ -1,0 +1,12 @@
+# Phase 8 A2 (rule 26), the web never enrols an administrator's first factor without a one-time enrolment code: `POST /session/mfa/enroll` for an administrator checks the code BEFORE it asks the login service to make a factor, and a missing, wrong, foreign, used, replaced or expired code is one answer (403 `enrol_code_invalid`) with the login service never asked.
+# The fault removes that check in internal/session/adminside.go (the call of `CheckCode` is replaced by "no error, no code id"), so the handler goes straight on to the login service. The refusal test must say so: for the codes it refuses (an absent member, an empty code, a wrong one, another administrator's, a used, a replaced and an expired one) the login service was asked to make a factor, ten times in all.
+# (The platform's record of the factor, `RegisterFactor`, is a second wall that still refuses a factor with no live code, which is why the answers stay 403 and the red is the number of calls to the login service: a factor made at the login service for nobody's code is exactly the Phase 7 hole.) The control side is the real repository, where the test and its control (the live code gets through, one factor call) are green.
+# Needs Go only: no database, no module. The patch changes one line of one function, so it applies only to a HEAD whose adminside.go carries that line.
+GATE=enrol-code-required
+TARGET=platform
+SETUP=
+STEP=go test TestEnroll_EveryWayACodeCanBeWrongIsTheSameAnswerAndTheLoginServiceIsNotAsked (every way a code can be wrong)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestEnroll_EveryWayACodeCanBeWrongIsTheSameAnswerAndTheLoginServiceIsNotAsked$' ./internal/session/
+MESSAGE=--- FAIL: TestEnroll_EveryWayACodeCanBeWrongIsTheSameAnswerAndTheLoginServiceIsNotAsked
+MESSAGE=the login service was asked
+MESSAGE=times to make a factor for a code that was refused

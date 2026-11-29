@@ -1,0 +1,10 @@
+# Phase 8 C1 (rules 6 and 29), nothing the platform can reach is public: in the production bundle only Caddy publishes a host port, and only 80 and 443; every other service is reached on the internal networks. A second published port is a second public door that no proxy, header or rate limit stands in front of. The gate reads deploy/docker-compose.yml (it starts nothing; the `deploy` workflow proves the published ports from outside).
+# The fault gives the platform service a `ports:` entry ("8080:8080") in deploy/docker-compose.yml; the gate must name the service and say that only Caddy may publish a port. The control side is the real repository, which must be green. Needs bash only: no database, no module, no Go, no Docker.
+# The patch adds two lines after the platform service's `build:` line, so it applies only to a HEAD whose compose file has that line there.
+GATE=deploy-published-port
+TARGET=platform
+SETUP=
+STEP=check-deploy-bundle on the real repository
+CMD=bash scripts/check-deploy-bundle.sh
+MESSAGE=RED: service platform publishes a host port (ports: ...): only caddy may, and only 80 and 443
+MESSAGE=check-deploy-bundle: RED

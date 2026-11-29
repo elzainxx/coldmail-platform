@@ -1,0 +1,12 @@
+# Phase 8 B1 (rule 27), a read error is never "not engaged": the engine, the user API and the console ask `switches.Store.Halted`, which never errors; when the table cannot be read the last state that WAS read stands (an engaged switch stays engaged), and when no state was ever read every module counts as halted ("unreadable"), so a database failure can neither release a halt nor open a gate that was never read.
+# The fault makes both answers of a failed read the empty state (internal/switches/store.go, `current`: the last known state and the unreadable state are both replaced by `State{}`, which engages nothing). The two store tests must say so: a failed read released a switch that was engaged (the kill switch of module 2 read as not halted), and a module was not halted before any reading had succeeded.
+# The control side is the real repository, where both tests are green. Needs Go only: no database, no module (the store runs over an in-memory table that can be made to fail). The patch changes two lines of one function, so it applies only to a HEAD whose store.go carries them.
+GATE=switch-read-error-not-engaged
+TARGET=platform
+SETUP=
+STEP=go test the two store tests of a failed read (an engaged switch stays engaged; an unread table halts every module)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^(TestStore_AFailedReadKeepsTheLastKnownStateAndNeverReadsAsNotEngaged|TestStore_ARuinedTableThatWasNeverReadHaltsEveryModuleAndTriesAgain)$' ./internal/switches/
+MESSAGE=--- FAIL: TestStore_AFailedReadKeepsTheLastKnownStateAndNeverReadsAsNotEngaged
+MESSAGE=a failed read released a switch: (false, "")
+MESSAGE=--- FAIL: TestStore_ARuinedTableThatWasNeverReadHaltsEveryModuleAndTriesAgain
+MESSAGE=before any reading succeeded, want halted as unreadable

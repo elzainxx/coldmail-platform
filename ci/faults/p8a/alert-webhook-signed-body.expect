@@ -1,0 +1,10 @@
+# Phase 8 B2 (rule 31), the alert webhook is signed: when PLATFORM_ALERT_WEBHOOK_SECRET is set every delivery carries `X-Alert-Signature: sha256=<hex HMAC-SHA256 of timestamp + "." + the exact body bytes>`, so the receiver can tell an alert of the platform from a forgery, and a replayed or altered one from the real one.
+# The fault signs the wrong material (the platform signs an empty body, `Sign(w.secret, ts, nil)`, in internal/alerts/webhook.go, while it sends the real one). The signature test must say so: the header is well formed (it has the prefix and the length) but does not verify by an independent recomputation of the HMAC over timestamp, a full stop and the body the receiver got. The control side is the real repository, where the test (with its controls: a changed body, another secret, another timestamp and a body with one more byte all fail to verify) is green.
+# Needs Go only: no database, no module (the receiver is a local test server on the loopback). The patch changes one line of one function, so it applies only to a HEAD whose webhook.go carries that line.
+GATE=alert-webhook-signed-body
+TARGET=platform
+SETUP=
+STEP=go test TestWebhook_SignatureIsTheHMACOfTimestampDotBodyAndAnyChangeBreaksIt (the signature of a different body)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestWebhook_SignatureIsTheHMACOfTimestampDotBodyAndAnyChangeBreaksIt$' ./internal/alerts/
+MESSAGE=--- FAIL: TestWebhook_SignatureIsTheHMACOfTimestampDotBodyAndAnyChangeBreaksIt
+MESSAGE=the signature does not verify by an independent recomputation

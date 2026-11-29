@@ -1,0 +1,13 @@
+diff --git a/internal/switches/plan.go b/internal/switches/plan.go
+index 676fe6a..087c8b6 100644
+--- a/internal/switches/plan.go
++++ b/internal/switches/plan.go
+@@ -77,7 +77,7 @@ type Decision struct {
+ func Decide(module string, engaged bool, prior *Prior, obs Observation) Decision {
+ 	if engaged {
+ 		d := Decision{Desired: HaltValue}
+-		if Severity(module, obs.Value) >= Severity(module, HaltValue) {
++		if Severity(module, obs.Value) == Severity(module, HaltValue) {
+ 			d.Converged = true
+ 			return d
+ 		}

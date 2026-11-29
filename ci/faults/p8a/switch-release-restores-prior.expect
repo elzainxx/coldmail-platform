@@ -1,0 +1,12 @@
+# Phase 8 B1 (rule 27), a release restores what the module's dial held: before the platform pushes `accept_and_defer` it records the prior (the value and where it came from), and when the last switch is released it puts back the same thing. Module 1's dial may have been the process's own environment value, which is put back by CLEARING the override, not by writing a value that would stay as an override for ever.
+# The fault makes the release forget where the prior came from (internal/switches/plan.go, `Decide`: the branch that clears module 1's override is never taken), so the release writes a fixed value instead of putting back what the dial held. The policy table must say so, naming the row and showing the decision it got (a push of `serving`) beside the one it wanted (clear the override).
+# The control side is the real repository, where the table is green. Needs Go only: no database, no module (`Decide` is a pure function). The patch changes one line, so it applies only to a HEAD whose plan.go carries it.
+GATE=switch-release-restores-prior
+TARGET=platform
+SETUP=
+STEP=go test TestDecide_TheWholePolicy (the release row of module 1's environment value)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestDecide_TheWholePolicy$' ./internal/switches/
+MESSAGE=--- FAIL: TestDecide_TheWholePolicy
+MESSAGE=released: module 1's environment value is back by clearing the override:
+MESSAGE=got  {Desired:serving Converged:false RecordPrior:<nil> Push:serving Clear:false ForgetPrior:false ForgetAfter:true}
+MESSAGE=want {Desired:serving Converged:false RecordPrior:<nil> Push: Clear:true ForgetPrior:false ForgetAfter:true}

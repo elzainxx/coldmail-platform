@@ -1,0 +1,13 @@
+diff --git a/Docs/runbook.md b/Docs/runbook.md
+index d6a1e9d..68529c4 100644
+--- a/Docs/runbook.md
++++ b/Docs/runbook.md
+@@ -288,7 +288,7 @@ docker compose --profile setup run --rm setup-psql -c "select a.application_name
+ 
+ ### `break_glass_on`
+ 
+-**What it means.** Module 3's credential reveal route has been enabled for longer than `PLATFORM_BREAKGLASS_ALERT_AFTER_MINUTES` (120). It is off in production; only editing module 3's environment turns it on. Critical.
++**What it means.** Module 3's credential reveal route has been enabled for longer than `PLATFORM_BREAKGLASS_ALERT_AFTER_MINUTE` (120). It is off in production; only editing module 3's environment turns it on. Critical.
+ 
+ **Confirm.** The console shows a banner on every admin page and the health page says **On** with the time it began. The route can also be checked from module 3's own start-up log: `docker compose logs m3 | grep -i "break-glass"` (a line `MOUNTED` is on; `NOT mounted` is off).
+ 

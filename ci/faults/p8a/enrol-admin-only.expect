@@ -1,0 +1,12 @@
+# Phase 8 A2 (rule 26), the web enrols nobody but an active administrator: before Phase 8 `POST /session/mfa/enroll` made a first authenticator for ANY signed-in user, so whoever knew an administrator's password could enrol their own and reach aal2. Now a login that is not an active administrator is refused with 403 `enrol_forbidden`, and its enrolment code is not even looked at.
+# The fault turns the refusal off in internal/session/adminside.go (`if false && st.AdminID == ""`), so a non-administrator goes on to the code check. The refusal test must say so: the code was checked for a non-administrator, and the request with no body (which the refusal answers before it reads one) is answered 415 instead of 403 `enrol_forbidden`.
+# (The code check itself, `CheckCode`, is a second wall that still answers 403 `enrol_forbidden` to a login that is no administrator, which is why the test counts the calls.) The control side is the real repository, where the test and its control (an administrator with the code gets through) are green.
+# Needs Go only: no database, no module. The patch changes one line of one function, so it applies only to a HEAD whose adminside.go carries that line.
+GATE=enrol-admin-only
+TARGET=platform
+SETUP=
+STEP=go test TestEnroll_ANonAdministratorIsRefusedAndTheLoginServiceIsNotAsked (a user who is no administrator never enrols)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestEnroll_ANonAdministratorIsRefusedAndTheLoginServiceIsNotAsked$' ./internal/session/
+MESSAGE=--- FAIL: TestEnroll_ANonAdministratorIsRefusedAndTheLoginServiceIsNotAsked
+MESSAGE=no body = 415
+MESSAGE=times for a non-administrator

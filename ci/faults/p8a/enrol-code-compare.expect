@@ -1,0 +1,12 @@
+# Phase 8 A2, the one-time enrolment code: a code that is not the administrator's own (wrong, or another administrator's) does not enrol anyone. The only place the platform tells one code from another is the comparison of the two SHA-256 hashes, internal/enrolcode `Equal` (constant time; CheckCode in internal/admin calls it, and so does the session package's model of it).
+# The fault makes `Equal` also say yes whenever the two hashes have the same length (every stored hash and every presented hash is 64 characters), so any code that is shaped like a code compares as the right one. The unit test of the comparison must say so: two different hashes compared equal, and the all-zero `Absent` hash (what a refusal for want of a code is compared with) compared equal to a real one.
+# The control side is the real repository, where the test is green. The expiry, use and replacement of a code are the SQL of `sqlLiveCode` in internal/admin/enrolment.go: only the database tests of tests/harness run it, so they have no leg here (no database in a leg).
+# Needs Go only: no database, no module. The patch changes one line of one function, so it applies only to a HEAD whose enrolcode.go carries that line.
+GATE=enrol-code-compare
+TARGET=platform
+SETUP=
+STEP=go test TestEqual_IsExactComparisonOfTwoHashes (the comparison of two code hashes)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestEqual_IsExactComparisonOfTwoHashes$' ./internal/enrolcode/
+MESSAGE=--- FAIL: TestEqual_IsExactComparisonOfTwoHashes
+MESSAGE=different hashes compared equal
+MESSAGE=Absent is not a hash-shaped value that no code has

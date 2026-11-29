@@ -1,0 +1,10 @@
+# Phase 8 C2 (rule 29), the runbook says what the code says: a command line in a fenced block that names a platform-migrate subcommand (directly, or as `setup-platform <sub>` of the production bundle) names one that cmd/platform-migrate has. An owner copies these lines at the worst moment; a subcommand that does not exist is a failure at that moment.
+# The fault misspells the subcommand of the first-administrator step (`create-first-admin` becomes `create-first-adminn`); the gate must name the document, the line and the word. The control side is the real repository, which must be green. Needs bash only: no database, no module, no Go.
+# The patch changes one line inside a fenced block of Docs/runbook.md, so it applies only to a HEAD whose runbook has that line at that place.
+GATE=runbook-migrate-command
+TARGET=platform
+SETUP=
+STEP=check-runbook on the real repository
+CMD=bash scripts/check-runbook.sh --min-kinds 12 --min-items 40
+MESSAGE=a command line names the platform-migrate subcommand 'create-first-adminn', which cmd/platform-migrate does not have
+MESSAGE=check-runbook: RED

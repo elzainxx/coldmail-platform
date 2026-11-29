@@ -1,0 +1,10 @@
+# Phase 8 B4 (rule 30), an exception to the image scan has a reason and an end: every entry of .trivyignore carries `exp:YYYY-MM-DD`, Trivy itself stops ignoring the entry on that date, and this gate also fails on the expired line so that the file is cleaned and not merely outlived.
+# The fault appends a well-reasoned entry whose date has long passed (`CVE-2026-12345 exp:2020-01-31`); the gate must name the line and the id and say that the entry expired on that date. The command is the one the `gates` workflow runs. The control side is the real repository, whose allowlist is empty and must be green. Needs bash only.
+# The patch appends three lines to .trivyignore, so it applies only to a HEAD whose file ends where it does now.
+GATE=scan-allowlist-expired
+TARGET=platform
+SETUP=
+STEP=check-scan-allowlist on the real repository
+CMD=bash scripts/check-scan-allowlist.sh
+MESSAGE=CVE-2026-12345 expired on 2020-01-31
+MESSAGE=check-scan-allowlist: RED

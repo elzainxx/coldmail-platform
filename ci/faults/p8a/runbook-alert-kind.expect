@@ -1,0 +1,10 @@
+# Phase 8 C2 (rule 29), the runbook says what the code says: every alert kind of internal/alerts/alerts.go has a subsection of Docs/runbook.md whose heading names the kind in backticks (what it means, how to confirm it, what to do). An alert the owner receives at night with no page to read is an alert that was not finished.
+# The fault renames the heading of the `break_glass_on` subsection to another word, so that the code has a kind the runbook does not describe; the gate must name the runbook and the kind. The control side is the real repository, which must be green. Needs bash only: no database, no module, no Go.
+# The patch changes one heading line of Docs/runbook.md, so it applies only to a HEAD whose runbook has that heading at that place.
+GATE=runbook-alert-kind
+TARGET=platform
+SETUP=
+STEP=check-runbook on the real repository
+CMD=bash scripts/check-runbook.sh --min-kinds 12 --min-items 40
+MESSAGE=RED: Docs/runbook.md has no subsection (a heading that names `break_glass_on` in backticks) for the alert kind break_glass_on of internal/alerts/alerts.go
+MESSAGE=check-runbook: RED

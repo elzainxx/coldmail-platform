@@ -1,0 +1,13 @@
+diff --git a/internal/breakglass/probe.go b/internal/breakglass/probe.go
+index 838d343..b8664fd 100644
+--- a/internal/breakglass/probe.go
++++ b/internal/breakglass/probe.go
+@@ -123,7 +123,7 @@ func (p *Probe) Probe(ctx context.Context) ProbeResult {
+ 	case me.Kind == modclient.NotFound && me.Status == http.StatusNotFound && me.Enveloped && me.Code == "not_found":
+ 		return ProbeResult{State: StateOff, Status: me.Status}
+ 	case me.Kind == modclient.Contract && me.Status == http.StatusMethodNotAllowed && me.Enveloped && me.Code == "method_not_allowed":
+-		return ProbeResult{State: StateOn, Status: me.Status}
++		return ProbeResult{State: StateOff, Status: me.Status}
+ 	}
+ 	res := ProbeResult{State: StateUnknown, Status: me.Status}
+ 	switch me.Kind {

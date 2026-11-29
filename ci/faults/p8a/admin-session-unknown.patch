@@ -1,0 +1,13 @@
+diff --git a/internal/adminapi/auth.go b/internal/adminapi/auth.go
+index 320d699..aeaee76 100644
+--- a/internal/adminapi/auth.go
++++ b/internal/adminapi/auth.go
+@@ -100,7 +100,7 @@ func (a *API) authenticated(next func(w http.ResponseWriter, r *http.Request, p
+ 		// 403 `mfa_required`: nothing tells a caller which of the two it was (the log does, in one word).
+ 		sctx := admin.WithSession(r.Context(), claims.SessionID)
+ 		adm, err := a.admins.Authenticate(sctx, t.UserID)
+-		sessionLive := err == nil
++		sessionLive := true
+ 		if err != nil && !errors.Is(err, admin.ErrNoSession) {
+ 			if errors.Is(err, admin.ErrNotAdmin) {
+ 				a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNotAdmin, "method", r.Method, "path", r.URL.Path)

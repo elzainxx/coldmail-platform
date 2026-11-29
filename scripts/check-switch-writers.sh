@@ -20,7 +20,7 @@
 # own canary (known positives and negatives, including two matches in a row) before it is trusted on the real tree.
 #
 # Output: `check-switch-writers: scanned ...` lines, one line per finding `path:line: reason`, a `NOT CHECKED:` line, and `check-switch-writers: OK` or `RED`. Exit status: 0 clean, 1 red, 2 usage error.
-# Paired control: scripts/check-switch-writers-selftest.sh. Fault proof: ci/faults/p8b/switch-writer (the lead generates it from the committed files: see the report of chunk B1).
+# Paired control: scripts/check-switch-writers-selftest.sh. Fault proof: ci/faults/p8a/switch-writer, switch-table-write and switch-setswitch-guard.
 #
 # NOT CHECKED (also printed on every run): test files (*_test.go) and everything under tests/ (the harness plants rows on purpose); shell scripts, the parent repository and Docs; SQL built by string concatenation,
 # fmt.Sprintf or a variable around the table or function name; a write through a view, another function or a rule; GRANTs (the harness's grants test reads the catalogue); what the functions and the trigger do (the

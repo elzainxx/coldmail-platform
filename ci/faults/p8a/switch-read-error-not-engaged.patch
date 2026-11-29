@@ -1,0 +1,16 @@
+diff --git a/internal/switches/store.go b/internal/switches/store.go
+index 5dd30b5..27d63d5 100644
+--- a/internal/switches/store.go
++++ b/internal/switches/store.go
+@@ -180,9 +180,9 @@ func (s *Store) current() State {
+ 	}
+ 	if err := s.fetchLocked(); err != nil {
+ 		if s.have {
+-			return s.state
++			return State{}
+ 		}
+-		return State{Unreadable: true}
++		return State{}
+ 	}
+ 	return s.state
+ }

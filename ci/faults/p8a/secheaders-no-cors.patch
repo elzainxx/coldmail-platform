@@ -1,0 +1,13 @@
+diff --git a/internal/secheaders/secheaders.go b/internal/secheaders/secheaders.go
+index d218534..3d3157c 100644
+--- a/internal/secheaders/secheaders.go
++++ b/internal/secheaders/secheaders.go
+@@ -107,7 +107,7 @@ func (g *guard) start() {
+ 	g.started = true
+ 	h := g.ResponseWriter.Header()
+ 	for k := range h {
+-		if strings.HasPrefix(strings.ToLower(k), "access-control-") {
++		if strings.HasPrefix(strings.ToLower(k), "access-control-") && false {
+ 			delete(h, k)
+ 		}
+ 	}

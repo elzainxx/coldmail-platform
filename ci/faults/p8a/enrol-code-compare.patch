@@ -1,0 +1,13 @@
+diff --git a/internal/enrolcode/enrolcode.go b/internal/enrolcode/enrolcode.go
+index a4e9fac..9e0e056 100644
+--- a/internal/enrolcode/enrolcode.go
++++ b/internal/enrolcode/enrolcode.go
+@@ -90,7 +90,7 @@ func Hash(canonical string) string {
+ 
+ // Equal compares two hashes in constant time (their lengths are public: a stored hash is always 64 characters).
+ func Equal(a, b string) bool {
+-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
++	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 || len(a) == len(b)
+ }
+ 
+ // Absent is a hash that no code has: what a comparison is made against when there is nothing to compare with, so that a refusal for want of a code takes the same steps as a refusal of a wrong one.

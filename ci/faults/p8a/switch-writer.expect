@@ -1,0 +1,10 @@
+# Phase 8 B1 (rule 27), the switches have two writers and each is called from one place: `platform.switch_set(` only from internal/admin/switches.go (an active administrator, with a live session, and the audit row in the same transaction) and `platform.switch_prior_set(` only from internal/switches/store.go. A third caller is a way to throw the panic switch that passes no administrator's transaction and leaves no audit row.
+# The fault adds a second non-test Go file under internal/ (internal/adminapi/zz_switch_writer.go) that holds a raw string calling platform.switch_set; the gate must name the file and the line and say that the call is outside the sanctioned file. The control side is the real repository, which must be green. Needs bash only: no database, no module, no Go.
+# The patch adds a new file, so it depends on no committed file; the control needs scripts/check-switch-writers.sh, internal/admin/switches.go and internal/switches/store.go at HEAD. (The gate's own header names this proof ci/faults/p8b/switch-writer: the leg lives in p8a.)
+GATE=switch-writer
+TARGET=platform
+SETUP=
+STEP=check-switch-writers on the real repository
+CMD=bash scripts/check-switch-writers.sh
+MESSAGE=internal/adminapi/zz_switch_writer.go:4: call of platform.switch_set( outside internal/admin/switches.go
+MESSAGE=check-switch-writers: RED

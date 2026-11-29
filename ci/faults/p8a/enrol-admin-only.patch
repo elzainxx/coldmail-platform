@@ -1,0 +1,13 @@
+diff --git a/internal/session/adminside.go b/internal/session/adminside.go
+index fca8b33..7d06c03 100644
+--- a/internal/session/adminside.go
++++ b/internal/session/adminside.go
+@@ -158,7 +158,7 @@ func (s *Service) adminEnroll(w http.ResponseWriter, r *http.Request, access str
+ 	if !ok {
+ 		return
+ 	}
+-	if st.AdminID == "" {
++	if false && st.AdminID == "" {
+ 		s.enrolRefused(w, r, codeEnrolForbidden, "not_an_administrator", "")
+ 		return
+ 	}

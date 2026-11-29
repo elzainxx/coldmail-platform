@@ -1,0 +1,13 @@
+diff --git a/internal/jobengine/halt.go b/internal/jobengine/halt.go
+index d12a540..cc8da13 100644
+--- a/internal/jobengine/halt.go
++++ b/internal/jobengine/halt.go
+@@ -34,7 +34,7 @@ const haltLogEvery = time.Minute
+ 
+ // refuseToFeed reports whether the job's module is halted, so the caller hands over no row. It counts the refusal and says so in the log, once a minute per job (op is "start" or "submit").
+ func (e *Engine) refuseToFeed(ctx context.Context, j jobs.EngineJob, op string) bool {
+-	halted, by := e.halted(j.Module)
++	halted, by := false, ""
+ 	if !halted {
+ 		return false
+ 	}

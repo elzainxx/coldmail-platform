@@ -1,0 +1,13 @@
+diff --git a/internal/alerts/webhook.go b/internal/alerts/webhook.go
+index b1752e3..9ad919f 100644
+--- a/internal/alerts/webhook.go
++++ b/internal/alerts/webhook.go
+@@ -646,7 +646,7 @@ func (w *Webhook) attempt(ctx context.Context, d delivery) (int, string) {
+ 	req.Header.Set("User-Agent", userAgent)
+ 	ts := strconv.FormatInt(w.now().Unix(), 10)
+ 	req.Header.Set(HeaderTimestamp, ts)
+-	if len(w.secret) > 0 {
++	if false && len(w.secret) > 0 {
+ 		req.Header.Set(HeaderSignature, Sign(w.secret, ts, d.body))
+ 	}
+ 	resp, err := w.client.Do(req)

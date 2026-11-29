@@ -1,0 +1,11 @@
+# Phase 8 (rule 26), the admin API's third wall: an administrator whose token is at aal2 but whose platform session is no longer live (the administrator signed out, so the platform revoked the `platform.admin_sessions` row) is refused with 403 `mfa_required` on EVERY route, at once. An aal2 token alone proves nothing: the platform itself must have seen the second factor, in a session it still holds.
+# The fault makes the authentication middleware (internal/adminapi/auth.go) believe that the session is live whatever the store said (`sessionLive := true`), leaving the active-administrator and the aal2 checks in place. The sign-out sweep must say so: the token that was refused after the sign-out is let through, and the first route (GET /v1/admin/me) answers 200 where the test wants 403 `mfa_required`.
+# (The handler of the next route is then reached with a store that has no database, so the test also panics on a nil pool: that is a consequence of the fault, not its reason; the message below is printed first, by the first route.) The control side is the real repository, where the same test is green, including its two controls (the live session is let through before the sign-out and after the session is live again).
+# Needs Go only: no database, no module. The patch changes one line of one function, so it applies only to a HEAD whose auth.go carries that line; it is independent of the two Phase 7 patches of the same file (each leg applies to a pristine copy).
+GATE=admin-session-revoked
+TARGET=platform
+SETUP=
+STEP=go test TestAuth_ASignedOutAdministratorsTokenIsRefusedOnEveryRouteAtOnce (the sign-out sweep over every admin route)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestAuth_ASignedOutAdministratorsTokenIsRefusedOnEveryRouteAtOnce$' ./internal/adminapi/
+MESSAGE=--- FAIL: TestAuth_ASignedOutAdministratorsTokenIsRefusedOnEveryRouteAtOnce
+MESSAGE=GET /v1/admin/me after the sign-out: 200 "", want 403 mfa_required

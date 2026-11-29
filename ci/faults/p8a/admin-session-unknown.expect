@@ -1,0 +1,13 @@
+# Phase 8 (rule 26), the admin API's third wall, the other half: an administrator at aal2 whose token names a session the platform never saw (another session id, no session_id claim, or one that is not a uuid) is refused with 403 `mfa_required` on EVERY route. The platform trusts the second factor only in a session it holds a live row for.
+# The fault makes the authentication middleware (internal/adminapi/auth.go) believe that the session is live whatever the store said (`sessionLive := true`), leaving the active-administrator and the aal2 checks in place. The sweep over the whole route table must say so for the three cases of a session the platform never saw, naming the case and the answer it got.
+# (The handler is then reached with a store that has no database, so the sweep also panics on a nil pool a few routes later: that is a consequence of the fault, not its reason; the messages below are printed first, by the first route.) The control side is the real repository, where the sweep and its aal2 control are green.
+# Needs Go only: no database, no module. The patch changes one line of one function, so it applies only to a HEAD whose auth.go carries that line; it is independent of the two Phase 7 patches of the same file (each leg applies to a pristine copy).
+GATE=admin-session-unknown
+TARGET=platform
+SETUP=
+STEP=go test TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFactor (the sweep over every admin route)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFactor$' ./internal/adminapi/
+MESSAGE=--- FAIL: TestAuth_EveryRouteRefusesEveryCallerThatIsNotAnAdministratorWithASecondFactor
+MESSAGE=as an administrator at aal2 whose session the platform never saw (another session id): got 200 "", want 403 "mfa_required"
+MESSAGE=as an administrator at aal2 whose token has no session_id claim: got 200 "", want 403 "mfa_required"
+MESSAGE=as an administrator at aal2 whose session_id is not a uuid: got 200 "", want 403 "mfa_required"

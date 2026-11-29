@@ -1,0 +1,10 @@
+# Phase 8 B4 (rule 31), the security headers: `Strict-Transport-Security` is sent ONLY when the operator says that TLS is in front (PLATFORM_HSTS). The service speaks plain HTTP behind the proxy, and a browser told "https only" by a service it reached over http would be told something false (and, for a development or a first-install host, locked out for a year).
+# The fault makes internal/secheaders put the header on every answer whatever the configuration says (`if c.HSTS` becomes `if true`). The header test must say so: with HSTS off the answer still carries the header, and the test prints the value it saw. The control side is the real repository, where the test (with its control: HSTS on sends exactly the documented value) is green.
+# Needs Go only: no database, no module. The patch changes one line of one function, so it applies only to a HEAD whose secheaders.go carries that line.
+GATE=secheaders-hsts-only-when-told
+TARGET=platform
+SETUP=
+STEP=go test TestMiddleware_HSTSOnlyWhenTold (HSTS with the dial off)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestMiddleware_HSTSOnlyWhenTold$' ./internal/secheaders/
+MESSAGE=--- FAIL: TestMiddleware_HSTSOnlyWhenTold
+MESSAGE=off: "max-age=31536000; includeSubDomains"

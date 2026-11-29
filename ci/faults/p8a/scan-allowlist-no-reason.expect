@@ -1,0 +1,10 @@
+# Phase 8 B4 (rule 30), an exception to the image scan has a reason and an end: every entry of .trivyignore must be immediately preceded by a line `# reason: <at least 12 characters>`, because an allowlist is a hole in the scanner and is allowed only as a decision somebody wrote down.
+# The fault appends an entry (`CVE-2026-12345 exp:2099-01-31`, a made-up id with a far date) after a blank line, with no reason line above it; the gate must name the line and the id and say that it has no reason. The command is the one the `gates` workflow runs (no findings are given: the half that needs the scan's findings runs in the `security` workflow). The control side is the real repository, whose allowlist is empty and must be green. Needs bash only.
+# The patch appends two lines to .trivyignore, so it applies only to a HEAD whose file ends where it does now.
+GATE=scan-allowlist-no-reason
+TARGET=platform
+SETUP=
+STEP=check-scan-allowlist on the real repository
+CMD=bash scripts/check-scan-allowlist.sh
+MESSAGE=CVE-2026-12345 has no reason: the line above it must be '# reason: <at least 12 characters>'
+MESSAGE=check-scan-allowlist: RED

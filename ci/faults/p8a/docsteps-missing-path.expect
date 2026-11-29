@@ -1,0 +1,10 @@
+# Phase 8 C3 (rule 29), a document that says how to install is run: the commands of Docs/install.md and deploy/README.md that are marked as steps (a fenced block `bash install-step id=... order=...`) name only files that exist; the `install` workflow RUNS them on a fresh runner, and this gate, which runs on every push where no Docker is, keeps them well formed.
+# The fault misspells the SQL file that the provisioning step of Docs/install.md runs (`db/install/preprovision.sql` becomes `db/install/preprovisionn.sql`); the gate must name the document, the step and the path and say that no such path exists. The control side is the real repository, which must be green. Needs bash only: no database, no module, no Go.
+# The patch changes one line inside a marked block of Docs/install.md, so it applies only to a HEAD whose install document has that line at that place.
+GATE=docsteps-missing-path
+TARGET=platform
+SETUP=
+STEP=check-doc-steps on the real repository
+CMD=bash scripts/check-doc-steps.sh
+MESSAGE=FAIL: Docs/install.md step provision names 'db/install/preprovisionn.sql' and no such path exists
+MESSAGE=check-doc-steps: RED

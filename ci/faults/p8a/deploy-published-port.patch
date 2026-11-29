@@ -1,0 +1,13 @@
+diff --git a/deploy/docker-compose.yml b/deploy/docker-compose.yml
+index 1924473..2d6b11d 100644
+--- a/deploy/docker-compose.yml
++++ b/deploy/docker-compose.yml
+@@ -106,6 +106,8 @@ services:
+   # `edge` network (EDGE_SUBNET: it holds Caddy and the platform and nothing else). So the per-address limits (sign-in, refresh, the unsubscribe page) count the real client, never Caddy.
+   platform:
+     build: *platform-build
++    ports:
++      - "8080:8080"
+     restart: unless-stopped
+     init: true
+     read_only: true

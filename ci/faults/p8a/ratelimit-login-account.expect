@@ -1,0 +1,10 @@
+# Phase 8 B4 (rule 31), the sign-in limits: a sign-in counts guesses per address AND per account name (hashed, counted whether or not the account exists), so that one person cannot guess one account's password from many addresses; the account's bucket is its own, so an account somebody is guessing at does not lock out the other accounts of the same address.
+# The fault removes the per-account gate from `loginGate` (internal/session/limits.go), leaving the per-address one. The session test of the account limit must say so: the third guess at one account, from a third address, is answered 401 where it wants 429. The control side is the real repository, where the test (and its controls: the first two guesses pass, another account is not locked) is green.
+# Needs Go only: no database, no module (the sign-in service is a fake). The patch removes one block of one function, so it applies only to a HEAD whose limits.go carries that block.
+GATE=ratelimit-login-account
+TARGET=platform
+SETUP=
+STEP=go test TestLimits_LoginPerAccountBitesAtNPlusOneFromAnyAddressAndLocksNoOtherAccount (many addresses, one account)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestLimits_LoginPerAccountBitesAtNPlusOneFromAnyAddressAndLocksNoOtherAccount$' ./internal/session/
+MESSAGE=--- FAIL: TestLimits_LoginPerAccountBitesAtNPlusOneFromAnyAddressAndLocksNoOtherAccount
+MESSAGE=the 3rd guess at one account from a third address = 401, want 429

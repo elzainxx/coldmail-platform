@@ -1,0 +1,13 @@
+diff --git a/Docs/runbook.md b/Docs/runbook.md
+index d6a1e9d..038b34b 100644
+--- a/Docs/runbook.md
++++ b/Docs/runbook.md
+@@ -286,7 +286,7 @@ docker compose --profile setup run --rm setup-psql -c "select a.application_name
+ 
+ **Escalate.** To the owner if it repeats more than twice a day (a provider problem or a connection-limit problem: see `db_connections_near`).
+ 
+-### `break_glass_on`
++### `break_glass_enabled`
+ 
+ **What it means.** Module 3's credential reveal route has been enabled for longer than `PLATFORM_BREAKGLASS_ALERT_AFTER_MINUTES` (120). It is off in production; only editing module 3's environment turns it on. Critical.
+ 

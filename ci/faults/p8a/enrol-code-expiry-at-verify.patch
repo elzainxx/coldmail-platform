@@ -1,0 +1,15 @@
+diff --git a/internal/session/adminside.go b/internal/session/adminside.go
+index fca8b33..1bb7686 100644
+--- a/internal/session/adminside.go
++++ b/internal/session/adminside.go
+@@ -230,10 +230,6 @@ func (s *Service) adminVerify(w http.ResponseWriter, r *http.Request, access str
+ 		s.log.WarnContext(r.Context(), "session route: a verification was refused", "route", "mfa/verify", "reason", "factor_not_registered", "admin_id", st.AdminID)
+ 		s.reply(w, r, codeMFAInvalidCode)
+ 		return
+-	case !fs.Verified && !fs.CodeLive:
+-		s.log.WarnContext(r.Context(), "session route: a verification was refused", "route", "mfa/verify", "reason", "enrolment_code_not_live", "admin_id", st.AdminID)
+-		s.reply(w, r, codeEnrolCodeInvalid)
+-		return
+ 	}
+ 	ts, err := s.auth.MFAVerify(ctx, access, factorID, code)
+ 	if err != nil {

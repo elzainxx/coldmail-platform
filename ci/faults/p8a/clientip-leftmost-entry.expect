@@ -1,0 +1,11 @@
+# Phase 8 B4 (rule 31), the client-address rule, the other half: from a trusted proxy the header's entries are read from the RIGHT (the end a trusted proxy appended to), stepping over trusted hops; an entry to the left of the first untrusted one is what the client said about itself and is never read. A client that sends its own `X-Forwarded-For: <any address>` must not become the address the proxy saw.
+# The fault makes the walk of internal/clientip read the leftmost entry on every step instead of the one it has reached, so the first thing the client wrote is the answer. The unit test of the walk must say so, naming the case and the address it got beside the one it wanted. The control side is the real repository, where the test is green.
+# Needs Go only: no database, no module. The patch changes one line of one function, so it applies only to a HEAD whose clientip.go carries that line.
+GATE=clientip-leftmost-entry
+TARGET=platform
+SETUP=
+STEP=go test TestAddr_TheEntriesAreReadFromTheRightAndTrustedHopsAreSteppedOver (the client wrote the first entry)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestAddr_TheEntriesAreReadFromTheRightAndTrustedHopsAreSteppedOver$' ./internal/clientip/
+MESSAGE=--- FAIL: TestAddr_TheEntriesAreReadFromTheRightAndTrustedHopsAreSteppedOver
+MESSAGE=the client lied: the proxy appended the truth: got "203.0.113.4", want "198.51.100.20"
+MESSAGE=two header lines are one list: got "203.0.113.4", want "198.51.100.20"

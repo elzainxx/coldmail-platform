@@ -1,0 +1,10 @@
+diff --git a/internal/adminapi/zz_switch_writer.go b/internal/adminapi/zz_switch_writer.go
+new file mode 100644
+index 0000000..97fed3c
+--- /dev/null
++++ b/internal/adminapi/zz_switch_writer.go
+@@ -0,0 +1,4 @@
++package adminapi
++
++// FAULT: a second caller of the administrator's switch function, one that throws a switch without the administrator's transaction and without an audit row.
++const zzSwitchWriter = `SELECT platform.switch_set($1::uuid, $2::text, false, $3::text)`

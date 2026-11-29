@@ -1,0 +1,10 @@
+diff --git a/internal/adminapi/zz_switch_table_write.go b/internal/adminapi/zz_switch_table_write.go
+new file mode 100644
+index 0000000..de53105
+--- /dev/null
++++ b/internal/adminapi/zz_switch_table_write.go
+@@ -0,0 +1,4 @@
++package adminapi
++
++// FAULT: a statement that releases the panic switch straight in the table, with no administrator, no audit row and no history of its own.
++const zzSwitchTableWrite = `UPDATE platform.switches SET engaged = false WHERE name = 'panic'`

@@ -1,0 +1,10 @@
+# Phase 8 C3 (rule 29), a document that says how to install is run: a marked step that runs the migrator names a command that internal/migrate/config.go defines (the gate reads the constants, so a command renamed in the code turns the document red on the same push).
+# The fault misspells the command of the platform migration step of Docs/install.md (`up-and-set-password` becomes `up-and-set-passwords`); the gate must name the document, the step and the word, and say that the migrator does not define it. The control side is the real repository, which must be green. Needs bash only: no database, no module, no Go.
+# The patch changes one line inside a marked block of Docs/install.md, so it applies only to a HEAD whose install document has that line at that place.
+GATE=docsteps-unknown-command
+TARGET=platform
+SETUP=
+STEP=check-doc-steps on the real repository
+CMD=bash scripts/check-doc-steps.sh
+MESSAGE=Docs/install.md step platform-migrate runs the migrator with 'up-and-set-passwords', which internal/migrate/config.go does not define
+MESSAGE=check-doc-steps: RED

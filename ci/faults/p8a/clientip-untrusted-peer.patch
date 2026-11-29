@@ -1,0 +1,13 @@
+diff --git a/internal/clientip/clientip.go b/internal/clientip/clientip.go
+index b090197..78c25ea 100644
+--- a/internal/clientip/clientip.go
++++ b/internal/clientip/clientip.go
+@@ -63,7 +63,7 @@ func (c *Resolver) Addr(r *http.Request) (addr netip.Addr, ok bool) {
+ 	if !ok {
+ 		return netip.Addr{}, false
+ 	}
+-	if c == nil || len(c.trusted) == 0 || !c.Trusts(peer) {
++	if c == nil || len(c.trusted) == 0 {
+ 		return peer, true
+ 	}
+ 	return c.walk(peer, r.Header.Values(Header)), true

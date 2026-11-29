@@ -1,0 +1,14 @@
+diff --git a/internal/session/limits.go b/internal/session/limits.go
+index 29757ae..00132c4 100644
+--- a/internal/session/limits.go
++++ b/internal/session/limits.go
+@@ -27,9 +27,6 @@ func (s *Service) loginGate(w http.ResponseWriter, r *http.Request, identifier s
+ 	if !s.limits.Gate(ratelimit.ClassLoginIP, w, r, ipKey) {
+ 		return "", "", false
+ 	}
+-	if !s.limits.Gate(ratelimit.ClassLoginAccount, w, r, acctKey) {
+-		return "", "", false
+-	}
+ 	return ipKey, acctKey, true
+ }
+ 

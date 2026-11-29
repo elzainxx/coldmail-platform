@@ -1,0 +1,11 @@
+# Phase 8 B4 (rule 31), the security headers, no CORS: the platform is one origin and never answers a preflight, so it sets no `Access-Control-*` header, and its middleware REMOVES any a handler tries to set at the moment the answer starts, so that a route added by mistake with a wildcard origin cannot open the API to another site.
+# The fault makes the removal in internal/secheaders never fire (the prefix test gets `&& false`), so the headers a handler sets reach the wire. The CORS test must say so: before the first Write, before WriteHeader, after a flush and after an informational answer the `Access-Control-*` header was sent. The control side is the real repository, where the test (with its control: the same handler without the middleware does send the header, so the absence proves something) is green.
+# Needs Go only: no database, no module. The patch changes one line of one function, so it applies only to a HEAD whose secheaders.go carries that line.
+GATE=secheaders-no-cors
+TARGET=platform
+SETUP=
+STEP=go test TestMiddleware_NoCORSHeaderLeavesWhateverTheHandlerDoesAndTheControlSendsOne (a handler that sets Access-Control-*)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestMiddleware_NoCORSHeaderLeavesWhateverTheHandlerDoesAndTheControlSendsOne$' ./internal/secheaders/
+MESSAGE=--- FAIL: TestMiddleware_NoCORSHeaderLeavesWhateverTheHandlerDoesAndTheControlSendsOne
+MESSAGE=before the first Write: Access-Control-Allow-Origin was sent
+MESSAGE=before WriteHeader: Access-Control-Allow-Origin was sent

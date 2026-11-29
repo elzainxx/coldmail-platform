@@ -1,0 +1,10 @@
+# Phase 8 B4 (rule 31), the token bucket bites: a key that has made N requests in a minute is refused the N+1st (and told how long to wait). Without it every limit of the platform (sign-in, the API, the unsubscribe page) is a counter that never says no.
+# The fault lets a request through while the bucket holds less than one token (`b.tokens >= n-1` in `take`, internal/ratelimit/limiter.go), so the bucket goes into debt and never refuses. The limiter test must say so: the 6th request of a limit of 5 was allowed. The control side is the real repository, where the test (with its control: five requests pass) is green.
+# Needs Go only: no database, no module. The patch changes one line of one function, so it applies only to a HEAD whose limiter.go carries that line.
+GATE=ratelimit-bite
+TARGET=platform
+SETUP=
+STEP=go test TestLimiter_BitesAtNPlusOneAndNPasses (the N+1st request)
+CMD=GOTOOLCHAIN=local go test -count=1 -v -run '^TestLimiter_BitesAtNPlusOneAndNPasses$' ./internal/ratelimit/
+MESSAGE=--- FAIL: TestLimiter_BitesAtNPlusOneAndNPasses
+MESSAGE=the 6th request of a limit of 5 was allowed

@@ -1,0 +1,10 @@
+# Phase 8 B1 (rules 4 and 27), the one place an administrator changes a switch does its four things, in order: `actor.RequireWritable(` (an impersonating or read-only caller changes nothing), `s.Tx(` (an active administrator with a live session), `platform.switch_set(` and `WriteAuditIn(` (the audit row, in the same transaction). The gate reads the text of the one function internal/admin/switches.go SetSwitch.
+# The fault replaces the guard call of SetSwitch by a bare reference to the function (`_ = actor.RequireWritable`: the code still compiles and the import is still used, but nothing is checked); the gate must name the file and say that SetSwitch no longer contains the call. The control side is the real repository, which must be green. Needs bash only: no database, no module, no Go.
+# The patch replaces three lines of internal/admin/switches.go, so it applies only to a HEAD whose SetSwitch begins with that block.
+GATE=switch-setswitch-guard
+TARGET=platform
+SETUP=
+STEP=check-switch-writers on the real repository
+CMD=bash scripts/check-switch-writers.sh
+MESSAGE=internal/admin/switches.go:1: SetSwitch does not contain actor.RequireWritable(
+MESSAGE=check-switch-writers: RED

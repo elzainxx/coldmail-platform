@@ -1,0 +1,10 @@
+# Phase 8 C1 (inherited rule: base images pinned by digest), every image of the production bundle that is not built from source is `name:tag@sha256:<64 hex>`: a tag is a moving name, and the bundle must bring the same bytes up on the day of the install and on the day of the next one. The gate reads deploy/docker-compose.yml.
+# The fault takes the digest off Caddy's image line (`caddy:2.11.9-alpine@sha256:...` becomes `caddy:2.11.9-alpine`); the gate must name the service and the image it read and say that it is not pinned by digest. The control side is the real repository, which must be green. Needs bash only: no database, no module, no Go, no Docker.
+# The patch changes one line of the compose file, so it applies only to a HEAD whose Caddy image line is that one (a re-pin of Caddy needs the patch regenerated; check-fault-patches says so on the push).
+GATE=deploy-image-digest
+TARGET=platform
+SETUP=
+STEP=check-deploy-bundle on the real repository
+CMD=bash scripts/check-deploy-bundle.sh
+MESSAGE=RED: service caddy: the image 'caddy:2.11.9-alpine' is not name:tag@sha256:<64 hex>
+MESSAGE=check-deploy-bundle: RED
