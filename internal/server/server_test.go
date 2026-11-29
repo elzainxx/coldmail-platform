@@ -682,3 +682,106 @@ func TestRun_LogsListeningDrainingAndStopped(t *testing.T) {
 		t.Error("a clean drain logged a timeout")
 	}
 }
+
+// ---- Phase 8, chunk B4: the transport limits that no dial sets --------------------------------------------------------------------------------------------------------------------------------------
+
+// rawGet sends one complete request with a header of the given size on a fresh connection and returns the status line's code (0 when the server closed the connection without answering).
+func rawGet(t *testing.T, addr string, headerBytes int) int {
+	t.Helper()
+	c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	req := "GET /healthz HTTP/1.1\r\nHost: test\r\nConnection: close\r\nX-Padding: " + strings.Repeat("a", headerBytes) + "\r\n\r\n"
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write([]byte(req)); err != nil {
+		return 0
+	}
+	buf := make([]byte, 64)
+	n, _ := c.Read(buf)
+	line := string(buf[:n])
+	if !strings.HasPrefix(line, "HTTP/1.1 ") || len(line) < 12 {
+		return 0
+	}
+	code := 0
+	for _, ch := range line[9:12] {
+		code = code*10 + int(ch-'0')
+	}
+	return code
+}
+
+func TestRun_AHeaderOverTheLimitIsRefusedBeforeAnyHandlerAndTheDefaultIsSet(t *testing.T) {
+	f := newFixture(t)
+	addr, cancel, done, _ := start(t, f, Run, ServerConfig{ReadHeaderTimeout: time.Second, ShutdownTimeout: time.Second, MaxHeaderBytes: 2048})
+	if code := rawGet(t, addr, 200); code != 200 { // the control: a small header is served
+		t.Fatalf("a small header answered %d", code)
+	}
+	if code := rawGet(t, addr, 8192); code != 431 {
+		t.Fatalf("a header of 8 KiB against a limit of 2 KiB answered %d, want 431", code)
+	}
+	cancel()
+	<-done
+
+	// no limit given: the default is 64 KiB, far under net/http's own 1 MiB
+	f2 := newFixture(t)
+	addr2, cancel2, done2, _ := start(t, f2, Run, ServerConfig{ReadHeaderTimeout: time.Second, ShutdownTimeout: time.Second})
+	if code := rawGet(t, addr2, 32<<10); code != 200 {
+		t.Fatalf("a header of 32 KiB under the default answered %d", code)
+	}
+	if code := rawGet(t, addr2, 200<<10); code != 431 {
+		t.Fatalf("a header of 200 KiB under the default answered %d, want 431", code)
+	}
+	cancel2()
+	<-done2
+	if DefaultMaxHeaderBytes != 64<<10 || DefaultIdleTimeout != 2*time.Minute {
+		t.Fatalf("the defaults are %d and %v", DefaultMaxHeaderBytes, DefaultIdleTimeout)
+	}
+}
+
+// idleClosed reports whether the server closed a keep-alive connection that has sat idle after one complete request, and when.
+func idleClosed(t *testing.T, addr string, wait time.Duration) (closed bool, took time.Duration) {
+	t.Helper()
+	c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte("GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 1024)
+	if n, err := c.Read(buf); err != nil || !strings.HasPrefix(string(buf[:n]), "HTTP/1.1 200") {
+		t.Fatalf("the request was not answered 200: %q %v", buf[:n], err)
+	}
+	t0 := time.Now()
+	_ = c.SetReadDeadline(t0.Add(wait))
+	_, err = c.Read(buf)
+	took = time.Since(t0)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return false, took
+	}
+	return err != nil, took
+}
+
+func TestRun_AnIdleKeepAliveConnectionIsClosedAfterTheIdleTimeout(t *testing.T) {
+	f := newFixture(t)
+	addr, cancel, done, _ := start(t, f, Run, ServerConfig{ReadHeaderTimeout: time.Second, ShutdownTimeout: time.Second, IdleTimeout: 200 * time.Millisecond})
+	closed, took := idleClosed(t, addr, 5*time.Second)
+	if !closed || took < 150*time.Millisecond || took > 4*time.Second {
+		t.Errorf("short IdleTimeout: closedByServer=%v after %v, want a close at about 200ms", closed, took)
+	}
+	cancel()
+	<-done
+
+	// the control: with a long idle timeout the SAME idle connection is still open when our own, longer, deadline expires
+	f2 := newFixture(t)
+	addr2, cancel2, done2, _ := start(t, f2, Run, ServerConfig{ReadHeaderTimeout: time.Second, ShutdownTimeout: time.Second, IdleTimeout: 30 * time.Second})
+	closed, took = idleClosed(t, addr2, 800*time.Millisecond)
+	if closed || took < 700*time.Millisecond {
+		t.Errorf("long IdleTimeout: closedByServer=%v after %v, want the connection still open at 800ms", closed, took)
+	}
+	cancel2()
+	<-done2
+}

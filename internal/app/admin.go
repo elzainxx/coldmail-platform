@@ -76,6 +76,7 @@ func newAdminAPI(deps apiDeps, cfg config.Config, gt *gotrue.Client, ent *entitl
 		JobMover:   deps.Jobs, ContentRetention: cfg.ContentRetention,
 		Modules: mods, Loops: adminapi.NewLoopStatus(adminapi.LoopSources{Entitlements: entHealth, Engine: engine}), StuckAfter: cfg.StuckJobAfter,
 		Alerts: deps.Alerts.Sender(), BreakGlassWatch: deps.Alerts.Watch(), // the test alert's engine and the break-glass watch's status (alerts.go); nil interfaces when there is none
+		Limits:      deps.Limits.AdminGate(),                                 // the administrator's rate limit and the per-address count of refused requests (Phase 8 B4, security.go)
 		SwitchDials: switchDials(cfg, mods), SwitchCache: deps.switchCache(), // the panic and kill switches (Phase 8 B1, switches.go): the modules' dials read live by GET /v1/admin/switches, and the cached reading dropped after a change
 	}
 	a, err := adminapi.New(d)

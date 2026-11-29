@@ -46,6 +46,11 @@ type settingsBody struct {
 }
 
 func (a *API) create(w http.ResponseWriter, r *http.Request, p principal) {
+	release, ok := a.takeUpload(w, r) // a big list is read into memory: at most MaxConcurrentUploads of them at once in the process (uploads.go)
+	if !ok {
+		return
+	}
+	defer release()
 	var req jobs.CreateReq
 	switch mediaType(r) {
 	case "text/csv":

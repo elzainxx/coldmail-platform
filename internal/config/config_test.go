@@ -221,6 +221,9 @@ func TestLoad_DefaultsAreTheDocumentedOnes(t *testing.T) {
 		"PLATFORM_DISK_PATH": "/", "PLATFORM_ALERT_DISK_PERCENT": "85", "PLATFORM_ALERT_DB_CONN_PERCENT": "80",
 
 		"PLATFORM_SWITCH_RECONCILE_SECONDS": "5", "PLATFORM_SWITCH_CONVERGE_ALERT_SECONDS": "60",
+
+		"PLATFORM_RATE_LIMIT_ENABLED": "true", "PLATFORM_RATE_LOGIN_PER_MINUTE_IP": "10", "PLATFORM_RATE_LOGIN_PER_MINUTE_ACCOUNT": "5", "PLATFORM_RATE_REFRESH_PER_MINUTE_IP": "120", "PLATFORM_RATE_SESSION_PER_MINUTE_IP": "60",
+		"PLATFORM_RATE_API_PER_MINUTE_USER": "600", "PLATFORM_RATE_API_ANON_PER_MINUTE_IP": "30", "PLATFORM_RATE_ADMIN_PER_MINUTE": "300", "PLATFORM_MAX_CONCURRENT_UPLOADS": "2", "PLATFORM_HSTS": "(by environment)",
 	}
 	got := map[string]string{}
 	for _, v := range Vars() {
@@ -394,6 +397,9 @@ var companions = map[string]map[string]string{
 	VarGoTrueServiceKey: {VarGoTrueURL: "https://abcdefgh.supabase.co/auth/v1"},
 	// the alert secret signs for an address (alerts.go: alertsCrossCheck)
 	VarAlertWebhookSecret: {VarAlertWebhookURL: "https://hooks.example.test/alerts"},
+	// a production service refuses to start without these (security.go: productionCrossCheck): the environment's own alternative is judged with them set
+	VarEnv: {VarJWTIssuer: "https://abcdefgh.supabase.co/auth/v1", VarJWTSecret: "jwtjwtjwtjwtjwtjwtjwtjwtjwtjwtjwtjwtjwtjwt", VarPublicBaseURL: "https://app.example.test", VarTrustedProxies: "10.1.0.0/16"},
+	// the rate limiter cannot be off in production, so the alternative of the switch (false) is judged in a development environment, and HSTS's (on) likewise: no companion needed
 }
 
 var alternatives = map[string]string{
@@ -484,6 +490,9 @@ var alternatives = map[string]string{
 	VarDiskPath: "/var/lib/data", VarAlertDiskPercent: "90", VarAlertDBConnPercent: "70",
 
 	VarSwitchReconcileSeconds: "9", VarSwitchConvergeAlertSeconds: "90",
+
+	VarRateLimitEnabled: "false", VarRateLoginPerMinuteIP: "11", VarRateLoginPerMinuteAccount: "6", VarRateRefreshPerMinuteIP: "61", VarRateSessionPerMinuteIP: "31",
+	VarRateAPIPerMinuteUser: "601", VarRateAPIAnonPerMinuteIP: "31", VarRateAdminPerMinute: "301", VarMaxConcurrentUploads: "3", VarHSTS: "on",
 }
 
 func TestLoad_EveryVarChangesTheConfig(t *testing.T) {

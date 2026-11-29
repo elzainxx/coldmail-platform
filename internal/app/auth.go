@@ -15,6 +15,7 @@ import (
 	"github.com/coldmail-platform/platform/internal/jobengine"
 	"github.com/coldmail-platform/platform/internal/jobs"
 	"github.com/coldmail-platform/platform/internal/money"
+	"github.com/coldmail-platform/platform/internal/ratelimit"
 	"github.com/coldmail-platform/platform/internal/suppress"
 	"github.com/coldmail-platform/platform/internal/switches"
 	"github.com/coldmail-platform/platform/internal/tenant"
@@ -68,6 +69,9 @@ type apiDeps struct {
 	// Switches is the panic switch and the kill switches (internal/switches, Phase 8 B1; switches.go here): the one cached reading of platform.switches, built with the job store in build and handed to the job store, the
 	// engine, the user API (`halted` on GET /v1/me) and the admin API. nil in a test that builds apiDeps by hand: nothing is then ever halted (halter()).
 	Switches *switches.Store
+	// Limits is the rate limiter and the client-address reader of this process (Phase 8 B4, security.go): handed to the job API, the admin API, the session routes and the unsubscribe endpoint. nil in a test that builds
+	// apiDeps by hand: nothing is then limited (every consumer below is nil-safe: a nil *ratelimit.Set allows everything).
+	Limits *ratelimit.Set
 }
 
 // newAPIDeps builds the verifier from the configuration at start-up, so that an invalid combination stops the process before anything is served (exit status 2, naming the variable, never a
@@ -155,7 +159,7 @@ func (d *apiDeps) build(pool *pgxpool.Pool, cfg config.Config, log *slog.Logger)
 	if d.API, err = api.New(api.Deps{Service: d.Jobs, Verifier: d.Auth, Resolver: apiResolver(d.Tenants), Logger: log, ResultsPageMax: cfg.ResultsPageMax, Settings: d.Settings,
 		Account:      accountSource{tenants: d.Tenants, money: d.Money, ents: entitlements.NewStore(pool)},
 		Suppressions: d.Suppress, M3Accounts: api.NewM3Accounts(d.Adapters.M3), M3Gate: api.NewM3Gate(pool),
-		Impersonation: d.Admin, Halted: d.Switches}); err != nil {
+		Impersonation: d.Admin, Halted: d.Switches, Limits: d.Limits.APIGate(), MaxConcurrentUploads: cfg.Security.MaxConcurrentUploads}); err != nil {
 		return fmt.Errorf("build the job API: %w", err)
 	}
 	log.Info("job API mounted", "routes", len(api.Routes()), "max_rows", d.Jobs.MaxRows(), "max_start_delay", d.Jobs.MaxStartDelay().String(), "results_page_max", cfg.ResultsPageMax)

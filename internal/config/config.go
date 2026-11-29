@@ -357,7 +357,7 @@ func Vars() []Var {
 		{Name: VarPublicBaseURL, Default: unsetMarker,
 			Doc: fmt.Sprintf("The public address of this platform as the recipients of its messages reach it, for example `https://app.example.com`: the unsubscribe link of every message is this, `/u/` and the item's token. `https://` in lower case, then a host name of letters, digits, dots and hyphens, an optional port and an optional path of letters, digits and `._~-/`; no credentials, query or fragment, at most %d characters; trailing slashes are dropped. The default (unset) means no link can be made (see PLATFORM_UNSUBSCRIBE_SECRET). Whatever stands at this address must pass `/u/` on to this service unchanged. Consumed by `internal/app` (`unsubscribe.Link`, through `jobs.WithUnsubscribe`).", maxPublicBaseURL)},
 		{Name: VarUnsubscribeRatePerMin, Default: "30",
-			Doc: fmt.Sprintf("How many requests one client address may make to the public `/u/{token}` routes in a minute before they answer 429 with a `Retry-After`: a token bucket per address (an IPv6 address counts as its /64) that holds this many requests at most and refills evenly; at most 10000 addresses are remembered. Behind a reverse proxy the address is the proxy's until a trusted forwarded-for header is configured (a later phase), so every recipient shares one bucket there. Integer, 1 to %d. Consumed by `internal/app` (`endpoint.Config.RatePerMin`).", maxUnsubscribeRate)},
+			Doc: fmt.Sprintf("How many requests one client address may make to the public `/u/{token}` routes in a minute before they answer 429 with a `Retry-After`: a token bucket per address (an IPv6 address counts as its /64) that holds this many requests at most and refills evenly; at most 10000 addresses are remembered. The address is the client's as `PLATFORM_TRUSTED_PROXIES` lets the platform read it: behind a reverse proxy name the proxy there, or every recipient shares the proxy's one bucket. Integer, 1 to %d. Consumed by `internal/app` (`endpoint.Config.RatePerMin`).", maxUnsubscribeRate)},
 		{Name: VarAdminMFAFreshSeconds, Default: "120",
 			Doc: fmt.Sprintf("How many seconds old the administrator's latest TOTP verification may be when they reveal a module 3 account's credentials (the break-glass route, `POST /v1/admin/m3/break-glass`): the platform reads the time of the newest `totp` entry of the access token's `amr` claim and compares it with its own clock; an older one, or a session with no such entry, is refused with `403 mfa_stale` and the screen asks for a new code (`/session/mfa/verify` mints a token with a fresh entry). Nothing is cached between reveals: every reveal needs its own fresh code. Integer, %d to %d. Consumed by `internal/app` (`breakglass.Config.MFAFresh`, which `internal/adminapi`'s break-glass route reads through `breakglass.Service`).", MinAdminMFAFreshSeconds, MaxAdminMFAFreshSeconds)},
 		{Name: VarAdminSessionHours, Default: "12", Doc: adminSessionHoursDoc},
@@ -376,7 +376,7 @@ func Vars() []Var {
 		{Name: VarBreakGlassProbeSeconds, Default: "60", Doc: breakGlassProbeDoc},
 		{Name: VarInstanceID, Default: instanceIDDefault,
 			Doc: fmt.Sprintf("Name of this platform instance, 1 to %d printable ASCII characters. With more than one instance running, only the one holding the leader lock runs the expiry and reconcile loops; the name is the application_name of the database session that holds it (pg_stat_activity) and appears in the loop log lines. Each instance needs its own. The default (hostname) means this machine's host name.", maxInstanceIDBytes)},
-	}, append(observabilityVars(), switchVars()...)...) // the observability dials of Phase 8 chunk B2 (observability.go) and the switch dials of chunk B1 (switches.go)
+	}, append(observabilityVars(), append(switchVars(), securityVars()...)...)...) // the observability dials of Phase 8 chunk B2 (observability.go), the switch dials of chunk B1 (switches.go) and the security dials of chunk B4 (security.go)
 }
 
 // Config is the resolved configuration. It prints without its secret: see String, GoString, LogValue and
@@ -482,6 +482,8 @@ type Config struct {
 
 	SwitchReconcile     time.Duration // the time between passes of the switch reconcile loop, and the longest wait of a job that waits on a halt (internal/app: switches.ReconcilerConfig.Every, jobengine.Config.HaltedPoll)
 	SwitchConvergeAlert time.Duration // how long a module may stay away from what the switches ask before switch_not_converged (internal/app: switches.ReconcilerConfig.AlertAfter)
+
+	Security SecurityDials // the rate limits and the HSTS header (security.go; internal/app: ratelimit.SetConfig, httpapi.Deps.HSTS)
 }
 
 // Problem is one invalid or missing variable. Reason is a fixed sentence: it never contains a value, so
@@ -913,13 +915,21 @@ func Load(getenv func(string) string) (Config, error) {
 			if !c.loadSwitches(v.Name, raw, intIn) {
 				continue
 			}
+		case VarRateLimitEnabled, VarRateLoginPerMinuteIP, VarRateLoginPerMinuteAccount, VarRateRefreshPerMinuteIP, VarRateSessionPerMinuteIP, VarRateAPIPerMinuteUser, VarRateAPIAnonPerMinuteIP,
+			VarRateAdminPerMinute, VarMaxConcurrentUploads, VarHSTS: // the security dials (security.go)
+			if !c.loadSecurity(v.Name, raw, intIn, fail) {
+				continue
+			}
 		default:
 			// A Var that Load has no case for would be read and then dropped: a dial with no consumer.
 			fail(v.Name, "is declared in Vars() but Load does not consume it (programming error)")
 		}
 	}
+	// the HSTS default follows PLATFORM_ENV, which the loop has read by now
+	c.settleSecurity()
 	if len(problems) == 0 { // the cross-check reads the fields the loop filled: it is only meaningful when every dial was valid
 		problems = append(webCrossCheck(c), alertsCrossCheck(c)...)
+		problems = append(problems, productionCrossCheck(c)...) // what a production service refuses (security.go)
 	}
 	if len(problems) > 0 {
 		return Config{}, &Error{Problems: problems}
@@ -1146,6 +1156,7 @@ func (c Config) attrs() []slog.Attr {
 		slog.Int("alert_db_conn_percent", c.AlertDBConnPercent),
 		slog.Duration("switch_reconcile", c.SwitchReconcile),
 		slog.Duration("switch_converge_alert", c.SwitchConvergeAlert),
+		slog.String("security", c.Security.String()),
 	}
 }
 

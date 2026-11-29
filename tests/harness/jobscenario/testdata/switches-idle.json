@@ -1,0 +1,13 @@
+{
+  "switches": [
+    {"name": "panic", "engaged": false, "reason": null, "changed_by_name": null, "changed_at": "2026-11-29T08:00:00Z"},
+    {"name": "kill_m1", "engaged": false, "reason": null, "changed_by_name": null, "changed_at": "2026-11-29T08:00:00Z"},
+    {"name": "kill_m2", "engaged": false, "reason": null, "changed_by_name": null, "changed_at": "2026-11-29T08:00:00Z"},
+    {"name": "kill_m3", "engaged": false, "reason": null, "changed_by_name": null, "changed_at": "2026-11-29T08:00:00Z"}
+  ],
+  "modules": [
+    {"module": "m1", "halted": false, "configured": true, "desired": null, "observed": null, "converged": true, "since": null},
+    {"module": "m2", "halted": false, "configured": true, "desired": null, "observed": null, "converged": true, "since": null},
+    {"module": "m3", "halted": false, "configured": true, "desired": null, "observed": null, "converged": true, "since": null}
+  ]
+}

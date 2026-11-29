@@ -104,6 +104,9 @@ func (a *API) authenticated(next func(w http.ResponseWriter, r *http.Request, p 
 		if err != nil && !errors.Is(err, admin.ErrNoSession) {
 			if errors.Is(err, admin.ErrNotAdmin) {
 				a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNotAdmin, "method", r.Method, "path", r.URL.Path)
+				if a.refusedOverLimit(w, r) { // a user probing the admin routes counts against their address like any refused request (Phase 8 B4)
+					return
+				}
 				httpapi.WriteError(w, r, http.StatusForbidden, codeForbidden, messages[codeForbidden])
 				return
 			}
@@ -112,12 +115,22 @@ func (a *API) authenticated(next func(w http.ResponseWriter, r *http.Request, p 
 		}
 		if claims.AAL != aal2 {
 			a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNoMFA, "method", r.Method, "path", r.URL.Path)
+			if a.refusedOverLimit(w, r) {
+				return
+			}
 			httpapi.WriteError(w, r, http.StatusForbidden, codeMFARequired, messages[codeMFARequired])
 			return
 		}
 		if !sessionLive {
 			a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNoSession, "method", r.Method, "path", r.URL.Path)
+			if a.refusedOverLimit(w, r) {
+				return
+			}
 			httpapi.WriteError(w, r, http.StatusForbidden, codeMFARequired, messages[codeMFARequired])
+			return
+		}
+		// THE ADMINISTRATOR'S RATE LIMIT (Phase 8 B4): the bucket is the administrator's own id, taken only now that the second factor and the live session have been checked
+		if a.deps.Limits != nil && !a.deps.Limits.Authenticated(w, r, adm.ID) {
 			return
 		}
 		p := principal{AdminID: adm.ID, DisplayName: adm.DisplayName, AuthUserID: t.AuthUserID, SessionID: admin.SessionFrom(sctx), Claims: claims}
@@ -127,6 +140,15 @@ func (a *API) authenticated(next func(w http.ResponseWriter, r *http.Request, p 
 
 func (a *API) refuse(w http.ResponseWriter, r *http.Request, why string) {
 	a.log.InfoContext(r.Context(), "authentication refused", "reason", why, "method", r.Method, "path", r.URL.Path)
+	if a.refusedOverLimit(w, r) { // Phase 8 B4: counted against the address; over its limit it is a 429 instead
+		return
+	}
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	httpapi.WriteError(w, r, http.StatusUnauthorized, codeUnauthenticated, messages[codeUnauthenticated])
+}
+
+// refusedOverLimit counts a refusal (a login that is no administrator, one without the second factor, one whose session is not live) against the client's address, and when the address is over its limit it
+// writes the 429 INSTEAD of the refusal and reports true (Phase 8 B4). With no limiter it reports false and writes nothing.
+func (a *API) refusedOverLimit(w http.ResponseWriter, r *http.Request) bool {
+	return a.deps.Limits != nil && !a.deps.Limits.Refused(w, r)
 }

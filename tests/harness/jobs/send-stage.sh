@@ -518,7 +518,7 @@ sj_p_round() {
 
   # the switch of the round: thrown, converged, and the module itself says so
   jobs_sw "$sw" engage ${when[@]+"${when[@]}"}
-  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module "$m" --halted 1 --timeout 60
+  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module "$m" --halted true --timeout 60
   jobs_need "SJ-P $m $round: the platform did not report module ${m#m} halted and converged"
   secs="$(jobs_get "$(jobs_fact switch_waited)" seconds)"
   [ "${secs%%.*}" -le 30 ] || die "SJ-P $m $round: module ${m#m} took $secs s to converge on the halt (at most 30 s are allowed: the reconcile is every 2 s)"
@@ -543,7 +543,7 @@ sj_p_round() {
     echo "  the platform instance jobs-a is SIGKILLed and re-created with the switch engaged"
     docker kill -s KILL "$(jobs_cid jobs-a)" >/dev/null 2>&1 || die "SJ-P $m $round: could not SIGKILL the platform instance jobs-a"
     sj_up jobs-a ""
-    jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module "$m" --halted 1 --timeout 90
+    jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module "$m" --halted true --timeout 90
     jobs_need "SJ-P $m $round: the re-created platform instance does not say module ${m#m} is halted and converged (the switch is in the database)"
     echo "  the re-created instance reads the switch from the database and says module ${m#m} is halted and converged: $(jobs_fact switch_waited | cut -c1-240)"
     # a dial changed BY HAND at the module while the switch is engaged: the loop puts it back
@@ -573,7 +573,7 @@ sj_p_round() {
     jobs_sw "$sw" release --expect-status 409 --expect-code conflict
     sj_p_ok "$m" "$round" a_repeat_of_a_switch_is_a_conflict
   fi
-  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module "$m" --halted 0 --timeout 90
+  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module "$m" --halted false --timeout 90
   jobs_need "SJ-P $m $round: the platform did not report module ${m#m} released and put back"
   jobs_scn module-dial --module "$m" --expect serving --wait 10
   jobs_need "SJ-P $m $round: module ${m#m}'s OWN dispatch_mode is not serving after the release"

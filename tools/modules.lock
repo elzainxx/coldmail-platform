@@ -1,6 +1,6 @@
 # The exact commit of each module that this platform is built and tested against (the harness builds the three modules from these commits and nothing else).
 # One line per module: <repository> <40-hex commit id>. tools/fetch-modules.sh --lock checks each module out at its pin and fails unless HEAD equals it.
 # The parent repository (elzainxx/coldmail) pins the same three commits as submodules; tools/check-modules-lock.sh <parent-dir> compares the two when you re-pin.
-coldmail-verify a159ee79e4ffb4e70e74b9a147b0937fc6718308
+coldmail-verify d2e01fd6ae432a13aa33823d554ef88747d09e07
 coldmail-send-managed 00655333b803e8a3dddf8d69730f2c57bdf9ea59
 coldmail-send-byo 1637aec9903a7c61729f82b66ca42334fbd182b8

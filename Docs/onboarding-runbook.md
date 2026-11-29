@@ -46,7 +46,7 @@ Credits are **per module** (module 1 and module 2 each have their own balance) a
 
 **Grant credits.** Users, the user, **Grant credits**: choose the module (module 1 or module 2), the amount (a whole number from 1 to 1,000,000,000) and a reason of 3 to 500 characters (at most 1,000 bytes). Optionally an idempotency key: the same key with the same request is a replay and does not grant twice. How many is the owner's decision. A sensible first grant is enough for the customer's first real list plus a little over; it is easy to grant again and every grant is visible. (Suggestion, not a rule: 1 credit is one address or one message, so a list of 5,000 addresses needs about 5,000 credits at price 1.)
 
-**How it shows.** In the customer's **Dashboard**, *Your balances*: **Available** and **Set aside for jobs** (credits held for jobs that are running or scheduled; what a job does not use comes back). In the console, Users, the user, **Ledger**: a row of kind `grant`, the module, the credits, your name and your reason. Every money row is there and nothing can be changed or removed from it.
+**How it shows.** In the customer's **Dashboard**, *Your balances*: **Available** and **Set aside for jobs** (credits held for jobs that are running or scheduled; what a job does not use comes back). In the console, Users, the user, **Ledger**: a row of kind `grant`, the module, the credits, your name and your reason. Every money row is there and nothing can be changed or removed from it. The audit log has a `credits.grant` row under your name with your reason (an adjustment writes its own `ledger.adjustment` row).
 
 **Correct a mistake.** **Remove credits** (an adjustment) takes away credits that are still **available**, with a reason; more than the customer has is refused with the numbers. Never edit the database: the ledger refuses it.
 
@@ -54,13 +54,13 @@ Credits are **per module** (module 1 and module 2 each have their own balance) a
 
 Users, the user, the **Module 3** panel (*Enable module 3*): optionally an **end date** (an instant in the future and at most 365 days ahead) and a reason. Enabling a user who is already enabled re-dates the entitlement.
 
-**What happens.** The platform writes an `m3_enable` row in the customer's ledger (module 3, no credits) and tells module 3 to let the user send; it reports the state only after it has **seen** module 3 in that state. In the panel, `wanted` becomes `active` at once and `observed` and `converged` follow within seconds (if they do not, see `m3_sync_stuck` in the runbook). On the customer's Dashboard, *Your own SMTP* reads **On**, "Switched on until <date>" (or "Switched on. It has no end date.").
+**What happens.** The platform writes an `m3_enable` row in the customer's ledger (module 3, no credits), writes an `m3.enable` row in the audit log under your name, and tells module 3 to let the user send; it reports the state only after it has **seen** module 3 in that state. In the panel, `wanted` becomes `active` at once and `observed` and `converged` follow within seconds (if they do not, see `m3_sync_stuck` in the runbook). On the customer's Dashboard, *Your own SMTP* reads **On**, "Switched on until <date>" (or "Switched on. It has no end date.").
 
 **The end date.** At the end date the platform ends the entitlement by itself and suspends the user at module 3; sending through the customer's accounts halts without losing anything, and their Dashboard says "Your access ended on <date>. Contact support to switch it on again." To extend, enable again with a new date. **Disable** (a reason) does the same at once. A suspended customer cannot add or test accounts but can still look at and remove them.
 
 ## 6. The first job, module by module
 
-Sit with the customer for the first job. You can see everything they see without acting for them: **Impersonation** (the **View as this user** button of the console) is read-only, lasts 30 minutes by default, needs a reason and is audited; opening their content (a job's addresses, template or a rendered message) writes an audit row first. Use it only while they are on the line and have asked you to.
+Sit with the customer for the first job. You can see everything they see without acting for them: **Impersonation** (the **View as this user** button of the console) is read-only, lasts 30 minutes by default, needs a reason and is audited; opening their content (a job's addresses, template or a rendered message) writes an audit row first. The audit log never shows the customer's own actions (those are not administrator actions): after a first job it holds only what you did (the invitation, the grant, the module 3 enabling, a viewing window and any content you opened), and that is what you should expect to see there. Use it only while they are on the line and have asked you to.
 
 ### 6.1 Module 1: verify a list
 

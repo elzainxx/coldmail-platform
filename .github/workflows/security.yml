@@ -1,0 +1,235 @@
+# Security scans (Phase 8, chunk B4): known vulnerabilities in the Go code, in the Node dependencies and in the container images, for the platform AND for the three modules at the commits
+# tools/modules.lock pins. Everything the scans find is read in the run's log, and a finding that is not fixed here is listed with its reason in Docs/security-review.md.
+#
+#   govulncheck  golang.org/x/vuln/cmd/govulncheck, at the pinned version below, run on the platform and on every Go module of each module repository (go.mod files outside tests/).
+#                It judges REACHABILITY: it fails only when the code calls a vulnerable function (its own default exit code), and prints the table of what it found.
+#   npm-audit    `npm audit --omit=dev --audit-level=high` for web/ and for the Node worker packages of modules 2 and 3 (scripts/security-npm-audit.sh: a package with no
+#                dependencies and no lockfile has nothing to audit; one with dependencies and no lockfile is red).
+#   images       every image the platform builds from source (the platform's own, module 1's control plane with the platform-supplied recipe, and each module's control, worker and migration
+#                images), built with --pull --no-cache and scanned by a PINNED Trivy (a release download whose sha256 is checked against the value written here) for HIGH and CRITICAL
+#                vulnerabilities that have a fix available. The allowlist is .trivyignore: every entry has a reason line and an expiry, and one that matches no finding fails the run
+#                (scripts/check-scan-allowlist.sh; its structure is also a gate of the `gates` workflow).
+#
+# THE FIRST RUN IS THE FIRST SCAN: none of this could be run where it was written (no network, no Docker). Read the first run's output with the review document beside it; the findings it makes
+# are fixed (a Go dependency in go.mod/go.sum, an npm dependency in a lockfile, a base image digest in a Dockerfile and in scripts/check-image-pins' pin list) or listed with a reason.
+#
+# WHEN IT RUNS: on dispatch, on a push to main, on a `phase-*` tag, and every Monday (a new advisory makes a green head red without a commit, which is why there is a schedule).
+# NOT CHECKED: advisories the three databases (Go vulnerability database, npm advisories, Trivy's) do not know; a vulnerability in code that is not in a Go module, an npm package or an OS package
+# of an image (the Ruby verifier node images of module 1 are not built here); dependencies of the web app's devDependencies; HIGH and CRITICAL findings with no fix yet (they are named in the log
+# by Trivy's own `--ignore-unfixed` and are not a failure: there is nothing to apply).
+name: security
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'phase-*'
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The version of govulncheck, pinned: a scanner that moves under the code is a scanner whose red cannot be traced to a change.
+  GOVULNCHECK_VERSION: v1.10.0
+  # The version of Trivy and the sha256 of its Linux 64-bit release archive (from the release's own trivy_<version>_checksums.txt). The archive is downloaded and checked against this value
+  # before a byte of it is unpacked: a changed asset fails the run.
+  TRIVY_VERSION: 0.76.2
+  TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: coldmail-platform
+
+      # The newest patch of the Go line go.mod names: the standard library is scanned too, and a vulnerable patch release is what an old pin would leave in the binaries.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.26'
+          check-latest: true
+          cache: false
+
+      - name: Toolchain and scanner (the versions are printed so a run says what it ran with)
+        run: |
+          set -euo pipefail
+          go version
+          GOBIN="$RUNNER_TEMP/bin" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+          "$RUNNER_TEMP/bin/govulncheck" -version
+
+      - name: The three modules at the commits tools/modules.lock pins
+        run: bash coldmail-platform/tools/fetch-modules.sh --lock coldmail-platform/tools/modules.lock "$RUNNER_TEMP/modules"
+
+      - name: govulncheck on the platform and on every Go module of each module repository
+        run: |
+          set -u
+          gv="$RUNNER_TEMP/bin/govulncheck"
+          rc=0; scanned=0
+          scan() { # <label> <directory holding a go.mod>
+            scanned=$((scanned+1))
+            echo "::group::govulncheck $1"
+            "$gv" -C "$2" ./...; r=$?
+            echo "::endgroup::"
+            case "$r" in
+              0) echo "OK    $1: no reachable vulnerability";;
+              3) echo "RED   $1: a vulnerable function is reachable (the table above)"; rc=1;;
+              *) echo "RED   $1: govulncheck could not run (exit $r)"; rc=1;;
+            esac
+          }
+          scan coldmail-platform "$GITHUB_WORKSPACE/coldmail-platform"
+          # the shipped Go modules of each module repository: every go.mod that is not under a tests/ directory (the test harness modules are not in any image)
+          while IFS= read -r mod; do
+            dir="$(dirname "$mod")"
+            scan "${dir#"$RUNNER_TEMP"/modules/}" "$dir"
+          done < <(find "$RUNNER_TEMP/modules" -name go.mod -not -path '*/tests/*' -not -path '*/node_modules/*' | sort)
+          echo "govulncheck scanned $scanned Go modules"
+          # a scan that found nothing to scan is not a green
+          [ "$scanned" -ge 8 ] || { echo "RED   only $scanned Go modules were found (the platform, module 1's control plane, and two or three of each sender): the instrument matched too little"; rc=1; }
+          exit $rc
+
+  npm-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: coldmail-platform
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: coldmail-platform/web/.node-version
+
+      - name: The three modules at the commits tools/modules.lock pins
+        run: bash coldmail-platform/tools/fetch-modules.sh --lock coldmail-platform/tools/modules.lock "$RUNNER_TEMP/modules"
+
+      - name: The selftest of the audit helper (it goes red, for the reason it names, on each case it exists to catch)
+        run: bash coldmail-platform/scripts/security-npm-audit-selftest.sh
+
+      - name: npm audit for the web app and for the Node worker packages of modules 2 and 3
+        run: |
+          set -u
+          rc=0
+          audit() { bash coldmail-platform/scripts/security-npm-audit.sh "$1" "$2" || rc=1; }
+          audit coldmail-platform/web "web (the platform's own app)"
+          audit "$RUNNER_TEMP/modules/coldmail-send-managed/services/worker" "module 2 worker"
+          audit "$RUNNER_TEMP/modules/coldmail-send-byo/services/worker" "module 3 worker"
+          exit $rc
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: platform,   repo: platform,              dockerfile: Dockerfile }
+          - { name: m1,         repo: coldmail-verify,       dockerfile: tests/harness/m1/Dockerfile, platform_recipe: 'true' }
+          - { name: m2-control, repo: coldmail-send-managed, dockerfile: services/control/Dockerfile }
+          - { name: m2-worker,  repo: coldmail-send-managed, dockerfile: services/worker/Dockerfile }
+          - { name: m2-migrate, repo: coldmail-send-managed, dockerfile: tools/send-managed-migrate/Dockerfile }
+          - { name: m3-control, repo: coldmail-send-byo,     dockerfile: services/control/Dockerfile }
+          - { name: m3-worker,  repo: coldmail-send-byo,     dockerfile: services/worker/Dockerfile }
+          - { name: m3-migrate, repo: coldmail-send-byo,     dockerfile: tools/send-byo-migrate/Dockerfile }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: coldmail-platform
+
+      - name: The three modules at the commits tools/modules.lock pins
+        run: bash coldmail-platform/tools/fetch-modules.sh --lock coldmail-platform/tools/modules.lock "$RUNNER_TEMP/modules"
+
+      # The recipes are the ones the harness and the production bundle build with (tests/harness/docker-compose.yml, deploy/docker-compose.yml): the platform's from the repository root; module 1's is
+      # supplied by the platform (module 1 ships no Dockerfile for its control plane) and built over the pinned module 1 checkout; every other one is the module's own, over its own checkout.
+      # --pull --no-cache: the base image is fetched again and nothing is taken from a cache.
+      - name: Build the image from source
+        env:
+          NAME: ${{ matrix.name }}
+          REPO: ${{ matrix.repo }}
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          PLATFORM_RECIPE: ${{ matrix.platform_recipe }}
+        run: |
+          set -euo pipefail
+          if [ "$REPO" = platform ]; then
+            ctx="$GITHUB_WORKSPACE/coldmail-platform"; file="$ctx/$DOCKERFILE"
+          elif [ "${PLATFORM_RECIPE:-}" = true ]; then
+            ctx="$RUNNER_TEMP/modules/$REPO"; file="$GITHUB_WORKSPACE/coldmail-platform/$DOCKERFILE"
+          else
+            ctx="$RUNNER_TEMP/modules/$REPO"; file="$ctx/$DOCKERFILE"
+          fi
+          [ -f "$file" ] || { echo "no Dockerfile at $file"; exit 1; }
+          docker build --pull --no-cache -f "$file" -t "scan/$NAME:ci" "$ctx"
+          docker image inspect "scan/$NAME:ci" --format 'built {{.Id}} ({{.Size}} bytes)'
+
+      - name: Trivy (pinned; the archive is checked against its sha256 before it is unpacked)
+        run: |
+          set -euo pipefail
+          url="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/trivy.tar.gz" "$url"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP/trivy-bin" trivy
+          "$RUNNER_TEMP/trivy-bin/trivy" --version
+
+      # Pass 1 uses NO allowlist and writes every HIGH or CRITICAL finding that has a fix: the list the allowlist is judged against (a gate needs the findings to say which entry matches nothing).
+      # Pass 2 is the gate: the allowlist applies, and any finding left is a failure. The database is downloaded once (pass 1) and reused.
+      - name: Scan - pass 1, every finding with a fix, no allowlist
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/scan"
+          : > "$RUNNER_TEMP/none.ignore"
+          "$RUNNER_TEMP/trivy-bin/trivy" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile "$RUNNER_TEMP/none.ignore" --format json --output "$RUNNER_TEMP/scan/$NAME.json" "scan/$NAME:ci"
+          { echo "# findings of $NAME (HIGH or CRITICAL, fix available, no allowlist)"; \
+            jq -r '.Results[]? | .Vulnerabilities[]? | .VulnerabilityID' "$RUNNER_TEMP/scan/$NAME.json" | sort -u; } > "$RUNNER_TEMP/scan/findings-$NAME.txt"
+          echo "$(grep -vc '^#' "$RUNNER_TEMP/scan/findings-$NAME.txt" || true) distinct findings for $NAME before the allowlist"
+
+      - name: Scan - pass 2, the gate (the allowlist applies; the table is the log)
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/trivy-bin/trivy" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile "$GITHUB_WORKSPACE/coldmail-platform/.trivyignore" --exit-code 1 --format table "scan/$NAME:ci"
+
+      - name: The findings of this image, for the allowlist check
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: findings-${{ matrix.name }}
+          path: ${{ runner.temp }}/scan/findings-${{ matrix.name }}.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  allowlist:
+    # The half of the allowlist gate that needs the scan: an entry of .trivyignore that matches no finding of any image is a failure (the structure of the file is checked by the `gates` workflow on every push).
+    needs: images
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: findings-*
+          path: ${{ runner.temp }}/findings
+          merge-multiple: true
+
+      - name: Every allowlist entry matches a finding of the scan
+        run: |
+          set -u
+          ls -l "$RUNNER_TEMP/findings"
+          n="$(find "$RUNNER_TEMP/findings" -type f | wc -l | tr -d ' ')"
+          [ "$n" -ge 8 ] || { echo "RED: found $n findings files, the matrix has 8 images: an allowlist cannot be judged against a scan that is not whole"; exit 1; }
+          bash scripts/check-scan-allowlist.sh --findings "$RUNNER_TEMP/findings"

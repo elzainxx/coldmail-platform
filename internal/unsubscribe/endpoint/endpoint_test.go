@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"regexp"
 	"strconv"
@@ -18,9 +19,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/coldmail-platform/platform/internal/clientip"
 	"github.com/coldmail-platform/platform/internal/httpapi"
 	"github.com/coldmail-platform/platform/internal/jobs"
 	"github.com/coldmail-platform/platform/internal/logging"
+	"github.com/coldmail-platform/platform/internal/ratelimit"
+	"github.com/coldmail-platform/platform/internal/secheaders"
 	"github.com/coldmail-platform/platform/internal/suppress"
 	"github.com/coldmail-platform/platform/internal/unsubscribe"
 )
@@ -208,7 +212,7 @@ func requireSecurityHeaders(t *testing.T, what string, h http.Header) {
 		"X-Robots-Tag":            "noindex",
 		"Referrer-Policy":         "no-referrer",
 		"X-Content-Type-Options":  "nosniff",
-		"Content-Security-Policy": "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'",
+		"Content-Security-Policy": contentSecurityPolicy,
 	}
 	for k, v := range want {
 		if got := h.Get(k); got != v {
@@ -406,14 +410,22 @@ func TestEveryResponseCarriesTheFiveHeaders(t *testing.T) {
 			t.Errorf("%s: the answer is %d", c.name, c.r.status)
 		}
 		requireSecurityHeaders(t, c.name, c.r.header)
+		// and the platform's header middleware (internal/secheaders) is around the endpoint: the headers the endpoint does not set itself are there too (Phase 8 B4)
+		for name, want := range map[string]string{
+			"X-Frame-Options": "DENY", "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Resource-Policy": "same-origin", "Permissions-Policy": secheaders.PermissionsPolicy,
+		} {
+			if got := c.r.header.Get(name); got != want {
+				t.Errorf("%s: %s = %q, want %q", c.name, name, got, want)
+			}
+		}
 		if ct := c.r.header.Get("Content-Type"); ct != "text/html; charset=utf-8" {
 			t.Errorf("%s: Content-Type = %q", c.name, ct)
 		}
 	}
-	// the control: a route of the SAME stack that is not the endpoint's does not carry them (the headers are the endpoint's doing, not the stack's)
+	// the control: a route of the SAME stack that is not the endpoint's does not carry the endpoint's own headers (they are the endpoint's doing, not the stack's); the stack's default policy is not the endpoint's
 	rec := httptest.NewRecorder()
 	s.h.ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
-	if rec.Header().Get("Content-Security-Policy") != "" || rec.Header().Get("Referrer-Policy") != "" {
+	if rec.Header().Get("X-Robots-Tag") != "" || rec.Header().Get("Content-Security-Policy") == contentSecurityPolicy || rec.Header().Get("Referrer-Policy") == "no-referrer" {
 		t.Fatal("control failed: /healthz carries the endpoint's headers, so the assertions above prove nothing")
 	}
 }
@@ -521,47 +533,98 @@ func TestRateLimit_TheKeyIsTheClientAddress(t *testing.T) {
 	}
 }
 
-func TestRateLimit_MemoryIsBoundedAndTheLeastRecentlySeenIsForgotten(t *testing.T) {
-	c := &clock{t: time.Unix(1_700_000_000, 0)}
-	l := newLimiter(2, 50, c.now)
-	for i := 0; i < 20000; i++ {
-		l.allow(fmt.Sprintf("10.%d.%d.%d", i>>16&255, i>>8&255, i&255))
+func TestRateLimit_MemoryIsBoundedAFloodOfAddressesCannotGrowTheTableAndSharesOneOverflowBucket(t *testing.T) {
+	// a stack whose limiter holds at most 50 clients; the limiter is the platform's (internal/ratelimit), reached through the endpoint's own Config
+	s := newStack(t, func(c *Config) { c.RatePerMin = 2; c.MaxClients = 50 })
+	tok := s.token(item1)
+	bucket := func(i int) string { return fmt.Sprintf("10.%d.%d.%d:4000", i>>16&255, i>>8&255, i&255) }
+	for i := 0; i < 2000; i++ {
+		s.do("GET", "/u/"+tok, "", nil, bucket(i))
 	}
-	if n := l.size(); n != 50 {
-		t.Fatalf("the limiter holds %d buckets after 20000 clients, want its bound of 50", n)
+	lim, ok := s.ep.limit.(*ratelimit.Limiter)
+	if !ok {
+		t.Fatalf("the endpoint's limiter is a %T", s.ep.limit)
 	}
-	// LRU: a key used again is kept while the one used longest ago goes
-	l = newLimiter(2, 3, c.now)
-	l.allow("a")
-	l.allow("b")
-	l.allow("c")
-	l.allow("a") // a is now the most recent; b the oldest
-	l.allow("d") // forgets b
-	for _, k := range []string{"a", "c", "d"} {
-		if _, ok := l.byKey[k]; !ok {
-			t.Errorf("%s was forgotten", k)
+	if n := lim.Size(); n != 50 {
+		t.Fatalf("the limiter holds %d buckets after 2000 clients, want its bound of 50", n)
+	}
+	// the clients that had a bucket of their own keep it: a flood of strangers does not push them out
+	if r := s.do("GET", "/u/"+tok, "", nil, bucket(0)); r.status != 200 {
+		t.Fatalf("a client that was there before the flood = %d", r.status)
+	}
+	// a client with no room shares ONE overflow bucket of 10 times the size (20 here) with every other: after it is spent, a stranger is limited whoever it is
+	limited := 0
+	for i := 5000; i < 5100; i++ {
+		if s.do("GET", "/u/"+tok, "", nil, bucket(i)).status == 429 {
+			limited++
 		}
 	}
-	if _, ok := l.byKey["b"]; ok {
-		t.Error("b, the least recently seen, was kept")
+	if limited == 0 {
+		t.Fatal("a hundred strangers all got through: the overflow bucket does not limit")
 	}
-	// the control: below its bound the limiter forgets nobody
-	l = newLimiter(2, 10000, c.now)
-	for i := 0; i < 50; i++ {
-		l.allow(fmt.Sprint(i))
+	// the control: below its bound the limiter gives every client a bucket of its own and nobody shares
+	roomy := newStack(t, func(c *Config) { c.RatePerMin = 2; c.MaxClients = 10000 })
+	rt := roomy.token(item1)
+	for i := 0; i < 100; i++ {
+		if r := roomy.do("GET", "/u/"+rt, "", nil, bucket(i)); r.status != 200 {
+			t.Fatalf("client %d of a roomy table = %d", i, r.status)
+		}
 	}
-	if l.size() != 50 {
-		t.Fatalf("a limiter far below its bound holds %d of 50 clients", l.size())
+}
+
+// BEHIND A PROXY (Phase 8 B4). The endpoint's bucket is the recipient's, not the proxy's, when the platform is told which peers are proxies; and a peer that is not one cannot choose its bucket.
+func TestRateLimit_BehindATrustedProxyEveryRecipientHasTheirOwnBucketAndAForgedHeaderFromAnyoneElseChoosesNothing(t *testing.T) {
+	trusted := clientip.New([]netip.Prefix{netip.MustParsePrefix("10.1.0.0/16")})
+	s := newStack(t, func(c *Config) { c.RatePerMin = 3; c.ClientKey = trusted.Key })
+	tok := s.token(item1)
+	hit := func(remote, xff string) int {
+		r := httptest.NewRequest("GET", "/u/"+tok, nil)
+		r.RemoteAddr = remote
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		w := httptest.NewRecorder()
+		s.h.ServeHTTP(w, r)
+		return w.Code
 	}
-	// and a forgotten client starts with a full bucket: that is the whole cost of the bound
-	l = newLimiter(1, 1, c.now)
-	l.allow("x")
-	if ok, _ := l.allow("x"); ok {
-		t.Fatal("a second request in the same instant was allowed")
+	// one recipient behind the proxy uses up their own 3; another recipient behind the same proxy is untouched
+	for i := 0; i < 3; i++ {
+		if c := hit("10.1.0.5:1", "198.51.100.1"); c != 200 {
+			t.Fatalf("recipient one, request %d = %d", i+1, c)
+		}
 	}
-	l.allow("y") // forgets x
-	if ok, _ := l.allow("x"); !ok {
-		t.Fatal("a forgotten client did not start with a full bucket")
+	if c := hit("10.1.0.5:2", "198.51.100.1"); c != 429 {
+		t.Fatalf("recipient one's 4th request = %d, want 429", c)
+	}
+	if c := hit("10.1.0.5:3", "198.51.100.2"); c != 200 {
+		t.Fatalf("recipient two was limited by recipient one: %d", c)
+	}
+	// an attacker straight at the service (not a proxy) rotates a forged header: one bucket, its own
+	ok := 0
+	for i := 0; i < 20; i++ {
+		if hit("203.0.113.7:4000", fmt.Sprintf("198.51.100.%d", 10+i)) == 200 {
+			ok++
+		}
+	}
+	if ok != 3 {
+		t.Fatalf("a forged X-Forwarded-For from an untrusted peer bought %d requests, want its own 3", ok)
+	}
+	// the control: the same endpoint with NO trusted proxy puts everybody behind the proxy in one bucket (the old behaviour, and the reason for the dial)
+	plain := newStack(t, func(c *Config) { c.RatePerMin = 3 })
+	pt := plain.token(item1)
+	n200 := 0
+	for i := 0; i < 20; i++ {
+		r := httptest.NewRequest("GET", "/u/"+pt, nil)
+		r.RemoteAddr = "10.1.0.5:1"
+		r.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", i+1))
+		w := httptest.NewRecorder()
+		plain.h.ServeHTTP(w, r)
+		if w.Code == 200 {
+			n200++
+		}
+	}
+	if n200 != 3 {
+		t.Fatalf("without a trusted proxy 20 recipients behind it got %d requests, want one shared bucket of 3", n200)
 	}
 }
 
@@ -720,7 +783,7 @@ func TestMount_TheRoutesAreTheStacksAndWithoutThemThePathIsTheCatchAll404(t *tes
 	bare := httpapi.NewHandler(httpapi.Deps{Pinger: okPinger{}, ReadyTimeout: time.Second})
 	rec := httptest.NewRecorder()
 	bare.ServeHTTP(rec, httptest.NewRequest("GET", "/u/"+tok, nil))
-	if rec.Code != 404 || !strings.Contains(rec.Body.String(), `"not_found"`) || rec.Header().Get("Content-Security-Policy") != "" {
+	if rec.Code != 404 || !strings.Contains(rec.Body.String(), `"not_found"`) || rec.Header().Get("Content-Security-Policy") != secheaders.DefaultCSP {
 		t.Fatalf("an unmounted /u/ answered %d %s", rec.Code, rec.Body.String())
 	}
 	// and the mounted one never answers the envelope for anything under /u/
@@ -825,7 +888,7 @@ func TestDocs_UnsubscribeMDMatchesTheRoutesTheHeadersAndTheDials(t *testing.T) {
 		}
 		for _, need := range []string{
 			"PLATFORM_UNSUBSCRIBE_SECRET", "PLATFORM_PUBLIC_BASE_URL", "PLATFORM_UNSUBSCRIBE_RATE_PER_MIN", "List-Unsubscribe=One-Click", "RFC 8058",
-			"Cache-Control: no-store", "X-Robots-Tag: noindex", "Referrer-Policy: no-referrer", "X-Content-Type-Options: nosniff", "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'",
+			"Cache-Control: no-store", "X-Robots-Tag: noindex", "Referrer-Policy: no-referrer", "X-Content-Type-Options: nosniff", "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
 			"base64url", "unsub|v1|", "54 characters", "Retry-After", "unsubscribe_not_configured", "forwarded-for", "429", "405", "/64",
 		} {
 			if !strings.Contains(doc, need) {

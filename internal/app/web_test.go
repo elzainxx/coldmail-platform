@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coldmail-platform/platform/internal/config"
+	"github.com/coldmail-platform/platform/internal/secheaders"
 )
 
 // The wiring of the web app (Phase 6 A2): PLATFORM_WEB_DIR switches the serving on in the real service, over a real listener, and with it off the service is what it was. internal/webapp's own tests
@@ -105,7 +106,7 @@ func TestRun_TheServiceServesTheBuiltAppAndEveryPlatformPathKeepsItsAnswer(t *te
 		if a.code != b.code || sameAnswer(a.body) != sameAnswer(b.body) || a.header.Get("Content-Type") != b.header.Get("Content-Type") {
 			t.Errorf("GET %s differs with the app on: off %d %q, on %d %q", p, a.code, a.body, b.code, b.body)
 		}
-		if b.body == testIndex || b.header.Get("Content-Security-Policy") != "" {
+		if b.body == testIndex || b.header.Get("Content-Security-Policy") != secheaders.DefaultCSP { // the platform's own paths carry the middleware's default policy, never the app's
 			t.Errorf("GET %s was answered by the app", p)
 		}
 	}
@@ -118,7 +119,7 @@ func TestRun_TheServiceServesTheBuiltAppAndEveryPlatformPathKeepsItsAnswer(t *te
 
 	// the twin: with the dial unset the same pages are the 404 envelope they always were, and there is no /config.json
 	for _, p := range []string{"/", "/jobs", "/config.json", "/assets/app-abc123.js"} {
-		if r := get(t, "http://"+off.addr+p); r.code != http.StatusNotFound || !strings.Contains(r.body, `"code":"not_found"`) || r.header.Get("Content-Security-Policy") != "" {
+		if r := get(t, "http://"+off.addr+p); r.code != http.StatusNotFound || !strings.Contains(r.body, `"code":"not_found"`) || r.header.Get("Content-Security-Policy") != secheaders.DefaultCSP {
 			t.Errorf("GET %s with no PLATFORM_WEB_DIR = %d %q, want the 404 envelope", p, r.code, r.body)
 		}
 	}

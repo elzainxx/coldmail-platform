@@ -70,6 +70,8 @@ type Reconciler struct {
 	lastFail time.Time // the last time a failed read of the switches was logged
 	passes   int64
 	looping  bool
+	busy     map[string]bool // module -> a pass over it is still running (a module that does not answer must not hold the others back)
+	inflight sync.WaitGroup  // the module passes Run started and has not yet seen end
 }
 
 // moduleTrack is what the loop remembers of one module (memory only: a new leader starts again, and judges the module afresh from what it reads).
@@ -95,7 +97,7 @@ func NewReconciler(c ReconcilerConfig) (*Reconciler, error) {
 	case c.Every < 0 || c.AlertAfter < 0 || c.CallBudget < 0:
 		return nil, errors.New("switches: the reconcile loop's times cannot be negative")
 	}
-	r := &Reconciler{store: c.Store, dials: c.Dials, gate: c.Gate, alerts: c.Alerts, every: c.Every, after: c.AlertAfter, budget: c.CallBudget, log: c.Log, now: c.Now, mods: map[string]*moduleTrack{}}
+	r := &Reconciler{store: c.Store, dials: c.Dials, gate: c.Gate, alerts: c.Alerts, every: c.Every, after: c.AlertAfter, budget: c.CallBudget, log: c.Log, now: c.Now, mods: map[string]*moduleTrack{}, busy: map[string]bool{}}
 	if r.alerts == nil {
 		r.alerts = alerts.Nop
 	}
@@ -128,8 +130,9 @@ func (r *Reconciler) Run(ctx context.Context) error {
 		r.mu.Unlock()
 	}()
 	r.log.InfoContext(ctx, "the switch reconcile loop started", "every", r.every.String(), "alert_after", r.after.String())
+	defer r.inflight.Wait() // a pass over a module that is still running is ended by the same context, and waited for before Run returns
 	for ctx.Err() == nil {
-		r.Tick(ctx)
+		r.pass(ctx, false)
 		t := time.NewTimer(r.every)
 		select {
 		case <-ctx.Done():
@@ -140,8 +143,12 @@ func (r *Reconciler) Run(ctx context.Context) error {
 	return nil
 }
 
-// Tick is one pass: ask the gate (a standby does nothing), read the switches from the database, and reconcile the three modules at once, each within its own budget.
-func (r *Reconciler) Tick(ctx context.Context) {
+// Tick is one pass, waited for: ask the gate (a standby does nothing), read the switches from the database, and reconcile the three modules at once, each within its own budget. It returns when the three are done.
+func (r *Reconciler) Tick(ctx context.Context) { r.pass(ctx, true) }
+
+// pass is Tick; with wait false (Run's) it returns as soon as the module passes are started and does not wait for them, and a module whose pass of an earlier tick is STILL RUNNING is skipped this time: one
+// module that answers slowly (or not at all, for the length of its budget) never holds back the halt or the restore of another, nor the next tick. Run waits for what is still running before it returns.
+func (r *Reconciler) pass(ctx context.Context, wait bool) {
 	if !r.leads(ctx) {
 		return
 	}
@@ -158,13 +165,42 @@ func (r *Reconciler) Tick(ctx context.Context) {
 		}
 		return
 	}
-	var wg sync.WaitGroup
+	var started sync.WaitGroup
 	for _, m := range Modules() {
-		wg.Go(func() { r.reconcileModule(ctx, st, m) })
+		if !r.begin(m) {
+			continue // its pass of an earlier tick has not ended: that pass is still working on it
+		}
+		started.Add(1)
+		r.inflight.Add(1)
+		go func() {
+			defer r.inflight.Done()
+			defer started.Done()
+			defer r.end(m)
+			r.reconcileModule(ctx, st, m)
+		}()
 	}
-	wg.Wait()
+	if wait {
+		started.Wait()
+	}
 	r.mu.Lock()
 	r.passes++
+	r.mu.Unlock()
+}
+
+// begin marks the module's pass as running and says whether the caller may start it (false: one is running already).
+func (r *Reconciler) begin(module string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.busy[module] {
+		return false
+	}
+	r.busy[module] = true
+	return true
+}
+
+func (r *Reconciler) end(module string) {
+	r.mu.Lock()
+	delete(r.busy, module)
 	r.mu.Unlock()
 }
 

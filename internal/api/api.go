@@ -24,7 +24,9 @@
 // STREAMING. results.csv writes through internal/csvsafe a page of results at a time and flushes after each; once the first byte is out a failure can only abort the connection (a status line
 // cannot be taken back), which the client sees as a truncated body, never as a complete-looking file.
 //
-// NOT HERE: CORS (the UI is served from the API's own origin or through a proxy that adds what it needs), rate limiting, and any admin route (the admin console is a parallel writer through the
+// RATE LIMITS (Phase 8 B4): Deps.Limits, taken in auth.go: a bucket per signed-in user once the login is verified, and a bucket per client address for requests authentication refuses.
+//
+// NOT HERE: CORS (the UI is served from the API's own origin, and no Access-Control header is ever sent), and any admin route (the admin console is a parallel writer through the
 // same store, with its own authentication).
 package api
 
@@ -39,6 +41,7 @@ import (
 	"github.com/coldmail-platform/platform/internal/auth"
 	"github.com/coldmail-platform/platform/internal/jobs"
 	"github.com/coldmail-platform/platform/internal/logging"
+	"github.com/coldmail-platform/platform/internal/ratelimit"
 	"github.com/coldmail-platform/platform/internal/suppress"
 	"github.com/coldmail-platform/platform/internal/tenant"
 	"github.com/coldmail-platform/platform/internal/usersettings"
@@ -109,6 +112,12 @@ type Deps struct {
 	// Halted says which modules the panic switch and the kill switches halt (Phase 8 B1: GET /v1/me carries `halted` and `halted_modules`, account.go). *switches.Store satisfies it. nil means none is ever reported
 	// halted (the production wiring always gives it).
 	Halted HaltView
+	// Limits is the platform's rate limiter as this API uses it (Phase 8 B4: internal/ratelimit, Set.APIGate): one bucket per authenticated user, and one per client address for the requests that authentication refused (the
+	// over-limit one is answered 429 instead of the 401). nil limits nothing.
+	Limits ratelimit.Gate
+	// MaxConcurrentUploads is how many requests with a body of more than 1 MiB (a create, an import) the process reads at once (PLATFORM_MAX_CONCURRENT_UPLOADS; uploads.go); 0 means DefaultMaxConcurrentUploads. The next one is
+	// answered 429 and reads nothing.
+	MaxConcurrentUploads int
 }
 
 // API serves the job routes. It holds nothing that changes after New, so it is safe for concurrent use.
@@ -125,6 +134,8 @@ type API struct {
 	m3gate   M3Gate             // nil: no entitlement gate
 	imp      Impersonation      // nil: a request that carries X-Impersonation is refused (impersonation.go)
 	halted   HaltView           // nil: GET /v1/me reports nothing halted (account.go)
+	limits   ratelimit.Gate     // nil: no rate limit (auth.go)
+	uploads  chan struct{}      // the slots of the big uploads in flight (uploads.go)
 }
 
 // New builds the API. A missing dependency or a ResultsPageMax out of range is a wiring bug and an error at start-up, never a route that fails later.
@@ -136,6 +147,13 @@ func New(d Deps) (*API, error) {
 		return nil, errors.New("api.New: no token verifier")
 	case isNil(d.Resolver):
 		return nil, errors.New("api.New: no tenant resolver")
+	}
+	slots := d.MaxConcurrentUploads
+	if slots == 0 {
+		slots = DefaultMaxConcurrentUploads
+	}
+	if slots < 1 || slots > 64 {
+		return nil, fmt.Errorf("api.New: the number of concurrent uploads must be between 1 and 64, got %d", slots)
 	}
 	pageMax := d.ResultsPageMax
 	if pageMax == 0 {
@@ -172,7 +190,7 @@ func New(d Deps) (*API, error) {
 	if !isNil(d.Impersonation) {
 		imp = d.Impersonation
 	}
-	return &API{svc: d.Service, verifier: d.Verifier, resolver: d.Resolver, log: logging.Contextual(log), pageMax: pageMax, settings: settings, account: account, supp: supp, m3: m3a, m3gate: m3g, imp: imp, halted: d.Halted}, nil
+	return &API{svc: d.Service, verifier: d.Verifier, resolver: d.Resolver, log: logging.Contextual(log), pageMax: pageMax, settings: settings, account: account, supp: supp, m3: m3a, m3gate: m3g, imp: imp, halted: d.Halted, limits: d.Limits, uploads: make(chan struct{}, slots)}, nil
 }
 
 // isNil is true for a nil interface and for an interface holding a nil pointer (a wiring bug that would otherwise panic at the first request).

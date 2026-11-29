@@ -27,6 +27,7 @@ import (
 	"github.com/coldmail-platform/platform/internal/admin"
 	"github.com/coldmail-platform/platform/internal/auth"
 	"github.com/coldmail-platform/platform/internal/logging"
+	"github.com/coldmail-platform/platform/internal/ratelimit"
 	"github.com/coldmail-platform/platform/internal/switches"
 	"github.com/coldmail-platform/platform/internal/tenant"
 )
@@ -118,6 +119,10 @@ type Deps struct {
 	SwitchDials switches.Dials
 	// SwitchCache is the process's cached reading of the switches (*switches.Store): dropped after a change so that this process sees it at once; nil: nothing to drop.
 	SwitchCache SwitchCache
+
+	// Limits is the platform's rate limiter as the admin API uses it (Phase 8 B4: internal/ratelimit, Set.AdminGate): one bucket per administrator once the second factor and the live session were checked, and one per
+	// client address for every request that authentication refused, a user who is no administrator included (the over-limit one is answered 429 instead of the 401 or 403). nil limits nothing.
+	Limits ratelimit.Gate
 }
 
 // API serves the admin routes. It holds nothing that changes after New.

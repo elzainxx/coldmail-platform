@@ -1,0 +1,8 @@
+# The image scan's allowlist (.github/workflows/security.yml, job `images`). EMPTY on purpose: every HIGH or CRITICAL vulnerability with a fix available fails the scan.
+#
+# An entry is allowed only as a decision somebody wrote down (scripts/check-scan-allowlist.sh, run by the `gates` workflow on every push and, with the scan's own findings, by the
+# `security` workflow): the line above it says why it is not fixed and whose it is to fix, the line itself ends with the date Trivy stops ignoring it, and an entry that matches no
+# finding of the scan is itself a failure. Example (a comment here, not an entry):
+#
+#   # reason: the fixed package is not in the pinned base image's repository yet; owner: the platform maintainer, tracked in Docs/security-review.md as SR-xx
+#   CVE-2026-00000 exp:2027-01-31

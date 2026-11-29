@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/coldmail-platform/platform/internal/alerts"
 	"github.com/coldmail-platform/platform/internal/breakglass"
+	"github.com/coldmail-platform/platform/internal/config"
 	"github.com/coldmail-platform/platform/internal/jobengine"
 	"github.com/coldmail-platform/platform/internal/metrics"
 	"github.com/coldmail-platform/platform/internal/watch"
@@ -334,6 +336,7 @@ func TestOperationsMetricsDoc_NamesExactlyTheMetricsTheServiceCanEmitWithTheirTy
 	_ = os.WriteFile(filepath.Join(filepath.Dir(src.BackupMarker), "last_failure"), []byte("x"), 0o644)
 	reg := metrics.NewRegistry()
 	obs := registerMetrics(reg, src)
+	mustSet(t, config.Config{Security: config.SecurityDials{RateLimitEnabled: true, LoginPerMinuteIP: 1, LoginPerMinuteAccount: 1, RefreshPerMinuteIP: 1, SessionPerMinuteIP: 1, APIPerMinuteUser: 1, APIAnonPerMinuteIP: 1, AdminPerMinute: 1}, UnsubscribeRatePerMin: 1}).Limits.Register(reg) // the rate limiter registers its own two metrics (Phase 8 B4, security.go)
 	obs.RequestStarted()
 	obs.RequestDone("GET /v1/jobs", 200, time.Millisecond)
 	// the overflow counter has a series only once a family overflowed: make one that does, and leave it out of the comparison
@@ -407,4 +410,14 @@ func TestOperationsMetricsDoc_NamesExactlyTheMetricsTheServiceCanEmitWithTheirTy
 	if len(missingInDoc)+len(missingInCode)+len(wrong) != 0 {
 		t.Errorf("Docs/operations-metrics.md and the service disagree:\n  emitted and not documented: %v\n  documented and not emitted: %v\n  type or labels differ: %v", missingInDoc, missingInCode, wrong)
 	}
+}
+
+// mustSet builds the security kit of a configuration (the rate limiter that registers coldmail_ratelimit_*).
+func mustSet(t *testing.T, cfg config.Config) securityKit {
+	t.Helper()
+	k, err := newSecurity(cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
 }

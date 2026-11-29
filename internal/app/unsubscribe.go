@@ -8,6 +8,7 @@ import (
 
 	"github.com/coldmail-platform/platform/internal/config"
 	"github.com/coldmail-platform/platform/internal/jobs"
+	"github.com/coldmail-platform/platform/internal/ratelimit"
 	"github.com/coldmail-platform/platform/internal/unsubscribe"
 	"github.com/coldmail-platform/platform/internal/unsubscribe/endpoint"
 )
@@ -56,13 +57,22 @@ func (d *apiDeps) buildUnsubscribeEndpoint(pool *pgxpool.Pool, cfg config.Config
 	if d.Unsub == nil {
 		return nil
 	}
-	ep, err := endpoint.New(endpoint.Config{
+	epCfg := endpoint.Config{
 		Signer:       d.Unsub,
 		Items:        d.Jobs,
 		Suppressions: endpoint.SuppressionsOf(pool),
 		RatePerMin:   cfg.UnsubscribeRatePerMin,
 		Logger:       log,
-	})
+	}
+	// Phase 8 B4: the recipient is counted by THEIR address (the trusted-proxy-aware reader), through the platform's one limiter (so the decisions are in the metrics). With the limiter switched off the
+	// endpoint keeps its own (this public, unauthenticated write is never unlimited), and still reads the client's address the same way.
+	if d.Limits != nil {
+		epCfg.ClientKey = d.Limits.ClientKey
+		if l := d.Limits.Limiter(ratelimit.ClassUnsubscribe); l != nil { // a typed nil must never become the interface
+			epCfg.Limiter = l
+		}
+	}
+	ep, err := endpoint.New(epCfg)
 	if err != nil {
 		return fmt.Errorf("build the unsubscribe endpoint: %w", err)
 	}

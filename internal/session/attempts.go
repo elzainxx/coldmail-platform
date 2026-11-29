@@ -13,7 +13,7 @@ import (
 // the administrator's own count again (the address's keeps running: it is the one the attacker cannot reset).
 //
 // WHAT IT IS NOT. It lives in this process's memory: with several instances each has its own count (the limit per administrator is Attempts times the instances in the worst case, which a 128-bit code does not
-// notice), and a restart forgets it. It is the limiter of this one route; platform-wide limiters are Phase 8's chunk B4. It remembers at most maxKeys keys (a key with no live failure and no lock is dropped
+// notice), and a restart forgets it. It is the limiter of this one route; platform-wide limiters are internal/ratelimit (Phase 8, chunk B4). It remembers at most maxKeys keys (a key with no live failure and no lock is dropped
 // first, then the oldest).
 
 // AttemptWindow is the span in which failures are counted and for which a lock lasts: fifteen minutes.
@@ -137,8 +137,8 @@ func (a *attempts) makeRoom(now time.Time, adding int) {
 	}
 }
 
-// defaultClientIP is the address a request came from, as the connection says: the host of RemoteAddr, an IPv6 address as its /64. Behind a reverse proxy that is the proxy's address until the platform
-// is told which forwarded header to trust (Phase 8, B4: Config.ClientIP is where that goes), so every client shares one count there; the count per administrator is the one that matters then.
+// defaultClientIP is the address a request came from, as the connection says: the host of RemoteAddr, an IPv6 address as its /64. It is the fallback of a service built with no rate limiter (no Config.Limits): with one, Config.ClientIP is the
+// trusted-proxy-aware reader of internal/clientip (Phase 8, B4), which believes X-Forwarded-For only from the proxies the operator names, so behind a proxy the count is the real client's.
 func defaultClientIP(r *http.Request) string {
 	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {

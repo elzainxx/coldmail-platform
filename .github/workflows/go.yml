@@ -36,6 +36,7 @@ on:
       - 'Docs/migrator-reference.md'
       - 'Docs/probe-reference.md'
       - 'Docs/phase-2-spec.md'
+      - 'Docs/security-review.md'
       - 'scripts/check-test-floors.sh'
       - '.github/workflows/go.yml'
   pull_request:
@@ -53,6 +54,7 @@ on:
       - 'Docs/migrator-reference.md'
       - 'Docs/probe-reference.md'
       - 'Docs/phase-2-spec.md'
+      - 'Docs/security-review.md'
       - 'scripts/check-test-floors.sh'
       - '.github/workflows/go.yml'
   workflow_dispatch:
@@ -104,6 +106,9 @@ jobs:
         run: |
           set -o pipefail
           go test -race -v -count=1 ./... 2>&1 | tee "$RUNNER_TEMP/go-run.log"
+
+      - name: The jobs scope's scenario program judges what the platform answers (tag harness; no database, no Docker)
+        run: go test -race -count=1 -tags harness ./tests/harness/jobscenario/    # the switches' wait, contract and golden answers (tests/harness/jobscenario/switches_test.go): the stages are written against what the real handler says
 
       - name: Declared tests (go test -list, captured for the floor gate)
         run: |

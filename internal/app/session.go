@@ -8,6 +8,7 @@ import (
 
 	"github.com/coldmail-platform/platform/internal/config"
 	"github.com/coldmail-platform/platform/internal/gotrue"
+	"github.com/coldmail-platform/platform/internal/ratelimit"
 	"github.com/coldmail-platform/platform/internal/session"
 )
 
@@ -38,14 +39,16 @@ func newSessionService(cfg config.Config, c *gotrue.Client, served bool, log *sl
 type adminSide struct {
 	Verifier session.TokenVerifier
 	Admins   session.AdminSide
+	// Limits is the rate limiter and client-address reader of the process (Phase 8 B4, security.go); it rides here so that newSessionServiceWith keeps its signature. nil limits nothing.
+	Limits *ratelimit.Set
 }
 
 // adminSideOf is the admin side of the process: the job API's verifier and the admin store's enrolment half. Without the verifier it is empty (and the nil pointer is never put in an interface).
 func adminSideOf(deps apiDeps) adminSide {
 	if deps.Auth == nil || deps.Admin == nil {
-		return adminSide{}
+		return adminSide{Limits: deps.Limits}
 	}
-	return adminSide{Verifier: deps.Auth, Admins: deps.Admin.Enrolment()}
+	return adminSide{Verifier: deps.Auth, Admins: deps.Admin.Enrolment(), Limits: deps.Limits}
 }
 
 // newSessionServiceWith is newSessionService with the admin side: the dials it reads are PLATFORM_ADMIN_SESSION_HOURS and PLATFORM_ADMIN_ENROL_ATTEMPTS.
@@ -53,7 +56,7 @@ func newSessionServiceWith(cfg config.Config, c *gotrue.Client, served bool, log
 	if !served || c == nil {
 		return nil, nil
 	}
-	sc := session.Config{Auth: c, Logger: log, PublicBaseURL: cfg.PublicBaseURL, MaxAge: cfg.SessionMax}
+	sc := session.Config{Auth: c, Logger: log, PublicBaseURL: cfg.PublicBaseURL, MaxAge: cfg.SessionMax, Limits: as.Limits}
 	if as.Verifier != nil && as.Admins != nil {
 		sc.Verifier, sc.Admins = as.Verifier, as.Admins
 		sc.AdminSessionTTL, sc.EnrolAttempts = cfg.AdminSessionTTL, cfg.AdminEnrolAttempts

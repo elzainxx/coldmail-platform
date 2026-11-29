@@ -294,7 +294,7 @@ A process with no watcher says `{"state":"unknown","since":null}`. The first pro
 | 413 | `payload_too_large` | the body is over 64 KiB |
 | 415 | `unsupported_media_type` | the body is not `application/json` |
 | 422 | `restart_required` | the dial of module 1 can only be changed by restarting it |
-| 429 | `rate_limited` | module 1's operator rate limit: wait and try again |
+| 429 | `rate_limited` | the platform's own rate limit of the administrator (or of the client address for refused requests; `Retry-After` in whole seconds), or module 1's operator rate limit: wait and try again |
 | 500 | `internal_error` | anything not listed; the text is in the log under the request id, never sent |
 | 502 | `module_failed` | a module could not do it (`details.module`, `details.reason`: a closed word) |
 | 502 | `module_error` | module 1 answered in a way the console could not use (`details.module` `m1`; `details.module_code` its own stable code when it sent one; `details.reason` `unverified` for a write acknowledged and not shown to have happened) |

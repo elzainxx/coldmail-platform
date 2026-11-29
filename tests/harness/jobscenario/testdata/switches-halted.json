@@ -1,0 +1,13 @@
+{
+  "switches": [
+    {"name": "panic", "engaged": true, "reason": "module two is wrong", "changed_by_name": "Ada", "changed_at": "2026-12-01T10:00:00Z"},
+    {"name": "kill_m1", "engaged": false, "reason": null, "changed_by_name": null, "changed_at": "2026-11-29T08:00:00Z"},
+    {"name": "kill_m2", "engaged": false, "reason": null, "changed_by_name": null, "changed_at": "2026-11-29T08:00:00Z"},
+    {"name": "kill_m3", "engaged": false, "reason": null, "changed_by_name": null, "changed_at": "2026-11-29T08:00:00Z"}
+  ],
+  "modules": [
+    {"module": "m1", "halted": true, "configured": true, "desired": "accept_and_defer", "observed": "accept_and_defer", "converged": true, "since": "2026-12-01T10:00:00Z"},
+    {"module": "m2", "halted": true, "configured": true, "desired": "accept_and_defer", "observed": "accept_and_defer", "converged": true, "since": "2026-12-01T10:00:00Z"},
+    {"module": "m3", "halted": true, "configured": true, "desired": "accept_and_defer", "observed": "accept_and_defer", "converged": true, "since": "2026-12-01T10:00:00Z"}
+  ]
+}

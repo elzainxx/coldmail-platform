@@ -46,6 +46,11 @@ func TestObservabilityDials_TheLogFormatFollowsTheEnvironmentUnlessSet(t *testin
 		{"production", "text", "text"}, {"development", "json", "json"}, {"development", "JSON", "json"}, {"production", " Text ", "text"},
 	} {
 		env := map[string]string{VarEnv: c.env, VarLogFormat: c.format}
+		if strings.EqualFold(strings.TrimSpace(c.env), "production") { // a production service refuses to start without these (security.go: productionCrossCheck)
+			for k, v := range map[string]string{VarJWTIssuer: "https://abcdefgh.supabase.co/auth/v1", VarJWTSecret: strings.Repeat("jwt-", 11), VarPublicBaseURL: "https://app.example.test", VarTrustedProxies: "10.1.0.0/16"} {
+				env[k] = v
+			}
+		}
 		cfg, err := obsLoad(env)
 		if err != nil {
 			t.Fatalf("env %q format %q: %v", c.env, c.format, err)

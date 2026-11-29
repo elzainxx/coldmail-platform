@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -26,7 +27,7 @@ import (
 //	                                           recorded K of module results for the job (so the switch is thrown in the middle of it). --expect-status/--expect-code state what the answer must be (409 conflict for a repeat)
 //	switches [--expect ...]                    GET /v1/admin/switches: the four switches and the three modules, checked against the documented shape and against each other (a module is halted exactly when the
 //	                                           panic or its own kill switch is engaged); printed flat (panic, kill_m1, m1_halted, m1_desired, m1_observed, m1_converged, ...) so that conditions can be stated on it
-//	switch-wait --module M --halted 0|1        polls GET /v1/admin/switches until the module is (not) halted AND converged: the dial the platform reads from the module is the one it wants
+//	switch-wait --module M --halted true|false   polls GET /v1/admin/switches until the module is halted AND converged on the halting dial (true), or no longer halted and put back, nothing asked of it (false)
 //	module-dial --module M [--set V|--expect V --wait S]   the module's OWN dial, read (or set by hand) at the module itself, not through the platform: frontdoor_mode at module 1's operator API, dispatch_mode at module 2's
 //	                                           and module 3's admin API
 //	halt-state --job J [--expect ...]          the job as the platform and the module hold it NOW: the state's fields, the sink's (a send job), module 1's own totals (a module 1 job)
@@ -432,14 +433,45 @@ func waitForResults(ctx context.Context, job string, n int) error {
 	}
 }
 
+// switchWaitDone is the condition cmdSwitchWait waits for, judged on one module row of GET /v1/admin/switches, which is a JSON document with JSON booleans (halted, converged) and nullable strings (desired, observed).
+//
+//   - halted true: the module IS halted, the platform has read the halting value back from the module (converged, and observed is accept_and_defer): the halt has TAKEN.
+//   - halted false: the module is NOT halted and the platform has finished putting it back: nothing is asked of it any more (desired is null: the value it held before was restored and read back, then forgotten, or the
+//     dial was changed by hand and the platform left it alone) and it is converged. `observed` is null in this state BY DESIGN (docs/admin-api.md: the platform reads the dial of a module only while a switch concerns it
+//     or a value waits to be put back), so it is NOT part of the condition: that the module's own dial reads `serving` is proved by reading the MODULE (module-dial), never by the platform's say-so.
+//     Before the restore is done the row reads halted=false, desired=<the prior>, observed=accept_and_defer, converged=false: not done.
+func switchWaitDone(r moduleRow, halted bool) bool {
+	if halted {
+		return r.Halted && r.Converged && r.Observed != nil && *r.Observed == haltedWord
+	}
+	return !r.Halted && r.Converged && r.Desired == nil
+}
+
+// parseHalted reads the --halted flag as the boolean it is: true or 1 (wait until halted and converged), false or 0 (until released and put back). Anything else is a usage error, never a silent "not halted".
+func parseHalted(s string) (bool, error) {
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return false, fmt.Errorf("%q is not true or false", s)
+	}
+	return v, nil
+}
+
 func cmdSwitchWait(args []string) error {
 	fs := flags("switch-wait")
 	var a adminArgs
 	var module string
-	var halted, timeout, pollMS int
+	var halted, haltedSet bool
+	var timeout, pollMS int
 	addAdminFlags(fs, &a)
 	fs.StringVar(&module, "module", "", "m1, m2 or m3")
-	fs.IntVar(&halted, "halted", -1, "1: wait until the module is halted and converged; 0: until it is no longer halted and has been put back (observed serving)")
+	fs.Func("halted", "true (or 1): wait until the module is halted and converged; false (or 0): until it is no longer halted and the platform has put it back (nothing is asked of it)", func(s string) error {
+		v, err := parseHalted(s)
+		if err != nil {
+			return err
+		}
+		halted, haltedSet = v, true
+		return nil
+	})
 	fs.IntVar(&timeout, "timeout", 90, "seconds to wait")
 	fs.IntVar(&pollMS, "poll-ms", 500, "milliseconds between two reads")
 	if err := parse(fs, args); err != nil {
@@ -448,8 +480,8 @@ func cmdSwitchWait(args []string) error {
 	if err := a.need(); err != nil {
 		return err
 	}
-	if (module != "m1" && module != "m2" && module != "m3") || (halted != 0 && halted != 1) || timeout < 1 || pollMS < 100 {
-		return failf(exitUsage, "--module m1|m2|m3, --halted 0|1, --timeout >= 1 and --poll-ms >= 100 are required")
+	if (module != "m1" && module != "m2" && module != "m3") || !haltedSet || timeout < 1 || pollMS < 100 {
+		return failf(exitUsage, "--module m1|m2|m3, --halted true|false, --timeout >= 1 and --poll-ms >= 100 are required")
 	}
 	sg, err := newSigner()
 	if err != nil {
@@ -467,18 +499,12 @@ func cmdSwitchWait(args []string) error {
 		}
 		r, _ := b.moduleByID(module)
 		last = r
-		done := false
-		if halted == 1 {
-			done = r.Halted && r.Converged && r.Observed != nil && *r.Observed == haltedWord
-		} else {
-			done = !r.Halted && r.Converged && r.Observed != nil && *r.Observed == "serving" && (r.Desired == nil || *r.Desired == "serving")
-		}
-		if done {
+		if switchWaitDone(r, halted) {
 			fact("switch_waited", "module", module, "halted", halted, "seconds", round1(time.Since(start).Seconds()), "desired", strOr(r.Desired, "-"), "observed", strOr(r.Observed, "-"), "since", strOr(r.Since, "-"))
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return failf(exitFail, "FAIL switch_converges: after %d s the platform says module %s is halted=%t, desired %s, observed %s, converged=%t (wanted halted=%d)", timeout, module, last.Halted, strOr(last.Desired, "null"), strOr(last.Observed, "null"), last.Converged, halted)
+			return failf(exitFail, "FAIL switch_converges: after %d s the platform says module %s is halted=%t, desired %s, observed %s, converged=%t (wanted halted=%t)", timeout, module, last.Halted, strOr(last.Desired, "null"), strOr(last.Observed, "null"), last.Converged, halted)
 		}
 		time.Sleep(time.Duration(pollMS) * time.Millisecond)
 	}

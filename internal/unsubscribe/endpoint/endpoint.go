@@ -17,15 +17,16 @@
 // package runs the whole handler stack and searches every log line for the token).
 //
 // EVERY RESPONSE, whatever its status, carries Cache-Control: no-store, X-Robots-Tag: noindex, Referrer-Policy: no-referrer, X-Content-Type-Options: nosniff and a Content-Security-Policy of
-// `default-src 'none'; form-action 'self'; style-src 'unsafe-inline'`: the pages are static HTML with one inline style and no external resource, and they do not frame or script.
+// `default-src 'none'; form-action 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'`: the pages are static HTML with one inline style and no external resource, and they do not frame or script.
 //
-// THE RATE LIMIT is a token bucket per client address (the connection's remote address; an IPv6 address counts as its /64), applied BEFORE any HMAC or database work, with bounded memory (an LRU of
-// MaxClients buckets). Behind a reverse proxy the remote address is the proxy's until a deployment phase configures a trusted forwarded-for header, so there every recipient shares one bucket;
-// that is documented in Docs/unsubscribe.md and deliberately not guessed at here (a header trusted by default is a header anybody can forge). A request over the limit is 429 with Retry-After.
+// THE RATE LIMIT is a token bucket per client address (internal/ratelimit, the platform's one limiter; an IPv6 address counts as its /64), applied BEFORE any HMAC or database work, with bounded memory
+// (at most MaxClients buckets; past that, new addresses share one overflow bucket, so a flood of addresses cannot grow the table or push out the buckets of the clients that have one). WHICH ADDRESS: by default
+// the connection's own; behind a reverse proxy internal/app gives Config.ClientKey, which reads X-Forwarded-For ONLY from the proxies the operator named (PLATFORM_TRUSTED_PROXIES, internal/clientip), so a
+// recipient is counted as the recipient and one attacker cannot use up the bucket of everybody behind the proxy (Phase 8 B4: without it this limit was a way to keep every recipient from unsubscribing). A
+// header from any other peer is never read. A request over the limit is 429 with Retry-After.
 package endpoint
 
 import (
-	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -34,16 +35,15 @@ import (
 	"html"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/coldmail-platform/platform/internal/clientip"
 	"github.com/coldmail-platform/platform/internal/jobs"
 	"github.com/coldmail-platform/platform/internal/logging"
+	"github.com/coldmail-platform/platform/internal/ratelimit"
 	"github.com/coldmail-platform/platform/internal/suppress"
 	"github.com/coldmail-platform/platform/internal/unsubscribe"
 )
@@ -98,6 +98,12 @@ type Config struct {
 	RatePerMin int
 	// MaxClients is how many buckets the limiter keeps; 0 means DefaultMaxClients.
 	MaxClients int
+	// Limiter, when set, is the limiter the endpoint uses INSTEAD of one built from RatePerMin, MaxClients and Now (internal/app gives the unsubscribe class of the platform's ratelimit.Set, so its decisions
+	// are counted with the others). nil builds one.
+	Limiter RateLimiter
+	// ClientKey names the client of a request for the limiter; nil is the connection's own address (clientKey). Behind a proxy internal/app gives the trusted-proxy-aware one (internal/clientip), so the
+	// bucket is the recipient's and not the proxy's: with the proxy's address every recipient would share one bucket and one attacker could keep the whole population from unsubscribing.
+	ClientKey func(*http.Request) string
 	// Timeout bounds the store calls of one request; 0 means DefaultTimeout.
 	Timeout time.Duration
 	Logger  *slog.Logger
@@ -113,7 +119,8 @@ type Handler struct {
 	signer  *unsubscribe.Signer
 	items   Items
 	supp    Suppressions
-	limit   *limiter
+	limit   RateLimiter
+	keyOf   func(*http.Request) string
 	timeout time.Duration
 	log     *slog.Logger
 }
@@ -148,9 +155,22 @@ func New(c Config) (*Handler, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
+	limit := c.Limiter
+	if limit == nil {
+		l, err := ratelimit.New(ratelimit.Config{PerMinute: c.RatePerMin, MaxKeys: max, Now: now})
+		if err != nil {
+			return nil, fmt.Errorf("endpoint.New: %w", err)
+		}
+		limit = l
+	}
+	keyOf := c.ClientKey
+	if keyOf == nil {
+		keyOf = func(r *http.Request) string { return clientKey(r.RemoteAddr) }
+	}
 	return &Handler{
 		signer: c.Signer, items: c.Items, supp: c.Suppressions,
-		limit:   newLimiter(c.RatePerMin, max, now),
+		limit:   limit,
+		keyOf:   keyOf,
 		timeout: timeout,
 		log:     logging.Contextual(log),
 	}, nil
@@ -170,8 +190,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// the limit comes before any HMAC or database work, and counts every GET and POST that reaches the endpoint, right or wrong
-	if ok, wait := h.limit.allow(clientKey(r.RemoteAddr)); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(wait)))
+	if d := h.limit.Allow(h.keyOf(r)); !d.Allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(ratelimit.RetryAfterSeconds(d.RetryAfter)))
 		writePage(w, http.StatusTooManyRequests, pageBusy)
 		return
 	}
@@ -242,13 +262,17 @@ func itemTag(itemID string) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-// setHeaders is what every response carries.
+// contentSecurityPolicy is the policy of every page of the endpoint: nothing external, one inline style, a form that posts to this origin, and (Phase 8 B4) no framing and no base element.
+const contentSecurityPolicy = "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"
+
+// setHeaders is what every response carries. The platform's header middleware (internal/secheaders) adds the rest around it (X-Frame-Options, COOP, CORP, Permissions-Policy and, when told, HSTS);
+// the Referrer-Policy is `no-referrer` here, not the middleware's default, because the address of these pages IS the token.
 func setHeaders(h http.Header) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Robots-Tag", "noindex")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'")
+	h.Set("Content-Security-Policy", contentSecurityPolicy)
 }
 
 func writePage(w http.ResponseWriter, status int, body string) {
@@ -298,91 +322,11 @@ func confirmPage(token string) string {
 
 // ---- the rate limit ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+// RateLimiter is what the endpoint asks of a limiter: take a token for a key. *ratelimit.Limiter satisfies it, and so does the counting view of a ratelimit.Set (Set.Limiter).
+type RateLimiter interface {
+	Allow(key string) ratelimit.Decision
+}
+
 // clientKey is the limiter's key for a connection's remote address: the host without its port, an IPv4-mapped IPv6 address as the IPv4 one, an IPv6 address as its /64, and "unknown" when the
-// address cannot be read (every such connection shares one bucket).
-func clientKey(remote string) string {
-	host, _, err := net.SplitHostPort(remote)
-	if err != nil {
-		host = remote
-	}
-	if i := strings.IndexByte(host, '%'); i >= 0 { // a zone
-		host = host[:i]
-	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		return "unknown"
-	}
-	ip = ip.Unmap()
-	if ip.Is6() {
-		p, err := ip.Prefix(64)
-		if err != nil {
-			return "unknown"
-		}
-		return p.String()
-	}
-	return ip.String()
-}
-
-type bucket struct {
-	key    string
-	tokens float64
-	last   time.Time
-}
-
-// limiter is a token bucket per key: it holds up to burst tokens and refills at burst/60 a second. Its memory is bounded by max keys, an LRU: the key seen longest ago is forgotten first (a
-// forgotten key starts again with a full bucket, which is the limiter's only softness, and the price of not growing without bound).
-type limiter struct {
-	mu    sync.Mutex
-	now   func() time.Time
-	burst float64
-	rate  float64 // tokens per second
-	max   int
-	order *list.List // front: most recently seen
-	byKey map[string]*list.Element
-}
-
-func newLimiter(perMin, max int, now func() time.Time) *limiter {
-	return &limiter{now: now, burst: float64(perMin), rate: float64(perMin) / 60, max: max, order: list.New(), byKey: make(map[string]*list.Element)}
-}
-
-// allow takes one token from key's bucket. When there is none it says how long until there is one.
-func (l *limiter) allow(key string) (bool, time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	var b *bucket
-	if el, ok := l.byKey[key]; ok {
-		l.order.MoveToFront(el)
-		b = el.Value.(*bucket)
-		if dt := now.Sub(b.last).Seconds(); dt > 0 {
-			b.tokens = min(l.burst, b.tokens+dt*l.rate)
-		}
-		b.last = now
-	} else {
-		b = &bucket{key: key, tokens: l.burst, last: now}
-		l.byKey[key] = l.order.PushFront(b)
-		for len(l.byKey) > l.max {
-			old := l.order.Back()
-			delete(l.byKey, old.Value.(*bucket).key)
-			l.order.Remove(old)
-		}
-	}
-	if b.tokens >= 1 {
-		b.tokens--
-		return true, 0
-	}
-	return false, time.Duration((1 - b.tokens) / l.rate * float64(time.Second))
-}
-
-// size is how many buckets are held (a test reads it).
-func (l *limiter) size() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return len(l.byKey)
-}
-
-// retryAfterSeconds is the wait rounded UP to whole seconds, at least one.
-func retryAfterSeconds(d time.Duration) int {
-	s := int((d + time.Second - 1) / time.Second)
-	return max(s, 1)
-}
+// address cannot be read (every such connection shares one bucket). It is what a deployment that trusts no proxy keys on (internal/clientip); one behind a proxy gives Config.ClientKey.
+func clientKey(remote string) string { return clientip.PeerKey(remote) }

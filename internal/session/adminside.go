@@ -105,6 +105,9 @@ func (s *Service) me(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, codeNoSession)
 		return
 	}
+	if !s.sessionGate(w, r) {
+		return
+	}
 	if !s.adminOn() {
 		writeJSON(w, http.StatusOK, meBody{})
 		return

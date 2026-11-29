@@ -19,6 +19,7 @@ import (
 	"github.com/coldmail-platform/platform/internal/httpapi"
 	"github.com/coldmail-platform/platform/internal/logging"
 	"github.com/coldmail-platform/platform/internal/metrics"
+	"github.com/coldmail-platform/platform/internal/ratelimit"
 )
 
 // The wiring of the observability dials (Phase 8, chunk B2): the log format follows PLATFORM_ENV, the request id of a trusted proxy is believed and nobody else's, the metrics listener is private and serves
@@ -32,7 +33,11 @@ func TestNewLogger_TheFormatFollowsTheEnvironmentAndTheDialWins(t *testing.T) {
 		{"production", "", true}, {"development", "", false}, {"", "", false}, {"staging", "", false},
 		{"production", "text", false}, {"development", "json", true},
 	} {
-		cfg, err := config.Load(envOf(merge(m3Env(), map[string]string{config.VarDatabaseURL: "postgres://platform_app:x@h/db", config.VarEnv: c.env, config.VarLogFormat: c.format})))
+		extra := map[string]string{config.VarDatabaseURL: "postgres://platform_app:x@h/db", config.VarEnv: c.env, config.VarLogFormat: c.format}
+		if c.env == "production" { // a production service refuses to start without these (internal/config security.go: productionCrossCheck)
+			extra = merge(extra, prodPrerequisites(t))
+		}
+		cfg, err := config.Load(envOf(merge(m3Env(), extra)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -277,6 +282,9 @@ func TestRun_TheStartupLoggerIsJSONInProductionAndTextOtherwise(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		e := merge(m3Env(), map[string]string{config.VarDatabaseURL: closedPortDSN(t), config.VarHTTPAddr: "127.0.0.1:0", config.VarEnv: env})
+		if env == "production" { // a production service refuses to start without these (internal/config security.go: productionCrossCheck)
+			e = merge(e, prodPrerequisites(t))
+		}
 		go func() { done <- Run(ctx, envOf(e), logs) }()
 		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && !strings.Contains(logs.String(), "listening"); time.Sleep(10 * time.Millisecond) {
 		}
@@ -322,6 +330,8 @@ func closedSets() map[string]func(string) bool {
 		"kind":         in(alerts.Kinds()...),
 		"state":        in("on", "off", "unknown", "acquired", "idle", "total", "max"),
 		"check":        in("balance_drift", "reserve_overdrawn"),
+		"class":        in(rateLimitClasses()...), // the classes of internal/ratelimit (Phase 8 B4)
+		"decision":     in("allowed", "limited", "shared_allowed", "shared_limited"),
 		"metric":       func(s string) bool { return strings.HasPrefix(s, metrics.Prefix) },
 		"version":      func(s string) bool { return len(s) >= 1 && len(s) <= 64 && !strings.ContainsAny(s, " \n\"") },
 		"le":           func(s string) bool { return s == "+Inf" || regexp.MustCompile(`^[0-9.e+-]+$`).MatchString(s) },
@@ -558,4 +568,19 @@ func TestVersionFrom_ThePlatformsOwnWordsInTheOrderTheDocumentsSay(t *testing.T)
 	if err != nil || versionLabel(cfg) != "9.9.9" {
 		t.Errorf("the dial does not win: %q, %v", versionLabel(cfg), err)
 	}
+}
+
+// rateLimitClasses are the closed set of the `class` label of coldmail_ratelimit_*: the classes of internal/ratelimit (Phase 8 B4).
+func rateLimitClasses() []string {
+	var out []string
+	for _, c := range ratelimit.Classes() {
+		out = append(out, string(c))
+	}
+	return out
+}
+
+// prodPrerequisites are the dials a production service refuses to start without (internal/config security.go: productionCrossCheck): an issuer, a key source, an https public address and a trusted proxy.
+func prodPrerequisites(t *testing.T) map[string]string {
+	t.Helper()
+	return map[string]string{config.VarJWTSecret: randomSecret(t), config.VarJWTIssuer: "https://abcdefgh.supabase.co/auth/v1", config.VarPublicBaseURL: "https://app.example.test", config.VarTrustedProxies: "127.0.0.1"}
 }

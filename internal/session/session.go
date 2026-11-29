@@ -25,6 +25,7 @@ import (
 
 	"github.com/coldmail-platform/platform/internal/gotrue"
 	"github.com/coldmail-platform/platform/internal/logging"
+	"github.com/coldmail-platform/platform/internal/ratelimit"
 )
 
 // Auth is what the session routes ask of the sign-in service. *gotrue.Client satisfies it.
@@ -64,8 +65,11 @@ type Config struct {
 	AdminSessionTTL time.Duration
 	// EnrolAttempts is how many refused enrolment codes lock an administrator and an address for AttemptWindow (PLATFORM_ADMIN_ENROL_ATTEMPTS, 1 to 100).
 	EnrolAttempts int
-	// ClientIP says which address a request counts against; nil means the connection's own (defaultClientIP). Behind a proxy that is where the trusted forwarded header goes.
+	// ClientIP says which address a request counts against; nil means Limits.ClientKey when Limits is set (the trusted-proxy-aware one of internal/clientip) and the connection's own otherwise
+	// (defaultClientIP).
 	ClientIP func(*http.Request) string
+	// Limits is the platform's rate limiter (Phase 8 B4: internal/ratelimit; the classes are in limits.go). nil limits nothing.
+	Limits *ratelimit.Set
 	// Now is the clock of the attempt limit; nil means time.Now.
 	Now func() time.Time
 }
@@ -84,6 +88,7 @@ type Service struct {
 	sessionTTL time.Duration // how long a verified administrator session counts
 	attempts   *attempts     // the limit of the enrolment code
 	clientIP   func(*http.Request) string
+	limits     *ratelimit.Set // nil limits nothing (limits.go)
 }
 
 // New builds the service. A missing dependency or a lifetime outside 1 to 90 days is a wiring bug and an error at start-up, never a route that fails later.
@@ -117,9 +122,13 @@ func New(c Config) (*Service, error) {
 		s.verifier, s.admins, s.sessionTTL = c.Verifier, c.Admins, c.AdminSessionTTL
 		s.attempts = newAttempts(c.EnrolAttempts, AttemptWindow, c.Now)
 	}
+	s.limits = c.Limits
 	s.clientIP = c.ClientIP
 	if s.clientIP == nil {
 		s.clientIP = defaultClientIP
+		if c.Limits != nil {
+			s.clientIP = c.Limits.ClientKey
+		}
 	}
 	log := c.Logger
 	if log == nil {
@@ -179,6 +188,10 @@ func (s *Service) Mount(mux *http.ServeMux) {
 					// the cookie is not read, no Set-Cookie is written and GoTrue is not called; the line names the wall and nothing the request carried
 					s.log.WarnContext(r.Context(), "session route: a cookie route was refused", "route", rt.pattern, "wall", wall)
 					s.reply(w, r, codeCSRFRefused)
+					return
+				}
+				// the limit comes AFTER the walls: a page of another site cannot spend the signed-in user's own allowance by posting to their browser
+				if !s.throttleCookieRoute(w, r, rt.pattern) {
 					return
 				}
 			}
@@ -251,13 +264,23 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, codeValidationFailed, "field", "password", "why", "invalid")
 		return
 	}
+	// THE LIMITS OF A SIGN-IN (limits.go): per client address AND per account name, before GoTrue is asked, after the body was judged to be a sign-in (so a request that is not one, a cross-site
+	// post among them, spends nobody's allowance). A sign-in that is not a wrong password (it worked, or the sign-in service had no verdict) gives both tokens back: the limit counts guesses.
+	ip, acct, ok := s.loginGate(w, r, req.Email)
+	if !ok {
+		return
+	}
 	ctx, cancel := detached(r)
 	defer cancel()
 	ts, err := s.auth.PasswordLogin(ctx, req.Email, req.Password)
 	if err != nil {
+		if !errors.Is(err, gotrue.ErrInvalidCredentials) {
+			s.loginRefund(ip, acct)
+		}
 		s.fail(w, r, "login", err, nil)
 		return
 	}
+	s.loginRefund(ip, acct)
 	s.give(w, r, "login", ts)
 }
 
@@ -359,6 +382,10 @@ func (s *Service) forgot(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, codeValidationFailed, "field", "email", "why", "invalid")
 		return
 	}
+	// a recovery mail is an email sent to somebody: per client address and per account name (limits.go), and the same answer whether or not the account exists
+	if !s.forgotGate(w, r, req.Email) {
+		return
+	}
 	ctx, cancel := detached(r)
 	defer cancel()
 	if err := s.auth.Recover(ctx, req.Email, s.redirect); err != nil {
@@ -395,6 +422,9 @@ func (s *Service) setPassword(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, codeValidationFailed, "field", "password", "why", "invalid")
 		return
 	}
+	if !s.sessionGate(w, r) {
+		return
+	}
 	ctx, cancel := detached(r)
 	defer cancel()
 	// on this route a token GoTrue does not accept is a link that is no longer valid
@@ -428,6 +458,9 @@ func (s *Service) password(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, codeValidationFailed, "field", "password", "why", "invalid")
 		return
 	}
+	if !s.sessionGate(w, r) {
+		return
+	}
 	ctx, cancel := detached(r)
 	defer cancel()
 	if err := s.auth.UpdatePassword(ctx, access, req.Password); err != nil {
@@ -445,6 +478,9 @@ func (s *Service) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 	access, ok := bearerOf(r)
 	if !ok {
 		s.reply(w, r, codeNoSession)
+		return
+	}
+	if !s.sessionGate(w, r) {
 		return
 	}
 	if !s.adminOn() {
@@ -481,11 +517,25 @@ func (s *Service) mfaVerify(w http.ResponseWriter, r *http.Request) {
 		s.reply(w, r, codeMFAInvalidCode)
 		return
 	}
+	if !s.sessionGate(w, r) { // a six-digit code is guessable: this is the route a guesser uses
+		return
+	}
 	if s.adminOn() {
 		claims, ok := s.verifyBearer(w, r, "mfa/verify", access)
 		if !ok {
 			return
 		}
+		// the guesses at ONE user's second factor are limited whoever they come from (limits.go): the user is the one the platform itself just verified, and the token goes back when the code was right
+		if !s.limits.Gate(ratelimit.ClassMFAUser, w, r, claims.Subject) {
+			return
+		}
+		rec := &statusRecorder{ResponseWriter: w}
+		w = rec
+		defer func() {
+			if rec.status == http.StatusOK {
+				s.limits.Refund(ratelimit.ClassMFAUser, claims.Subject)
+			}
+		}()
 		ctx, cancel := detached(r)
 		st, ok := s.standing(w, r, ctx, "mfa/verify", claims)
 		cancel()

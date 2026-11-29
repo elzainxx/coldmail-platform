@@ -15,12 +15,14 @@ on:
       - 'phase-*'
     paths:
       - 'web/**'
+      - 'internal/webapp/**'
       - 'tests/floors-web.txt'
       - 'scripts/check-test-floors.sh'
       - '.github/workflows/web.yml'
   pull_request:
     paths:
       - 'web/**'
+      - 'internal/webapp/**'
       - 'tests/floors-web.txt'
       - 'scripts/check-test-floors.sh'
       - '.github/workflows/web.yml'
@@ -71,6 +73,19 @@ jobs:
         run: |
           node scripts/check-csp.mjs --selftest
           npm run check:csp
+
+      # The same build, judged by the Go service's own checker against the policy the service sends (internal/webapp/built_test.go: no inline script, no handler, no javascript: address, nothing loaded from another
+      # origin in the page or its stylesheets; Phase 8 B4). The Go test reads the real directory only when PLATFORM_WEB_DIR names it, which is what this step does; the `go` workflow runs the same test with the
+      # dial unset, which proves the checker on fixtures and says it did not read a build.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: The built page against the Content-Security-Policy of the service (the Go checker, the real build)
+        working-directory: .
+        env:
+          PLATFORM_WEB_DIR: ${{ github.workspace }}/web/dist
+        run: go test -count=1 -run 'TestBuiltApp_' -v ./internal/webapp/
 
       # The copy gate (chunk A8): the deny-list of internal words is GENERATED from Docs/jobs-api.md (every error code and `not_allowed` reason) and internal/charge/rules.psv; a new code that is not in the committed list
       # fails here, and the catalogue test (src/copy/copy.test.ts, in the next step) then fails when a code has no user wording or a catalogue string holds an internal word.

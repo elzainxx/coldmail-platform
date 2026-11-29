@@ -31,6 +31,8 @@ The platform serves its metrics in the Prometheus text format on a **private lis
 | `coldmail_http_requests_total` | counter | route, status_class | Requests served on the public listener, by route pattern and the class of the status (`2xx` to `5xx`). |
 | `coldmail_http_request_duration_seconds` | histogram | route | How long the public listener took to serve a request, by route pattern. |
 | `coldmail_http_in_flight_requests` | gauge | none | Requests being served right now. |
+| `coldmail_ratelimit_decisions_total` | counter | class, decision | Requests the rate limiter decided, by class (`login_ip`, `login_account`, `refresh_ip`, `session_ip`, `forgot_account`, `mfa_user`, `api_user`, `api_anon`, `admin`, `unsubscribe_ip`) and decision (`allowed` or `limited` by the key's own bucket; `shared_allowed` or `shared_limited` by the shared overflow bucket that a key with no bucket of its own uses when the class's table is full). Every combination has a series, at 0 until it happens. |
+| `coldmail_ratelimit_keys` | gauge | class | Buckets the class's limiter holds right now. It never exceeds 20000; at the bound new keys use the overflow bucket, and a rising `shared_*` count with a table at its bound is a flood of distinct keys. |
 | `coldmail_jobengine_ticks_total` | counter | none | Passes of the job engine in which this instance led. |
 | `coldmail_jobengine_standby_ticks_total` | counter | none | Passes of the engine that the leader gate refused (this instance was a standby). |
 | `coldmail_jobengine_steps_total` | counter | none | Job steps the engine ran. |

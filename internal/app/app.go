@@ -96,6 +96,13 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 	if err != nil {
 		return err
 	}
+	// The client-address reader, the rate limiter and the HSTS flag (Phase 8 B4, security.go): built before anything that serves a request, and handed to the job API, the admin API, the session routes and the
+	// unsubscribe endpoint through deps.Limits.
+	sec, err := newSecurity(cfg, log)
+	if err != nil {
+		return err
+	}
+	deps.Limits = sec.Limits
 
 	// The built web app (Phase 6 A2), when PLATFORM_WEB_DIR is set: opened here, before the pool, so that a directory that is not the app is a configuration error (exit status 2) and not a service that starts
 	// and answers 404 to every page.
@@ -179,6 +186,7 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 	}
 	reg := metrics.NewRegistry()
 	httpObs := registerMetrics(reg, appMetricsSources(cfg, pool, eng, deps.Alerts, wch))
+	sec.Limits.Register(reg) // coldmail_ratelimit_decisions_total and coldmail_ratelimit_keys (Phase 8 B4)
 
 	// The admin console (Phase 7, admin.go): built over the same stores, after the engine and the entitlement service it reports on.
 	adm, err := newAdminAPI(deps, cfg, gt, ent, eng, log)
@@ -201,8 +209,9 @@ func Run(ctx context.Context, getenv func(string) string, logw io.Writer) error 
 		Mount:        withAdmin(withSession(deps.mount(), sess), adminAPI), // the job API's routes (or nil: then every one of them is the catch-all's 404) and, with the app served, the /session/ routes
 		Web:          web,                                                  // the built web app, or nil: then every path no route took is the catch-all's 404
 
-		TrustedProxies: proxies, // the peers whose X-Request-Id is believed (PLATFORM_TRUSTED_PROXIES; none by default)
-		Observer:       httpObs, // the request counters and the duration histogram of the metrics
+		TrustedProxies: proxies,  // the peers whose X-Request-Id is believed (PLATFORM_TRUSTED_PROXIES; none by default)
+		Observer:       httpObs,  // the request counters and the duration histogram of the metrics
+		HSTS:           sec.HSTS, // Strict-Transport-Security on every response (PLATFORM_HSTS; on by default in production); the other security headers are always on (internal/secheaders)
 	})
 
 	// The startup line names what an operator needs and nothing from the Config struct as a whole.

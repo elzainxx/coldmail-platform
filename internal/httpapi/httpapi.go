@@ -11,6 +11,10 @@
 // otherwise a fresh one. It is echoed in the response header, carried in the request's context and attached to every log line the request produces through the logger's context (internal/logging). One access-log
 // line per request records the method, the ROUTE PATTERN (never the path: the unsubscribe route's path carries a token), the status, the duration, the bytes written and, when a handler authenticated the request, the
 // platform's own user id; never the query string, a header, a body, an address or a credential. The metrics of the service (Deps.Observer) are fed from the same place, by the same route label.
+//
+// THE SECURITY HEADERS (Phase 8, chunk B4). The whole handler is wrapped, outermost, in internal/secheaders: every response (a 404, a 405, a recovered panic, a redirect, every route of every package) carries
+// the same set of security headers, and a handler may replace a value only where it is right for its own kind of answer (the web app's policy, the unsubscribe pages' `no-referrer`). Deps.HSTS adds
+// Strict-Transport-Security. No Access-Control header ever leaves the service. The table of classes and values is Docs/security-review.md, section 5, held by a test over every class of response.
 package httpapi
 
 import (
@@ -24,6 +28,7 @@ import (
 	"time"
 
 	"github.com/coldmail-platform/platform/internal/logging"
+	"github.com/coldmail-platform/platform/internal/secheaders"
 )
 
 // Pinger is the one dependency readiness needs. *pgxpool.Pool satisfies it.
@@ -53,6 +58,9 @@ type Deps struct {
 	TrustedProxies []netip.Prefix
 	// Observer, when set, is told of every request (the metrics of internal/app). nil observes nothing.
 	Observer RequestObserver
+	// HSTS adds `Strict-Transport-Security` to every response (PLATFORM_HSTS: the operator says that TLS is ended in front of this service). The other security headers are not a dial: the handler is
+	// always wrapped in internal/secheaders, so every answer carries them (Phase 8 B4).
+	HSTS bool
 }
 
 // RequestObserver is what the middleware tells the service's metrics about every request. Both calls are made on the request's own goroutine and must not block. route is the closed label of routeLabel, never a path.
@@ -145,7 +153,8 @@ func newHandler(d Deps, extra func(*http.ServeMux)) http.Handler {
 	// 404 or 405; this handler decides which of the two it is and answers in the envelope.
 	mux.HandleFunc("/", s.noRoute(mux))
 
-	return s.requestID(s.accessLog(s.recoverer(mux)))
+	// the security headers are the OUTERMOST layer: a 404, a 405, a recovered panic and every route of every package are inside them (internal/secheaders)
+	return secheaders.Middleware(secheaders.Config{HSTS: d.HSTS})(s.requestID(s.accessLog(s.recoverer(mux))))
 }
 
 // requestID settles the id, exposes it on the response BEFORE anything can fail, and puts it in the context together with the request's scope (internal/logging: what the access log learns from the handlers). The

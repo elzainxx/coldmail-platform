@@ -144,6 +144,11 @@ func (a *API) importSuppressions(w http.ResponseWriter, r *http.Request, p princ
 	if _, ok := a.query(w, r); !ok || a.tooBig(w, r, maxCreateBody) {
 		return
 	}
+	release, ok := a.takeUpload(w, r) // the list is read while it arrives: at most MaxConcurrentUploads of them at once in the process (uploads.go)
+	if !ok {
+		return
+	}
+	defer release()
 	defer extendReadDeadline(w, createBodyWindow)()
 	res, err := a.supp.Import(r.Context(), p.UserID, http.MaxBytesReader(w, r.Body, maxCreateBody), a.svc.MaxRows())
 	if err != nil {

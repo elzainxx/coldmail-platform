@@ -151,6 +151,7 @@ services:
       PLATFORM_DATABASE_URL: postgres://platform_app:${H_PLATFORM_APP_PASSWORD:?}@postgres:5432/postgres
       PLATFORM_HTTP_ADDR: ":8080"
       PLATFORM_ENV: e2e
+      PLATFORM_RATE_LIMIT_ENABLED: "false"   # Phase 8 B4: every request of a harness run comes from one address and one account at test speed; the limits are proved by their own unit tests (internal/ratelimit, internal/session limits tests), and a non-production environment may switch them off
       PLATFORM_LOG_LEVEL: info
       PLATFORM_LOG_FORMAT: json # the stage reads the platform's log as JSON (`"msg":"http_request"`); PLATFORM_ENV=e2e would otherwise give the text format (Phase 8 B2)
       PLATFORM_INSTANCE_ID: e2e-platform

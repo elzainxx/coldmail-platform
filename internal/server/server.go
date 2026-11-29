@@ -21,11 +21,26 @@ type ServerConfig struct {
 	// ShutdownTimeout is how long in-flight requests get to finish after the context is cancelled. A value
 	// of zero or less gives them no time: the drain fails at once and the connections are cut.
 	ShutdownTimeout time.Duration
+	// IdleTimeout is how long a keep-alive connection may wait for its next request before the server closes it; 0 means DefaultIdleTimeout (a connection that is opened and then said nothing would
+	// otherwise be held for ever: Phase 8 B4, finding SR-13).
+	IdleTimeout time.Duration
+	// MaxHeaderBytes caps the request line and headers together; a request over it is refused with a 431 before any handler runs. 0 means DefaultMaxHeaderBytes.
+	MaxHeaderBytes int
 	// Ready, when non-nil, receives the bound address once the listener is open and before Run starts
 	// serving. Run sends exactly once and gives up if its context is cancelled first, so an unread
 	// unbuffered channel cannot wedge it; give the channel a buffer of 1.
 	Ready chan<- net.Addr
 }
+
+// The two limits no dial sets (Phase 8, chunk B4): they are properties of the transport, not of a deployment. A request body has no server-wide read or write timeout on purpose: a bulk upload and a
+// results download are long, and a ReadTimeout would cancel the request of a handler that is still working (net/http's background read ends on the deadline); each handler that reads a body sets its
+// own window (internal/api, internal/session, internal/adminapi, the unsubscribe endpoint), and a connection that sends nothing is closed by ReadHeaderTimeout and, between requests, by IdleTimeout.
+const (
+	// DefaultIdleTimeout is two minutes, what the production edge (Caddy) holds an idle connection to as well.
+	DefaultIdleTimeout = 2 * time.Minute
+	// DefaultMaxHeaderBytes is 64 KiB: the largest legitimate header is a bearer token of at most 8 KiB, a cookie and the usual browser headers (net/http's own default is 1 MiB).
+	DefaultMaxHeaderBytes = 64 << 10
+)
 
 // Run listens on cfg.Addr and serves h until ctx is cancelled, then drains.
 //
@@ -55,9 +70,18 @@ func Run(ctx context.Context, cfg ServerConfig, h http.Handler, setDraining func
 	if err != nil {
 		return fmt.Errorf("listen on %q: %w", cfg.Addr, err)
 	}
+	idle, maxHeader := cfg.IdleTimeout, cfg.MaxHeaderBytes
+	if idle <= 0 {
+		idle = DefaultIdleTimeout
+	}
+	if maxHeader <= 0 {
+		maxHeader = DefaultMaxHeaderBytes
+	}
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		IdleTimeout:       idle,
+		MaxHeaderBytes:    maxHeader,
 		// The server's own diagnostics (TLS handshake noise, unrecovered handler panics) in the same
 		// structured stream as everything else.
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),

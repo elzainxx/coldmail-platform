@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -358,4 +360,72 @@ func TestSwitches_ARunWithNoAlertEngineStillChangesTheSwitch(t *testing.T) {
 func itoa(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
+}
+
+// THE DOCUMENT THE HARNESS STAGES ARE WRITTEN AGAINST. tests/harness/jobscenario/testdata holds three answers of GET /v1/admin/switches (idle, halted, restoring); the scenario program's own tests (switches_test.go there,
+// tag harness) judge its waits on them, and THIS test makes the real handler produce exactly them, member for member, so that what the stages believe the API says and what it says cannot drift apart. The first run of
+// stage J9 on the runner went red after the release because the stage waited for `observed` to be `serving`, which the answer leaves null by design for a module nothing concerns.
+func TestSwitches_TheAnswerIsExactlyTheDocumentsOfTheHarnessStages(t *testing.T) {
+	golden := func(name string) any {
+		b, err := os.ReadFile("../../tests/harness/jobscenario/testdata/" + name + ".json")
+		if err != nil {
+			t.Fatalf("cannot read the golden answer %s (a test that cannot run must fail): %v", name, err)
+		}
+		var v any
+		if err := json.Unmarshal(b, &v); err != nil {
+			t.Fatalf("the golden answer %s is not JSON: %v", name, err)
+		}
+		return v
+	}
+	setSw := func(f *swFake, sw switches.Switch) {
+		for i := range f.state.Switches {
+			if f.state.Switches[i].Name == sw.Name {
+				f.state.Switches[i] = sw
+			}
+		}
+	}
+	prior := &switches.Prior{Value: "serving", Source: switches.SourceNone}
+	for _, c := range []struct {
+		name  string
+		build func(r *swRig)
+	}{
+		{"switches-idle", func(r *swRig) {}},
+		{"switches-halted", func(r *swRig) {
+			setSw(r.fake, switches.Switch{Name: switches.Panic, Engaged: true, Reason: "module two is wrong", ChangedBy: amTarget, ChangedByName: "Ada", ChangedAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)})
+			for i := range r.dials {
+				r.dials[i].obs = switches.Observation{Value: "accept_and_defer", Source: switches.SourceNone}
+			}
+		}},
+		{"switches-restoring", func(r *swRig) {
+			setSw(r.fake, switches.Switch{Name: switches.Panic, Reason: "all clear", ChangedBy: amTarget, ChangedByName: "Bo", ChangedAt: time.Date(2026, 12, 1, 10, 5, 0, 0, time.UTC)})
+			for _, k := range []string{switches.KillM1, switches.KillM2} { // modules 1 and 2 hold the value they are to be put back to; module 3 holds none
+				setSw(r.fake, switches.Switch{Name: k, ChangedAt: time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC), Prior: prior})
+			}
+			r.dials[0].obs = switches.Observation{Value: "accept_and_defer", Source: switches.SourceOverride} // not yet put back
+			r.dials[1].obs = switches.Observation{Value: "serving", Source: switches.SourceNone}              // put back, and the platform has not forgotten the value yet
+		}},
+	} {
+		r := newSwRig(t)
+		c.build(r)
+		rec := r.send(http.MethodGet, "/v1/admin/switches", "")
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", c.name, rec.Code, rec.Body)
+		}
+		var got any
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !reflect.DeepEqual(got, golden(c.name)) {
+			t.Errorf("%s: the answer of GET /v1/admin/switches is not the document the harness stages are written against (tests/harness/jobscenario/testdata/%s.json)\n  got  %s\n  want %v", c.name, c.name, strings.TrimSpace(rec.Body.String()), golden(c.name))
+		}
+	}
+	// THE CONTROL: the comparison can fail: a module that says observed instead of null where nothing concerns it is not the idle document
+	r := newSwRig(t)
+	rec := r.send(http.MethodGet, "/v1/admin/switches", "")
+	var idle map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &idle)
+	idle["modules"].([]any)[0].(map[string]any)["observed"] = "serving"
+	if reflect.DeepEqual(idle, golden("switches-idle")) {
+		t.Error("control: a changed member compared equal to the golden answer")
+	}
 }

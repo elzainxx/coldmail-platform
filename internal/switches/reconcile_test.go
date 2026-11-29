@@ -710,3 +710,75 @@ func TestStatus_ListsTheThreeModulesInOrderAndAFreshLoopHasNothingAsked(t *testi
 		}
 	}
 }
+
+// blockingDial is a dial whose Read waits until released: a module that does not answer for the length of its budget.
+type blockingDial struct {
+	*fakeDial
+	release chan struct{}
+	entered chan struct{}
+}
+
+func (b *blockingDial) Read(ctx context.Context) (Observation, error) {
+	select {
+	case b.entered <- struct{}{}:
+	default:
+	}
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return Observation{}, ctx.Err()
+	}
+	return b.fakeDial.Read(ctx)
+}
+
+// ONE MODULE THAT DOES NOT ANSWER NEVER HOLDS BACK THE OTHERS: Run starts the module passes and does not wait for them, a module whose earlier pass is still running is skipped (not started a second time), and
+// the others are halted, put back by hand edit and restored at the pace of the tick. Tick, the pass the tests and the loop's first statement use, waits for the three.
+func TestReconcile_AModuleThatDoesNotAnswerHoldsBackNeitherTheOthersNorTheNextTick(t *testing.T) {
+	r := newLoopRig(t)
+	slow := &blockingDial{fakeDial: r.dials[2], release: make(chan struct{}), entered: make(chan struct{}, 1)}
+	rec, err := NewReconciler(ReconcilerConfig{Store: r.store, Dials: Dials{M1: r.dials[0], M2: r.dials[1], M3: slow}, Gate: gateFn(func() bool { return true }), Alerts: r.alerts, Every: time.Second, Now: r.clock.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.engage(Panic)
+	rec.pass(context.Background(), false) // returns at once: module 3's Read is stuck
+	<-slow.entered
+	waitFor(t, "modules 1 and 2 halted while module 3 is stuck", func() bool { return r.dials[0].value() == HaltValue && r.dials[1].value() == HaltValue })
+	// a second pass while module 3's first is still running: modules 1 and 2 are looked at again, module 3 is NOT started a second time
+	r1, _, _ := r.dials[0].counts()
+	rec.pass(context.Background(), false)
+	waitFor(t, "module 1 read again by the second pass", func() bool { n, _, _ := r.dials[0].counts(); return n > r1 })
+	if n, _, _ := slow.counts(); n != 0 {
+		t.Errorf("module 3 was read %d times while its first read had not returned (a second pass over it must be skipped)", n)
+	}
+	// a dial changed by hand at module 1 is put back by the NEXT pass although module 3 is still stuck
+	r.dials[0].hand("serving", SourceOverride)
+	rec.pass(context.Background(), false)
+	waitFor(t, "module 1's hand edit put back while module 3 is stuck", func() bool { return r.dials[0].value() == HaltValue })
+	close(slow.release)
+	waitFor(t, "module 3 halted once it answers", func() bool { return r.dials[2].value() == HaltValue })
+	rec.inflight.Wait()
+	rec.mu.Lock()
+	busy := len(rec.busy)
+	rec.mu.Unlock()
+	if busy != 0 {
+		t.Errorf("%d module(s) are still marked busy after every pass ended", busy)
+	}
+	// THE CONTROL: Tick waits for all three (the synchronous pass of the tests): with every dial answering it returns with the work done
+	r.release(Panic)
+	rec.Tick(context.Background())
+	if r.dials[0].value() != "serving" || r.dials[1].value() != "serving" || r.dials[2].value() != "serving" {
+		t.Errorf("Tick returned before the three modules were restored: %q %q %q", r.dials[0].value(), r.dials[1].value(), r.dials[2].value())
+	}
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

@@ -1053,7 +1053,7 @@ jobs_j9_round() {
 
   # the switch of the round: thrown, converged, and module 1 itself says so
   jobs_sw "$sw" engage ${when[@]+"${when[@]}"}
-  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module m1 --halted 1 --timeout 60
+  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module m1 --halted true --timeout 60
   jobs_need "J9 $round: the platform did not report module 1 halted and converged"
   secs="$(jobs_get "$(jobs_fact switch_waited)" seconds)"
   [ "${secs%%.*}" -le 30 ] || die "J9 $round: module 1 took $secs s to converge on the halt (at most 30 s are allowed: the reconcile is every 2 s)"
@@ -1092,7 +1092,7 @@ jobs_j9_round() {
     echo "  module 1 is back and its own dial says $(jobs_get "$(jobs_fact module_dial)" value) ($(jobs_get "$(jobs_fact module_dial)" seconds) s of waiting for it)"
     docker kill -s KILL "$(jobs_cid jobs-a)" >/dev/null 2>&1 || die "J9 $round: could not SIGKILL the platform instance jobs-a"
     jobs_up jobs-a ""
-    jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module m1 --halted 1 --timeout 90
+    jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module m1 --halted true --timeout 90
     jobs_need "J9 $round: the re-created platform instance does not say module 1 is halted and converged (the switch is in the database)"
     echo "  the re-created instance reads the switch from the database and says module 1 is halted and converged: $(jobs_fact switch_waited | cut -c1-240)"
     # a dial changed BY HAND at module 1 while the panic is engaged: the loop puts it back
@@ -1131,7 +1131,7 @@ jobs_j9_round() {
     jobs_sw "$sw" release --expect-status 409 --expect-code conflict
     jobs_j9_ok "$round" a_repeat_of_a_switch_is_a_conflict
   fi
-  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module m1 --halted 0 --timeout 90
+  jobs_scn switch-wait "${JOBS_ADM_ARGS[@]}" --module m1 --halted false --timeout 90
   jobs_need "J9 $round: the platform did not report module 1 released and put back"
   jobs_scn module-dial --module m1 --expect serving --wait 10
   jobs_need "J9 $round: module 1's OWN dial is not serving after the release"

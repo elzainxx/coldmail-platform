@@ -166,6 +166,11 @@ func (a *API) authenticated(next func(w http.ResponseWriter, r *http.Request, p 
 			return
 		}
 		logging.SetUser(r.Context(), t.UserID) // the access log names the authenticated user by the platform's own UUID (Phase 8 B2); for an impersonation, the administrator's own login, not the one viewed
+		// THE USER'S RATE LIMIT (Phase 8 B4): the bucket is the verified login's own platform id, so one user never uses up another's, and an administrator acting as a user is counted as the administrator
+		// (this line is before the impersonation is looked at). A request over it is answered 429 here and reaches nothing.
+		if a.limits != nil && !a.limits.Authenticated(w, r, t.UserID) {
+			return
+		}
 		p, ctx := principal{UserID: t.UserID, AuthUserID: t.AuthUserID}, r.Context()
 		if impersonationRequested(r) { // Phase 7 C7: an administrator's read-only view as a user (impersonation.go); a request without the header takes the line above, unchanged
 			target, who, ok := a.impersonate(w, r, claims, t)
@@ -203,6 +208,10 @@ func (a *API) keysUnavailable(w http.ResponseWriter, r *http.Request, err error)
 // refuse answers a refused login: 401, `unauthenticated`, the fixed message, `WWW-Authenticate: Bearer`, and one log line under the request id naming the reason as a word.
 func (a *API) refuse(w http.ResponseWriter, r *http.Request, why string) {
 	a.log.InfoContext(r.Context(), "authentication refused", "reason", why, "method", r.Method, "path", r.URL.Path)
+	// THE ANONYMOUS RATE LIMIT (Phase 8 B4): a refusal is counted against the client's address, and the one over the limit is answered 429 INSTEAD of the 401 (no WWW-Authenticate, no word about why)
+	if a.limits != nil && !a.limits.Refused(w, r) {
+		return
+	}
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	httpapi.WriteError(w, r, http.StatusUnauthorized, codeUnauthenticated, messages[codeUnauthenticated])
 }

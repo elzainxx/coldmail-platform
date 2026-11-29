@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/coldmail-platform/platform/internal/config"
+	"github.com/coldmail-platform/platform/internal/secheaders"
 )
 
 // The tests of the serving of the built app (Phase 6 A2). Each property has a twin that differs in exactly that property (a request that IS served beside the one that is refused, a second app with other
@@ -184,7 +185,7 @@ func TestServe_EveryAnswerCarriesTheSameFiveHeadersAndTheCacheRuleOfItsKind(t *t
 					"X-Content-Type-Options": "nosniff",
 					"Referrer-Policy":        "no-referrer",
 					"X-Frame-Options":        "DENY",
-					"Permissions-Policy":     "camera=(), microphone=(), geolocation=()",
+					"Permissions-Policy":     secheaders.PermissionsPolicy,
 					"Cache-Control":          c.cache,
 				} {
 					if got := h.Values(name); len(got) != 1 || got[0] != want {

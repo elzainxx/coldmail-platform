@@ -59,20 +59,25 @@ Cache-Control: no-store
 X-Robots-Tag: noindex
 Referrer-Policy: no-referrer
 X-Content-Type-Options: nosniff
-Content-Security-Policy: default-src 'none'; form-action 'self'; style-src 'unsafe-inline'
+Content-Security-Policy: default-src 'none'; form-action 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'
 ```
 
-The pages are static HTML with one inline style: no script, no image, no external resource, nothing to frame.
+The pages are static HTML with one inline style: no script, no image, no external resource, nothing to frame. The platform's header middleware (`internal/secheaders`, [`security-review.md`](security-review.md)) is around the endpoint and adds
+`X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin` and a `Permissions-Policy`, and `Strict-Transport-Security` when `PLATFORM_HSTS` is on; the five headers above are the
+endpoint's own and replace the middleware's defaults (above all `Referrer-Policy`: the address of these pages is the token, so it is `no-referrer`).
 
 ## The rate limit
 
 A token bucket per client address, applied **before** any HMAC or database work and to every GET and POST that reaches the route, right or wrong. `PLATFORM_UNSUBSCRIBE_RATE_PER_MIN` (default 30, 1 to 600) is the
-size of the bucket and its refill per minute: a client address can make that many requests at once and then one every `60 / rate` seconds. Over the limit is `429` with `Retry-After`.
+size of the bucket and its refill per minute: a client address can make that many requests at once and then one every `60 / rate` seconds. Over the limit is `429` with `Retry-After`. It is the platform's one limiter
+(`internal/ratelimit`, class `unsubscribe_ip`), so its decisions are in the metrics (`coldmail_ratelimit_decisions_total`).
 
-- The address is the connection's remote address; an IPv6 address counts as its `/64`, an IPv4-mapped address as the IPv4 one.
-- Memory is bounded: the 10000 most recently seen addresses are remembered; one that was forgotten starts again with a full bucket.
-- **Behind a reverse proxy the remote address is the proxy's.** The platform does not read `X-Forwarded-For` (a header that is trusted by default is a header anybody can forge): until the deployment phase configures
-  a trusted forwarded-for header, every recipient behind the proxy shares ONE bucket, so the dial should be set for the whole population that reaches the edge, not for one person.
+- The address is the client's, as `internal/clientip` reads it: the connection's remote address, or, when that peer is one of the proxies named in `PLATFORM_TRUSTED_PROXIES`, the address the proxy put in `X-Forwarded-For`.
+  An IPv6 address counts as its `/64`, an IPv4-mapped address as the IPv4 one.
+- Memory is bounded: at most 20000 addresses have a bucket of their own; past that, an address with no bucket shares ONE overflow bucket (ten times the size and the refill), so a flood of addresses neither grows the
+  table nor pushes out the buckets of the recipients who already have one.
+- **Behind a reverse proxy, set `PLATFORM_TRUSTED_PROXIES` to the proxy's address.** Without it the remote address is the proxy's and every recipient shares ONE bucket: a single attacker could then keep every recipient from
+  unsubscribing. The forwarded-for header is read ONLY from those peers and only as far as the chain of trusted proxies goes: from any other peer it is ignored, so a caller cannot choose its own bucket by sending one.
 
 ## What an operator must set
 
@@ -102,6 +107,6 @@ informational line is `unsubscribe recorded` with that tag and whether the row w
 ## Not checked, not done
 
 - No real mailbox provider has been asked: how Gmail, Outlook and others treat the headers and the one-click POST is the owner's real-provider smoke test.
-- A forwarded-for header is not trusted (see the rate limit); the public edge, DNS and TLS are the deployment phase's.
+- A forwarded-for header is trusted only from the proxies the operator names (`PLATFORM_TRUSTED_PROXIES`, see the rate limit); the public edge, DNS and TLS are the deployment bundle's (`deploy/`).
 - A removal flow (taking an address off the suppression list) does not exist; nothing deletes a suppression.
 - A job that is running when someone unsubscribes is not changed: the suppression list is applied when a job is confirmed, so the next job leaves the address out and this one may still deliver a message already on its way.

@@ -5,6 +5,7 @@ Source visible for transparency only; all rights reserved (see LICENSE and NOTIC
 The **coldmail platform**: the product shell that users and the admin touch, plus the cross-module record that the three modules were built against.
 It is the first real caller of the module contract. Operating rules: [`CLAUDE.md`](CLAUDE.md). Roadmap and locked decisions: [`Docs/coldmail-platform-build-plan.md`](Docs/coldmail-platform-build-plan.md).
 Phase 0 (groundwork) is specified in [`Docs/phase-0-spec.md`](Docs/phase-0-spec.md).
+Running it: [`Docs/runbook.md`](Docs/runbook.md), [`Docs/go-live-checklist.md`](Docs/go-live-checklist.md), [`Docs/onboarding-runbook.md`](Docs/onboarding-runbook.md); the draft customer wordings: [`Docs/terms-disclosures-draft.md`](Docs/terms-disclosures-draft.md).
 
 **Code** (Phase 0 ships skeletons only — no screens, no business tables): a Go service at the repository root (`cmd/`, `internal/`), a React + TypeScript + Tailwind app in `web/`,
 migrations in `db/migrations/`, and a real-infrastructure harness in `tests/harness/` that builds the three modules from the commits pinned in `tools/modules.lock` and runs them as
