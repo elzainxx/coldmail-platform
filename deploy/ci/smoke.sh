@@ -380,7 +380,7 @@ done
 say "   $ncanary secrets of this run (the password, the access token, the unsubscribe token, the keys, the pepper, the operator keys) were searched for in 7 service logs: none found"
 
 step "from OUTSIDE: only caddy publishes a port, and only 80 and 443"
-pub="$(for c in $(dc ps -aq); do n="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$c")"; docker inspect -f '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostPort}} {{end}}{{end}}' "$c" | tr ' ' '\n' | grep . | sort -u | sed "s/^/$n /"; done | sort -u)"
+pub="$(for c in $(dc ps -aq); do n="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$c")"; docker inspect -f '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{.HostPort}} {{end}}{{end}}' "$c" | tr ' ' '\n' | { grep . || true; } | sort -u | sed "s/^/$n /"; done | sort -u)"   # a container that publishes nothing makes `grep .` exit 1: under pipefail that killed the script silently (the first full run of this step did)
 printf '%s\n' "$pub" | sed 's/^/   published: /'
 [ "$pub" = "$(printf 'caddy 443\ncaddy 80')" ] || fail "the published ports are not exactly caddy's 80 and 443 (see the list above)"
 HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
