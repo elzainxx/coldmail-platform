@@ -139,7 +139,7 @@ test.describe("the module operations and the break-glass screen: accessibility, 
     await audit(failures, theme, 'admin-modules-accounts-m3')
 
     await openSection(page, 'nodes')
-    await expect(page.getByTestId('admin-node-row-e2e-node-active')).toBeVisible()
+    await expect(page.getByTestId('admin-m1-node-e2e-node-active')).toBeVisible()
     await audit(failures, theme, 'admin-modules-nodes')
 
     await openSection(page, 'dials')

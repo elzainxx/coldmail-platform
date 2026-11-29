@@ -12,8 +12,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { adminBreakglassApi } from '../../../api/adminBreakglass.ts'
 import type { ModuleAccount } from '../../../api/adminTypesModules.ts'
 import { isApiError } from '../../../api/errors.ts'
-import { verifiedTotpFactor, verifyFreshMfa } from '../../../auth/mfa.ts'
-import { useSession } from '../../../auth/useSession.ts'
+import { useAdminMfa } from '../../../auth/adminMfa.ts'
+import { verifyFreshMfa } from '../../../auth/mfa.ts'
 import { errorReference, errorText, t } from '../../../copy/index.ts'
 import { Button, FormField, PageHeader, TextInput } from '../../../ui/index.ts'
 import { MfaCodeForm } from '../../auth/MfaCodeForm.tsx'
@@ -41,8 +41,9 @@ interface Failure {
 
 export function BreakGlassPage() {
   const holder = useSecretHolder()
-  const { factors } = useSession()
-  const factor = verifiedTotpFactor(factors)
+  // the platform's own factor of the administrator (GET /session/me), never one of the sign-in service's list; the page is only ever shown by the gate, which is open in this state alone
+  const mfa = useAdminMfa()
+  const factorId = mfa.status === 'ok' ? mfa.factorId : ''
 
   const [accountText, setAccountText] = useState('')
   const [chosenFrom, setChosenFrom] = useState<string | null>(null)
@@ -209,9 +210,7 @@ export function BreakGlassPage() {
                     {mfaNote}
                   </p>
                 )}
-                {factor === null ? (
-                  <p className="text-sm text-status-invalid">{t('admin.breakglass.mfa.noFactor')}</p>
-                ) : fresh ? (
+                {fresh ? (
                   <p role="status" className="rounded-md bg-status-valid-bg px-3 py-2 text-sm text-status-valid">
                     {t('admin.breakglass.mfa.verified')}
                   </p>
@@ -222,7 +221,7 @@ export function BreakGlassPage() {
                       submitLabel={t('admin.breakglass.mfa.submit')}
                       workingLabel={t('admin.breakglass.mfa.working')}
                       onCode={async (code) => {
-                        await verifyFreshMfa(factor.id, code)
+                        await verifyFreshMfa(factorId, code)
                         setMfaNote(null)
                         setFresh(true)
                       }}

@@ -3,7 +3,7 @@
 import type { AuditFilters } from '../../../api/adminTypesAudit.ts'
 
 /**
- * The actions the log can hold (Docs/phase-7-spec.md "Audit actions" and the module actions of Docs/admin-api.md), in the order the select shows them. A row with an action that is not
+ * The actions the log can hold (Docs/phase-7-spec.md "Audit actions", the module actions of Docs/admin-api.md and, since Phase 8, the administrator management, the test alert, the panic and kill switches and module 1's nine), in the order the select shows them. A row with an action that is not
  * in this list is still shown (with its code); it only cannot be picked in the select.
  */
 export const AUDIT_ACTIONS = [
@@ -34,6 +34,21 @@ export const AUDIT_ACTIONS = [
   'module.pool.update',
   'module.config.update',
   'm3.break_glass.reveal',
+  'admin.create',
+  'admin.enrolment_code.issue',
+  'admin.deactivate',
+  'alert.test',
+  'switch.engage',
+  'switch.release',
+  'module.m1.node.drain',
+  'module.m1.node.undrain',
+  'module.m1.node.quarantine',
+  'module.m1.node.unquarantine',
+  'module.m1.node.reaudit',
+  'module.m1.node.warmup_cap.set',
+  'module.m1.node.warmup_cap.clear',
+  'module.m1.config.update',
+  'module.m1.config.clear',
 ] as const
 
 /** The two kinds of row: an action, and the viewing of a user's content (recorded before the content is read). */

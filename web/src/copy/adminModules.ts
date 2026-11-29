@@ -1,4 +1,4 @@
-// The copy of the admin area 'modules' (Phase 7): module health, stuck jobs, the accounts and pools of modules 2 and 3, module 1's nodes (read only) and every module setting.
+// The copy of the admin area 'modules' (Phase 7): module health, stuck jobs, the accounts and pools of modules 2 and 3, module 1's console (nodes, settings and its own record: copy in adminM1.ts) and every module setting.
 // Keys start with 'admin.modules.'. Admin screens use operator vocabulary (module names, job statuses, ids) but never a module's raw text, a stack or a secret: a word the module
 // sends (an error, a reason, a state) reaches the screen only through one of the lines below, and a word with no line reads "Other".
 // The wording of the API's error codes (forbidden, mfa_required, module_failed, module_unconfigured, conflict, validation_failed...) is the shared catalogue's (errors.ts); this file
@@ -35,13 +35,35 @@ export const adminModules = {
   'admin.modules.health.intro':
     'Each module is asked whether it is alive and ready, and modules 2 and 3 also for their own summary. This section refreshes every 15 seconds while the page is visible. Reading a summary can raise that module alert, so it is not asked more often.',
   'admin.modules.health.updated': 'Last updated at {time}',
+
+  // ---- Phase 8: the break-glass watch and the test alert (the health screen's last panel) ----
+  'admin.modules.alerts.title': 'Alerts and break-glass',
+  'admin.modules.alerts.breakglass.label': 'Break-glass (module 3 credential reveal)',
+  'admin.modules.alerts.breakglass.on': 'On',
+  'admin.modules.alerts.breakglass.off': 'Off',
+  'admin.modules.alerts.breakglass.unknown': 'Not known yet',
+  'admin.modules.alerts.breakglass.onNote': 'Module 3 is running with the credential reveal switched on. It should be off in normal operation: follow the break-glass procedure in the runbook to switch it off.',
+  'admin.modules.alerts.breakglass.offNote': 'Module 3 says its credential reveal is not there, as it should be.',
+  'admin.modules.alerts.breakglass.unknownNote':
+    'The platform has not been able to tell yet whether module 3 has its credential reveal switched on. Not known is not the same as off: check module 3 itself if it stays this way.',
+  'admin.modules.alerts.breakglass.since': 'Since {time}.',
+  'admin.modules.alerts.breakglass.lastProbe': 'Last checked {time}.',
+  'admin.modules.alerts.test.intro':
+    'Send a test alert to check that the people who watch the platform receive it. It goes through the same path as a real alert, and the test is recorded in the audit log under your name.',
+  'admin.modules.alerts.test.reason.label': 'Reason (optional)',
+  'admin.modules.alerts.test.reason.hint': '3 to 500 characters, or leave it empty.',
+  'admin.modules.alerts.test.reason.invalid': 'A reason must be 3 to 500 characters, or empty.',
+  'admin.modules.alerts.test.button': 'Send a test alert',
+  'admin.modules.alerts.test.working': 'Sending',
+  'admin.modules.alerts.test.webhook': 'Delivery: webhook. The test alert was handed to the alert address. Look at the receiver to see that it arrived.',
+  'admin.modules.alerts.test.logOnly': 'Delivery: log only. No alert address is set up, so the test alert was only written to the log of this server.',
+  'admin.modules.alerts.test.notQueued': 'The test alert was not accepted: the alert queue is full, or the server is shutting down. Nothing was sent.',
   'admin.modules.health.refreshing': 'Refreshing',
   'admin.modules.health.notConfigured': 'This platform has no address for this module, so nothing can be shown for it.',
   'admin.modules.health.configured.label': 'Address configured',
   'admin.modules.health.operatorKey.label': 'Operator key',
   'admin.modules.health.operatorKey.set': 'Set',
   'admin.modules.health.operatorKey.notSet': 'Not set',
-  'admin.modules.health.operatorKey.none': 'None (no operator interface)',
   'admin.modules.health.live.label': 'Live check',
   'admin.modules.health.live.ok': 'Answering',
   'admin.modules.health.live.down': 'Not answering',
@@ -65,7 +87,7 @@ export const adminModules = {
   'admin.modules.health.error.timeout': 'The module did not answer in time.',
   'admin.modules.health.error.failed': 'The module answered in a way the platform could not use.',
   'admin.modules.health.error.other': 'Something went wrong while asking the module.',
-  'admin.modules.health.noSummary.m1': 'Module 1 has no operator interface, so only its live and readiness checks are shown.',
+  'admin.modules.health.noSummary.m1': 'Module 1 reports no summary of its own here, so only its live and readiness checks are shown. Its nodes and settings are in their own sections.',
   'admin.modules.health.noSummary.key': 'The platform holds no operator key for this module, so only its live and readiness checks are shown.',
   'admin.modules.health.noSummary.failed': 'The summary of this module could not be read just now.',
   'admin.modules.health.summary.title': 'What the module reports about itself',
@@ -323,61 +345,14 @@ export const adminModules = {
   'admin.modules.pools.done.enable': 'Pool {name} is now enabled. Module 2 reports it back as enabled.',
   'admin.modules.pools.done.disable': 'Pool {name} is now disabled. Module 2 reports it back as disabled.',
 
-  // ---- module 1 nodes (read only) ----
+  // ---- module 1 nodes (the console itself is pages/admin/modules/m1; its words are in adminM1.ts) ----
   'admin.modules.nodes.title': 'Module 1 nodes',
-  'admin.modules.nodes.note':
-    'Module 1 has no operator controls. Its nodes are promoted, quarantined and warmed up by its own control plane, and its settings are environment variables read when it starts. Node actions and setting changes are configuration and restart operations. This view is read only.',
-  'admin.modules.nodes.quarantined.title': 'Quarantined nodes',
-  'admin.modules.nodes.quarantined.hint':
-    'Nodes that are quarantined, or recovering through a canary after a quarantine. Module 1 does not record when or why a node was quarantined; its last audit is the best evidence the tables hold.',
-  'admin.modules.nodes.quarantined.none': 'No node is quarantined.',
-  'admin.modules.nodes.quarantined.item': 'Node {id}',
-  'admin.modules.nodes.caption': 'Nodes of module 1',
-  'admin.modules.nodes.col.node': 'Node',
-  'admin.modules.nodes.col.status': 'Status',
-  'admin.modules.nodes.col.enabled': 'Enabled',
-  'admin.modules.nodes.col.port': 'Port 25',
-  'admin.modules.nodes.col.audit': 'Last audit',
-  'admin.modules.nodes.col.warmup': 'Warm-up',
-  'admin.modules.nodes.col.promotion': 'Promotion',
-  'admin.modules.nodes.col.registered': 'Registered',
-  'admin.modules.nodes.status.provisioning': 'Provisioning',
-  'admin.modules.nodes.status.active': 'Active',
-  'admin.modules.nodes.status.quarantined': 'Quarantined',
-  'admin.modules.nodes.status.recovering': 'Recovering',
-  'admin.modules.nodes.status.other': 'Other',
-  'admin.modules.nodes.port.open': 'Open',
-  'admin.modules.nodes.port.closed': 'Closed',
-  'admin.modules.nodes.port.unknown': 'Not decided yet',
-  'admin.modules.nodes.audit.ok': 'Passing',
-  'admin.modules.nodes.audit.failing': 'Failing',
-  'admin.modules.nodes.audit.at': 'Audited at {time}',
-  'admin.modules.nodes.audit.none': 'No audit recorded',
-  'admin.modules.nodes.audit.failed': 'Failed checks: {checks}',
-  'admin.modules.nodes.check.dns': 'DNS',
-  'admin.modules.nodes.check.ptr': 'Reverse DNS',
-  'admin.modules.nodes.check.resolver': 'Resolver',
-  'admin.modules.nodes.check.probe_guard': 'Probe guard',
-  'admin.modules.nodes.check.other': 'Another check',
-  'admin.modules.nodes.warmup.line': '{used} of {cap} used',
-  'admin.modules.nodes.warmup.today': 'In today window',
-  'admin.modules.nodes.warmup.earlier': 'Latest earlier window, from {time}',
-  'admin.modules.nodes.warmup.none': 'No warm-up window',
-  'admin.modules.nodes.promotion.promoted': 'Promoted by an audit',
-  'admin.modules.nodes.promotion.hand': 'Activated by hand',
-  'admin.modules.nodes.promotion.not': 'Not promoted yet',
-  'admin.modules.nodes.empty.title': 'Module 1 has no node',
-  'admin.modules.nodes.empty.body': 'Module 1 has registered no node yet.',
-  'admin.modules.nodes.unconfigured':
-    'For module 1 this means install step 3b was not run on this database, so the node view is not installed. See the install guide.',
 
   // ---- settings (dials) ----
   'admin.modules.dials.title': 'Settings',
   'admin.modules.dials.intro':
     'The settings of a module, read and changed through the module own operator interface. Every change needs a reason, is checked by reading it back from the module and is written to the audit log with the old and the new value. A setting whose name says it holds a credential or an address with one is never shown: only whether it is set.',
   'admin.modules.dials.module.label': 'Module',
-  'admin.modules.dials.m1.note':
-    'Module 1 settings are environment variables read when it starts. There is nothing to list or edit here: a change is an edit of its environment and a restart.',
   'admin.modules.dials.search.label': 'Search settings',
   'admin.modules.dials.search.hint': 'Matches the name or the description.',
   'admin.modules.dials.changedOnly': 'Only settings changed from their default',

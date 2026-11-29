@@ -1,6 +1,6 @@
 // A11, "keyboard reachable, labelled inputs, contrast (automated)", for the admin screens of the users, the unit costs and the second step (Phase 7, chunk C13; the existing a11y.spec.ts is the model, and its helpers
 // are the ones used here): administrator `a` at aal2 in ONE browser window for the whole file, and the administrator who never has a factor (`nomfa`) for the enrol screen, which is the one screen of the three that
-// only a person without a verified factor can see.
+// only a person without a registered authenticator can see (since Phase 8 at its first step: the one-time enrolment code).
 //
 //   1 and 2  axe (WCAG 2 A and AA, contrast included: ANY violation fails, which is stricter than "no serious or critical one") on the users list, a user's page, the invite dialog open, the unit costs (and its edit
 //            panel open) and the enrol screen, in the LIGHT theme and then in the DARK one (switched by the theme button of the page); every visible input, select and text area has an accessible name; the
@@ -165,13 +165,14 @@ async function tourEnrol(browser: Parameters<typeof openPage>[0], theme: Theme):
     await signInAs(p, 'nomfa')
     await chooseTheme(p, theme)
     await p.goto('/admin/users')
-    expect(await secondStepShown(p), 'an administrator who has no verified factor is shown the enrol screen').toBe('enrol')
-    await expect(p.getByRole('img', { name: t('auth.mfa.enroll.qrAlt'), exact: true })).toBeVisible()
-    await expect(p.getByTestId('mfa-secret')).toBeVisible()
-    await audit(p, failures, theme, 'mfa-enrol', (name) => shotMasked(p, name, [p.getByTestId('mfa-secret'), p.getByRole('img', { name: t('auth.mfa.enroll.qrAlt'), exact: true })]))
-    await claim(failures, 'enrol screen: the code field is found by its name', async () => {
-      await expect(p.getByRole('textbox', { name: t('auth.mfa.code.label'), exact: true })).toHaveCount(1)
-      await expect(p.getByRole('button', { name: t('auth.mfa.enroll.submit'), exact: true })).toHaveCount(1)
+    expect(await secondStepShown(p), 'an administrator the platform has no registered authenticator for is shown the enrol screen').toBe('enrol')
+    // Phase 8: the screen starts at the one-time enrolment code (the picture and the key come after a code is accepted: the administrator who never enrols has no code, so this is the step it always shows;
+    // the second step is audited in admin-enrolment.spec.ts, on the administrator that enrols through the screen)
+    await expect(p.getByRole('textbox', { name: t('auth.mfa.enroll.code.label'), exact: true })).toBeVisible()
+    await audit(p, failures, theme, 'mfa-enrol', (name) => shotMasked(p, name, []))
+    await claim(failures, 'enrol screen: the enrolment code field and its button are found by their names', async () => {
+      await expect(p.getByRole('textbox', { name: t('auth.mfa.enroll.code.label'), exact: true })).toHaveCount(1)
+      await expect(p.getByRole('button', { name: t('auth.mfa.enroll.code.submit'), exact: true })).toHaveCount(1)
     })
   } finally {
     await own.context.close().catch(() => undefined)
@@ -277,8 +278,8 @@ test.describe.serial('accessibility of the admin screens of the users, the unit 
       await signInAs(p, 'nomfa')
       await p.goto('/admin/users')
       expect(await secondStepShown(p)).toBe('enrol')
-      const code = p.getByRole('textbox', { name: t('auth.mfa.code.label'), exact: true })
-      const submit = p.getByRole('button', { name: t('auth.mfa.enroll.submit'), exact: true })
+      const code = p.getByRole('textbox', { name: t('auth.mfa.enroll.code.label'), exact: true })
+      const submit = p.getByRole('button', { name: t('auth.mfa.enroll.code.submit'), exact: true })
       await expect(code).toBeVisible()
       const first = await tabTo(p, code, 60)
       expect(first, 'the code field is reached by the Tab key').toBeGreaterThan(0)

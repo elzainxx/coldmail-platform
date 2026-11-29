@@ -192,6 +192,21 @@ describe('boot: a reload does not sign the user out', () => {
     signInShown.stop()
   })
 
+  it('a first question the platform answers with 429 and a wait says how long to wait, in words; the same 429 with no wait gets the general line (Phase 8)', async () => {
+    let answer: () => Response = () => jsonResponse({ error: { code: 'rate_limited', message: 'x', request_id: 'r' } }, 429, { 'Retry-After': '90' })
+    vi.stubGlobal('fetch', vi.fn(async () => answer()))
+    window.history.replaceState(null, '', '/__test/secret')
+    render(<App />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'The app could not start' })).toBeInTheDocument()
+    expect(screen.getByText(t('common.boot.waiting', { wait: '2 minutes' }))).toBeInTheDocument() // 90 seconds are rounded UP to whole minutes
+    expect(screen.queryByText(t('common.boot.body'))).not.toBeInTheDocument()
+    // control: a 429 with no Retry-After is the general line, and a later boot that is not rate limited forgets the wait
+    answer = () => jsonResponse({ error: { code: 'rate_limited', message: 'x', request_id: 'r' } }, 429)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText(t('common.boot.body'))).toBeInTheDocument()
+    expect(screen.queryByText(/Wait .* and try again/)).not.toBeInTheDocument()
+  })
+
   it('the app holds no key and never asks for /config.json: the only network calls of a start are to /session/', async () => {
     const fn = mockApi({ 'POST /session/refresh': sessionBody(), 'GET /v1/me': { email: 'person@example.test' } })
     window.history.replaceState(null, '', '/no/such/page')
@@ -303,6 +318,25 @@ describe('signing in', () => {
     expect(f.password).toHaveValue('')
     expect(window.location.pathname).toBe('/sign-in')
     expect(session.getSnapshot().status).toBe('signed-out')
+  })
+
+  it('a rate limit that says how long to wait is said in words on the sign-in page, calmly; one that says nothing is the general line; the address stays (Phase 8)', async () => {
+    const login = vi.fn<(e: string, p: string) => Promise<never>>()
+    login.mockRejectedValueOnce(new AuthError('rate_limited', 429, 840))
+    login.mockRejectedValueOnce(new AuthError('rate_limited', 429))
+    session.configure(fakeClient({ login }))
+    renderApp('/sign-in')
+    const f = signInForm()
+    fill(f.email, 'person@example.test')
+    fill(f.password, 'x')
+    fireEvent.click(f.submit)
+    expect(await screen.findByRole('alert')).toHaveTextContent(t('auth.error.rate_limited.wait', { wait: '14 minutes' }))
+    expect(screen.getByRole('alert')).not.toHaveTextContent('429')
+    expect(f.email).toHaveValue('person@example.test')
+    fill(screen.getByLabelText('Password'), 'y')
+    fireEvent.click(signInForm().submit)
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(t('auth.error.rate_limited')))
+    expect(screen.getByRole('alert')).not.toHaveTextContent('14')
   })
 
   it('every other failure also gets one of our lines (no service, rate limit, the sign-in service down)', async () => {

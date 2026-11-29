@@ -87,7 +87,16 @@ export const jobs = {
   'jobs.controls.noPause.m1': 'A verification job cannot be paused once it is running. You can cancel it instead.',
   'jobs.controls.noResume.deadline': 'The time this job was due to start has passed, so it cannot be resumed. Cancel it and create a new job.',
   'jobs.controls.noCancel': 'This job cannot be cancelled once it has started.',
-  'jobs.controls.pausedLimit': 'A job cannot stay paused for ever: if it is left paused for too long, we cancel it for you.',
+  // New work is paused (Phase 8, the panic switch or a kill switch): a calm banner, never why or who. GET /v1/me says which kinds of job are paused (halted_modules).
+  'jobs.halted.title': 'New work is paused for a moment',
+  'jobs.halted.prepare':
+    'We are looking into a problem, so jobs of this kind cannot be started right now. Nothing you have is lost: you can keep preparing your job and start it when the pause is over.',
+  'jobs.halted.resume':
+    'We are looking into a problem, so this job cannot be resumed right now. Nothing is lost: try again when the pause is over. You can still cancel it.',
+  'jobs.halted.waiting':
+    'We are looking into a problem. Your job starts by itself when the pause is over. If the pause lasts longer than your job was allowed to wait, it ends without a charge and you can start it again.',
+  'jobs.halted.running': 'We are looking into a problem. Your job is safe and carries on by itself when the pause is over. You can still cancel it.',
+  'jobs.controls.pausedLimit':'A job cannot stay paused for ever: if it is left paused for too long, we cancel it for you.',
   'jobs.toast.paused': 'The job is paused.',
   'jobs.toast.resumedRunning': 'The job is running again.',
   'jobs.toast.resumedScheduled': 'The job will start at its scheduled time.',

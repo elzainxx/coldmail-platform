@@ -1,16 +1,13 @@
 // The second step (TOTP), as the screens and the admin area use it. The session holds the state (auth/session.ts: `aal`, `factors`); this file holds the small rules.
 import { session } from './session.ts'
-import type { FactorInfo } from './sessionClient.ts'
 
-/** The factor a code is asked of: the first verified TOTP factor, or null when the user has none (they enrol one first). */
-export function verifiedTotpFactor(factors: readonly FactorInfo[]): FactorInfo | null {
-  return factors.find((f) => f.type === 'totp' && f.status === 'verified') ?? null
-}
+// THE FACTOR A CODE IS ASKED OF is the PLATFORM's own (`admin_factor_id` of GET /session/me, auth/adminMfa.ts), never one of the factors the sign-in service lists in the session body: that list can hold an
+// authenticator somebody made there directly with a stolen password, and the platform does not accept it (Phase 8). So there is no "first verified TOTP factor" helper any more.
 
 /**
  * A code entered NOW, for an action that needs a fresh one (the break-glass of module 3 credentials: the platform reads the age of the last verification from the
  * token). It calls POST /session/mfa/verify and REPLACES the token set in memory with the answer, so the next API call carries a token whose latest TOTP verification is
- * this one. A wrong code rejects with kind `mfa_invalid_code` and changes nothing.
+ * this one. A wrong code rejects with kind `mfa_invalid_code` and changes nothing. `factorId` is the administrator's own factor (the platform's `admin_factor_id`).
  */
 export function verifyFreshMfa(factorId: string, code: string): Promise<void> {
   return session.verifyMfa(factorId, code)

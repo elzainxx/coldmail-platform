@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { authErrorKeyOf } from '../../auth/errors.ts'
+import { authErrorText } from '../../auth/errors.ts'
 import { PASSWORD_MAX_BYTES, PASSWORD_MIN_LENGTH, passwordProblem, type PasswordProblem } from '../../auth/password.ts'
 import { session } from '../../auth/session.ts'
 import { t, type CopyKey } from '../../copy/index.ts'
@@ -37,7 +37,7 @@ function SetPasswordPage({ mode }: { mode: Mode }) {
       // On success the session becomes a signed-in one and the router moves to the dashboard (auth/guard.ts).
       await session.setPassword(password)
     } catch (err) {
-      setError(t(authErrorKeyOf(err)))
+      setError(authErrorText(err))
       setBusy(false)
     }
   }

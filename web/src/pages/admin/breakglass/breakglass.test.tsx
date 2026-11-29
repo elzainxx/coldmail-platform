@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../../../api/errors.ts'
 import { errorText, t } from '../../../copy/index.ts'
-import { AuthError } from '../../../auth/sessionClient.ts'
+import { AuthError, type SessionClient } from '../../../auth/sessionClient.ts'
 import { navigate } from '../../../router.tsx'
 import { resetForTest } from '../../../test/helpers.tsx'
 import { ACCOUNT_ID, ACCOUNT_ID_2, OWNER_ID, makeAccount } from '../modules/fixtures.ts'
@@ -468,9 +468,7 @@ describe('refusals', () => {
 
   it.each([
     ['audit_unavailable', 503],
-    ['forbidden', 403],
     ['not_found', 404],
-    ['mfa_required', 403],
     ['internal_error', 500],
   ])('%s is shown as the shared line, never as the code or the platform sentence, and nothing is revealed', async (code, status) => {
     await openPage({ [REVEAL]: () => apiError(code, status) })
@@ -495,14 +493,52 @@ describe('refusals', () => {
     expect(reasonBox()).toHaveAttribute('aria-invalid', 'true')
   })
 
-  it('a session with no verified authenticator cannot be asked for a code, and says so: there is no code form and the button stays off', async () => {
-    const { fakeGrant } = await import('../../../test/helpers.tsx')
-    await openAdmin('/admin/break-glass', { [REVEAL]: answer(), [LIST]: { items: [], next_cursor: '' } }, { login: vi.fn(async () => fakeGrant({ aal: 'aal2', factors: [] })) })
+  it('the fresh code is checked against the factor the platform names (GET /session/me), not the first factor the sign-in service lists', async () => {
+    const { fakeGrant, meOk } = await import('../../../test/helpers.tsx')
+    const { client } = await openAdmin('/admin/break-glass', { [REVEAL]: answer(), [LIST]: { items: [], next_cursor: '' } }, {
+      login: vi.fn(async () => fakeGrant({ aal: 'aal2', factors: [{ id: 'gotrue-only', type: 'totp', status: 'verified' }] })),
+      me: vi.fn(async () => meOk('platform-factor')),
+    })
     await screen.findByRole('heading', { level: 1, name: t('admin.breakglass.title') })
     fillSteps()
-    expect(screen.getByText(t('admin.breakglass.mfa.noFactor'))).toBeInTheDocument()
-    expect(screen.queryByLabelText(t('auth.mfa.code.label'), { exact: false })).not.toBeInTheDocument()
-    expect(revealButton()).toBeDisabled()
+    await enterCode()
+    expect(vi.mocked(client.mfaVerify).mock.calls[0]![1]).toBe('platform-factor')
+  })
+
+  it('mfa_required: the platform holds no live record of the session, so the shell asks where the second step stands and shows the screen the platform names; nothing is revealed and no line of the code is shown', async () => {
+    const { fakeGrant } = await import('../../../test/helpers.tsx')
+    const me = vi.fn<SessionClient['me']>()
+    me.mockResolvedValueOnce({ admin: true, adminMfa: 'ok', adminFactorId: 'factor-1', aal: 'aal2' })
+    me.mockResolvedValue({ admin: true, adminMfa: 'verify', adminFactorId: 'factor-1', aal: 'aal2' })
+    await openAdmin('/admin/break-glass', { [REVEAL]: () => apiError('mfa_required', 403), [LIST]: { items: [], next_cursor: '' } }, { me, refresh: vi.fn(async () => fakeGrant({ aal: 'aal2' })) })
+    await screen.findByRole('textbox', { name: t('admin.breakglass.account.label') })
+    fillSteps()
+    await enterCode()
+    fireEvent.click(revealButton())
+    expect(await screen.findByRole('heading', { level: 1, name: t('auth.mfa.verify.title') })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1, name: t('admin.breakglass.title') })).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toContain(LEAK)
+    expectCanaryGone()
+  })
+
+  it('forbidden: the person is no longer an administrator, so the shell asks again and shows what an unknown address shows; nothing is revealed', async () => {
+    let admin = true
+    await openAdmin('/admin/break-glass', {
+      'GET /v1/me': () => ({ email: 'admin@example.test', is_admin: admin }),
+      [REVEAL]: () => {
+        admin = false
+        return apiError('forbidden', 403)
+      },
+      [LIST]: { items: [], next_cursor: '' },
+    })
+    await screen.findByRole('textbox', { name: t('admin.breakglass.account.label') })
+    fillSteps()
+    await enterCode()
+    fireEvent.click(revealButton())
+    expect(await screen.findByRole('heading', { level: 1, name: t('common.notFound.title') })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { level: 1, name: t('admin.breakglass.title') })).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toContain(LEAK)
+    expectCanaryGone()
   })
 })
 

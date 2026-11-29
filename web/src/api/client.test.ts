@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RefreshOutcome } from '../auth/session.ts'
 import { getConnectivity, resetConnectivity } from './connectivity.ts'
-import { buildUrl, createApi, getImpersonation, setImpersonation, type ApiSession, type FetchLike } from './client.ts'
+import { buildUrl, createApi, getImpersonation, setAdminRefusedHandler, setImpersonation, type ApiSession, type FetchLike } from './client.ts'
 import { ApiError, isAbortError } from './errors.ts'
 
 function envelope(code: string, details?: Record<string, unknown>) {
@@ -259,6 +259,41 @@ describe('a 401', () => {
     const fetch = vi.fn<FetchLike>(async () => json(envelope('unauthenticated'), 401))
     await expect(createApi({ session, fetch }).get('/v1/x', { auth: false })).rejects.toMatchObject({ status: 401 })
     expect(session.refresh).not.toHaveBeenCalled()
+  })
+})
+
+describe('an admin call the platform refuses for want of a live session (Phase 8)', () => {
+  afterEach(() => {
+    setAdminRefusedHandler(null)
+  })
+
+  async function call(path: string, status: number, code: string, auth = true) {
+    const session = fakeSession()
+    const fetch = vi.fn<FetchLike>()
+    fetch.mockResolvedValue(json(envelope(code), status))
+    const refused = vi.fn()
+    setAdminRefusedHandler(refused)
+    const error = await createApi({ session, fetch }).get(path, auth ? {} : { auth: false }).catch((e: unknown) => e)
+    return { error, refused, session, fetch }
+  }
+
+  it('403 mfa_required and 403 forbidden on a /v1/admin/ route tell the shell, once each, and the error still reaches the caller (nothing is retried, nobody is refreshed here)', async () => {
+    for (const code of ['mfa_required', 'forbidden'] as const) {
+      const { error, refused, session, fetch } = await call('/v1/admin/users', 403, code)
+      expect(refused).toHaveBeenCalledTimes(1)
+      expect(refused).toHaveBeenCalledWith(code)
+      expect(error).toMatchObject({ status: 403, code })
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(session.refresh).not.toHaveBeenCalled()
+    }
+  })
+
+  it('paired control: the same words on a route that is not an admin route, another 403 and another status tell nobody', async () => {
+    expect((await call('/v1/jobs', 403, 'forbidden')).refused).not.toHaveBeenCalled()
+    expect((await call('/v1/admin/users', 403, 'mfa_stale')).refused).not.toHaveBeenCalled()
+    expect((await call('/v1/admin/users', 409, 'conflict')).refused).not.toHaveBeenCalled()
+    expect((await call('/v1/admin/users', 500, 'mfa_required')).refused).not.toHaveBeenCalled()
+    expect((await call('/v1/admin/users', 403, 'mfa_required', false)).refused).not.toHaveBeenCalled()
   })
 })
 

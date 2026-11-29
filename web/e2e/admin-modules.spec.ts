@@ -1,10 +1,10 @@
 // The module operations of the admin console, on the real stack (Phase 7, chunk C13, specs part 4; chunk C8's exit check: "e2e against the real modules"). The screens are /admin/modules (five tabs). The modules are the REAL
-// ones: module 1 (read only, two node rows the stage wrote), module 2 (its operator key is the platform's alone) and module 3, and the platform's own loops.
+// ones: module 1 (its console is web/e2e/admin-m1-console.spec.ts; here its sections list what the API lists, two node rows the stage wrote), module 2 (its operator key is the platform's alone) and module 3, and the platform's own loops.
 //
 //   1  HEALTH            the three cards (alive, ready, their checks), the summaries of modules 2 and 3, the platform loops (the leader is held, the engine runs)
 //   2  AUTO-REFRESH      the page asks again no faster than its interval (at most 2 calls in 20 seconds), and "Refresh now" asks at once
 //   3  STUCK JOBS        the table, or its empty state, and the API agrees with whichever it is
-//   4  MODULE 1          the node table (an active node, a quarantined one with the failed check), NO control of any kind, and no write leaves the page
+//   4  MODULE 1          the nodes section lists what the operator API lists (an active node, a quarantined one with the failed check), and looking at it writes nothing (the moves are admin-m1-console.spec.ts)
 //   5  MODULE 3 ACCOUNTS list, filter, quarantine and back (the quarantine list shows it, then does not), pause and back, disable and back, each with a reason (none: the inline error, nothing sent), the module's own
 //      history shows the operator's moves, the audit holds the two rows of each (`requested` then `done`) naming the administrator, and no secret is in the account objects the page received
 //   6  MODULE 2 ACCOUNTS the same, for module 2's account of user c
@@ -12,13 +12,13 @@
 //   8  A DIAL            module 2's `health_metrics_window_sec` is changed to 120, the value is read back on screen, it TOOK EFFECT (module 2's own summary says `window_sec` 120), the audit holds old and new, and it is restored
 //   9  AN ORDERING RULE  module 3's `send_delay_min_sec` above its maximum is refused with the sentence, and the value is unchanged
 //  10  A HIDDEN DIAL     `alert_webhook_url` shows [set] or [unset] and NEVER its value: not on the page, not in a response, not in the audit rows, not in the audit export
-//  11  MODULE 1 DIALS    the note says module 1 has no settings to edit, and the API agrees
+//  11  MODULE 1 DIALS    the section lists every setting the operator API lists, with Edit only on the ones module 1 can change live (the editing is admin-m1-console.spec.ts)
 //  12  A PLAIN USER      sees no Modules link and no admin navigation; the page is "not found" (the control: the administrator's window has the link)
 //
 // THE ADMINISTRATOR is admin `a`, signed in ONCE in `beforeAll` (one code), and every test uses that window. Every change a test makes is undone in `afterAll` too, whatever failed. The module 3 account is made with the
 // run's break-glass canary as its SMTP password (support/modules.ts): the account objects, the page and the audit must not hold it. This file therefore switches the traces and failure pictures of its tests off.
 //
-// NOT CHECKED HERE: the module's alert webhook is never reached (the URL names a host nothing resolves); module 1 has no operator API, so nothing of module 1's can be moved; an account of module 2 that belongs to the
+// NOT CHECKED HERE: the module's alert webhook is never reached (the URL names a host nothing resolves); module 1's own moves are admin-m1-console.spec.ts; an account of module 2 that belongs to the
 // shared pool, a user other than c, and the second page of a long list (the stack holds a handful of rows).
 import { expect, test, type APIRequestContext, type Response } from '@playwright/test'
 import type { AccountVerb, ConfigDial, ModuleAccount, ModulePool, OperatedModule, StuckJobsPage } from '../src/api/adminTypesModules.ts'
@@ -351,9 +351,10 @@ test.describe("the module operations of the admin console", () => {
         await expect(card.getByRole('listitem').filter({ hasText: CHECK_WORDS[check] ?? check }), `the card shows the check ${check}`).toContainText(t(ok ? 'admin.modules.health.check.ok' : 'admin.modules.health.check.failing'))
       }
       if (row.module === 'm1') {
-        expect(row.admin, 'module 1 has no operator summary').toBeNull()
+        expect(row.admin, 'module 1 reports no summary of its own to the health route').toBeNull()
+        expect(row.admin_configured, "the platform holds module 1's operator key: its console works").toBe(true)
         await expect(card.getByText(t('admin.modules.health.noSummary.m1'), { exact: true })).toBeVisible()
-        await expect(card.getByText(t('admin.modules.health.operatorKey.none'), { exact: true })).toBeVisible()
+        await expect(card.getByText(t('admin.modules.health.operatorKey.set'), { exact: true })).toBeVisible()
         continue
       }
       expect(row.admin !== null && row.admin_configured, `module ${row.module} reports its own summary: its operator key is in the platform`).toBe(true)
@@ -426,54 +427,31 @@ test.describe("the module operations of the admin console", () => {
   // module 1
   // ---------------------------------------------------------------------------------------------------------------------------------------------------
 
-  test('MODULE 1: the nodes table shows the active node and the quarantined one with its failed check, the note says there are no operator controls, and there is no control to act with', async () => {
+  test('MODULE 1: the nodes section lists the nodes the operator API lists, in module 1\'s own words for their state, and looking at it sends no write and writes no audit row (the moves are admin-m1-console.spec.ts)', async () => {
     const { page } = win
     const mark = await auditMark(apiCtx)
     const writesBefore = log.writes().length
     await openSection(page, 'nodes')
-    await expect(page.getByText('Module 1 has no operator controls.', { exact: false }), 'the note says module 1 has no operator controls').toBeVisible()
+    const view = await adm.getJson<{ items: Array<{ id: string; state: string }>; next_cursor: string }>('/v1/admin/modules/m1/nodes')
+    expect(view.items.map((n) => n.id).sort(), 'the API lists the two nodes of the stage').toEqual(['e2e-node-active', 'e2e-node-quarantined'])
+    await expect(page.getByTestId(/^admin-m1-node-/), 'one row for each node the API lists').toHaveCount(view.items.length)
 
-    const active = page.getByTestId('admin-node-row-e2e-node-active')
+    const active = page.getByTestId('admin-m1-node-e2e-node-active')
     await expect(active).toBeVisible()
-    await expect(active).toContainText(t('admin.modules.nodes.status.active'))
-    await expect(active).toContainText(t('admin.modules.nodes.audit.ok'))
-    await expect(active).toContainText(t('admin.modules.nodes.warmup.line', { used: '3', cap: '50' }))
-    await expect(active).toContainText(t('admin.modules.nodes.promotion.promoted'))
-    await expect(active).toContainText(t('admin.modules.nodes.port.open'))
-
-    const held = page.getByTestId('admin-node-row-e2e-node-quarantined')
+    await expect(active).toContainText(t('admin.m1.state.active'))
+    await expect(active).toContainText(t('admin.m1.audit.pass'))
+    const held = page.getByTestId('admin-m1-node-e2e-node-quarantined')
     await expect(held).toBeVisible()
-    await expect(held).toContainText(t('admin.modules.nodes.status.quarantined'))
-    await expect(held).toContainText(t('admin.modules.nodes.audit.failing'))
-    await expect(held).toContainText(t('admin.modules.nodes.audit.failed', { checks: t('admin.modules.nodes.check.ptr') }))
-    await expect(held).toContainText(t('admin.modules.nodes.port.closed'))
-    await expect(held).toContainText(t('admin.modules.nodes.promotion.not'))
-
-    // the quarantine list: the quarantined node, with the failed check word, and not the active one
-    const listed = page.getByTestId('admin-node-quarantined-e2e-node-quarantined')
-    await expect(listed).toBeVisible()
-    await expect(listed).toContainText(t('admin.modules.nodes.quarantined.item', { id: 'e2e-node-quarantined' }))
-    await expect(listed).toContainText(t('admin.modules.nodes.audit.failed', { checks: t('admin.modules.nodes.check.ptr') }))
-    await expect(page.getByTestId('admin-node-quarantined-e2e-node-active'), 'the active node is not in the quarantine list').toHaveCount(0)
-
-    // THERE IS NO CONTROL: the one button of the section is the one that asks again; no field, no list box, no switch, no link
-    const panel = page.getByRole('tabpanel')
-    expect(await panel.getByRole('button').allInnerTexts(), 'the only button of the module 1 section asks the platform again').toEqual([t('admin.modules.refresh')])
-    for (const role of ['textbox', 'combobox', 'checkbox', 'radio', 'switch', 'link', 'searchbox'] as const) {
-      await expect(panel.getByRole(role), `the module 1 section has no ${role}`).toHaveCount(0)
-    }
+    await expect(held).toContainText(t('admin.m1.state.quarantined'))
+    await expect(held).toContainText(t('admin.m1.audit.fail'))
+    await expect(held).toContainText(t('admin.m1.audit.failed', { checks: t('admin.m1.check.ptr') }))
+    await expect(held).toContainText(t('admin.m1.hold.health'))
     await shot(page, 'admin-modules-nodes-live')
 
-    // the API agrees: read-only, both nodes, and no write route exists for a node
-    const view = await adm.getJson<{ nodes: Array<{ id: string; status: string }>; quarantined: string[]; editable: boolean }>('/v1/admin/modules/m1/nodes')
-    expect(view.editable, 'the API says module 1 is not editable').toBe(false)
-    expect(view.nodes.map((n) => n.id).sort(), 'the API lists the two nodes of the stage').toEqual(['e2e-node-active', 'e2e-node-quarantined'])
-    expect(view.quarantined, 'the API quarantine list is the quarantined node').toEqual(['e2e-node-quarantined'])
-    const probe = await adm.post('/v1/admin/modules/m1/nodes/e2e-node-active/quarantine', { reason: 'e2e probe: module 1 has no such route' })
-    expect([404, 405], 'a node move is no route of the API').toContain(probe.status())
     expect(log.writes().length, 'looking at the nodes sent no write').toBe(writesBefore)
     const written = await newRows(mark)
-    expect(written.map((r) => r.action), 'looking at module 1 and asking for a move that does not exist wrote no audit row').toEqual([])
+    expect(written.map((r) => r.action), 'looking at module 1 wrote no audit row').toEqual([])
+    expect(rawTextProblems(await readableText(page)), 'the section holds no raw answer and no module sentence').toEqual([])
   })
 
   // ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -733,18 +711,16 @@ test.describe("the module operations of the admin console", () => {
     watch.stop()
   })
 
-  test('MODULE 1 SETTINGS: the note says there is nothing to edit, and the API agrees', async () => {
+  test('MODULE 1 SETTINGS: the section lists every setting the operator API lists, with Edit only on the ones module 1 can change live (the editing is admin-m1-console.spec.ts)', async () => {
     const { page } = win
     await openSection(page, 'dials')
     await page.getByLabel(t('admin.modules.dials.module.label'), { exact: true }).selectOption('m1')
-    const note = page.getByTestId('admin-config-m1-note')
-    await expect(note).toBeVisible()
-    await expect(note).toContainText(t('admin.modules.dials.m1.note'))
-    await expect(page.getByRole('table'), 'module 1 has no table of settings').toHaveCount(0)
-    await expect(page.getByRole('button', { name: /^Edit /i }), 'module 1 has no Edit button').toHaveCount(0)
-    const view = await adm.getJson<{ items: unknown[]; editable: boolean }>('/v1/admin/modules/m1/config')
-    expect(view.items.length === 0 && view.editable === false, 'the API lists no setting of module 1 and says it is not editable').toBe(true)
-    expect(rawTextProblems(await readableText(page)), 'the section holds no raw answer and no module sentence').toEqual([])
+    await expect(page.getByTestId('admin-m1-dial-queue_drain_batch_size')).toBeVisible()
+    const view = await adm.getJson<{ items: Array<{ key: string; reloadable: boolean; hidden: boolean }> }>('/v1/admin/modules/m1/config')
+    expect(view.items.length, 'module 1 lists its settings').toBeGreaterThan(0)
+    await expect(page.getByTestId(/^admin-m1-dial-/), 'one row for each setting').toHaveCount(view.items.length)
+    await expect(page.getByRole('button', { name: /^Edit setting /i }), 'an Edit button for each setting module 1 can change live, and for no other').toHaveCount(view.items.filter((d) => d.reloadable).length)
+    expect(rawTextProblems(await readableText(page, ['table'])), 'the section holds no raw answer and no module sentence outside the table of the settings').toEqual([])
   })
 
   // ---------------------------------------------------------------------------------------------------------------------------------------------------

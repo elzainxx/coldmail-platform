@@ -1,11 +1,13 @@
-// The shapes of the module operations of the admin API (Docs/admin-api.md: "Module operations", "Module 1: nodes and dials (read-only)"). Typed from the document and the Go
+// The shapes of the module operations of the admin API (Docs/admin-api.md: "Module operations", the module 1 console has api/adminTypesM1.ts). Typed from the document and the Go
 // handlers (internal/adminapi/modules_*.go, internal/modops). Nothing here has a field for a credential: an account says `has_credential` and nothing else, and a dial whose
 // name says it holds one arrives as the words "[set]" or "[unset]" (`hidden` true). A screen shows a word of these types only through the copy catalogue.
+
+import type { BreakGlassWatch } from './adminTypesAdmins.ts'
 
 /** The three modules by their short names. */
 export type ModuleId = 'm1' | 'm2' | 'm3'
 
-/** The two modules with an operator API (module 1 has none). */
+/** The two modules driven through the generic operator routes (module 1 has its own console and its own routes: api/adminM1.ts). */
 export type OperatedModule = 'm2' | 'm3'
 
 // ---- health ----
@@ -93,6 +95,8 @@ export interface LoopsView {
 
 export interface ModulesHealth {
   modules: ModuleHealthRow[]
+  /** the watch of module 3's credential reveal route (Phase 8); absent from an answer of a platform that predates it */
+  break_glass?: BreakGlassWatch
   /** null when this process reports no loops */
   loops: LoopsView | null
 }
@@ -246,45 +250,4 @@ export interface ConfigSaved {
   config: ConfigDial
 }
 
-// ---- module 1 (read only) ----
-
-export interface M1Audit {
-  at: string
-  ok: boolean
-  failed_checks: string[]
-}
-
-export interface M1Warmup {
-  window_start: string
-  used: number
-  cap: number
-  updated_at: string
-  current: boolean
-}
-
-export interface M1Node {
-  id: string
-  label: string | null
-  status: string
-  enabled: boolean
-  port25_open: boolean | null
-  created_at: string
-  registered_at: string | null
-  promoted: boolean
-  last_audit: M1Audit | null
-  warmup: M1Warmup | null
-}
-
-export interface M1NodesView {
-  nodes: M1Node[]
-  /** the ids of the nodes whose status is quarantined or recovering */
-  quarantined: string[]
-  editable: boolean
-  note: string
-}
-
-export interface M1ConfigView {
-  items: unknown[]
-  editable: boolean
-  note: string
-}
+// Module 1's own console (its nodes, dials and audit; Phase 8) has its own types: api/adminTypesM1.ts.

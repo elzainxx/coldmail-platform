@@ -10,9 +10,10 @@ import { vi } from 'vitest'
 import { resetConnectivity } from '../api/connectivity.ts'
 import { setImpersonation } from '../api/client.ts'
 import { App } from '../App.tsx'
+import { resetAdminMfa } from '../auth/adminMfa.ts'
 import { resetAdminState } from '../auth/useAdmin.ts'
 import { session } from '../auth/session.ts'
-import type { Grant, LinkTokens, SessionClient } from '../auth/sessionClient.ts'
+import type { Grant, LinkTokens, SessionClient, SessionMe } from '../auth/sessionClient.ts'
 
 function b64url(value: unknown): string {
   return btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -46,6 +47,14 @@ export function fakeLinkTokens(overrides: Partial<LinkTokens> = {}, expiresInSec
   }
 }
 
+/** What `GET /session/me` says for somebody who is no administrator (the default of a fake client: the web enrols and gates nobody). */
+export const ME_NOBODY: SessionMe = { admin: false, adminMfa: '', adminFactorId: '', aal: 'aal1' }
+
+/** What `GET /session/me` says for an administrator whose session the platform holds (the admin area opens). */
+export function meOk(factorId = 'factor-1'): SessionMe {
+  return { admin: true, adminMfa: 'ok', adminFactorId: factorId, aal: 'aal2' }
+}
+
 export function fakeClient(overrides: Partial<SessionClient> = {}): SessionClient {
   return {
     login: vi.fn(async () => fakeGrant()),
@@ -56,6 +65,7 @@ export function fakeClient(overrides: Partial<SessionClient> = {}): SessionClien
     changePassword: vi.fn(async () => {}),
     mfaEnroll: vi.fn(async () => ({ factorId: 'factor-1', secret: 'JBSWY3DPEHPK3PXP', uri: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP', qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>' })),
     mfaVerify: vi.fn(async () => fakeGrant({ aal: 'aal2', factors: [{ id: 'factor-1', type: 'totp', status: 'verified' }] })),
+    me: vi.fn(async () => ME_NOBODY),
     ...overrides,
   }
 }
@@ -72,6 +82,7 @@ export function resetForTest(): void {
   resetConnectivity()
   setImpersonation(null)
   resetAdminState()
+  resetAdminMfa()
   window.history.replaceState(null, '', '/')
   document.title = ''
 }

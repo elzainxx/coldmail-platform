@@ -71,6 +71,8 @@ export const errors = {
   'error.module_unavailable':
     'We cannot reach the service that runs this right now. Nothing was charged. Try again in a few minutes.',
   'error.busy': 'Another change to your credits is in progress. Wait a moment and try again.',
+  'error.platform_halted':
+    'New work is paused for a moment while we look into a problem. Nothing you have is lost; you can keep preparing your job and start it when the pause is over.',
   'error.auth_unavailable':
     'We cannot check your sign-in right now. Your account is fine. Try again in a minute.',
   'error.internal_error':
@@ -88,6 +90,15 @@ export const errors = {
   'error.from_gate_ack_required':
     'The address you send from has a warning. Read it, then confirm that you want to add the account anyway.',
   'error.rate_limited': 'Too many tries in a short time. Wait a while and try again.',
+  // Phase 8, the rate limits (Docs/security-review.md, section 4): every limit of the platform answers 429 with the seconds to wait; the line says how long (the wait is the platform's, in words), and the line above
+  // is the one for an answer that carried none
+  'error.rate_limited.wait': 'Too many tries in a short time. Wait {wait} and try again.',
+  'error.wait.second': '1 second',
+  'error.wait.seconds': '{n} seconds',
+  'error.wait.minute': '1 minute',
+  'error.wait.minutes': '{n} minutes',
+  'error.wait.hour': '1 hour',
+  'error.wait.hours': '{n} hours',
   'error.account_outcome_unknown':
     'We could not confirm whether the change was made. Look at your list of accounts before you try again.',
   'error.field.required': 'This is required.',
@@ -113,6 +124,14 @@ export const errors = {
     'This view as a user is no longer valid: it ended, it ran out of time, or it is not yours. Go back to the admin area and start it again.',
   'error.impersonation_read_only': 'You are viewing as a user, and that view is read-only. Nothing was changed. End the view to work in the admin area.',
   'error.already_exists': 'That already exists, so nothing new was created.',
+  // Module 1's own console (Phase 8). The nodes and dials screens put a more exact sentence over some of these (which flag, which dial); these are the general lines.
+  'error.invalid_value': 'Module 1 did not accept that value, so nothing was changed. Check what you entered and try again.',
+  'error.already_in_state': 'Module 1 is already in the state you asked for, or cannot move to it from where it is, so nothing was changed. Reload the page to see where things stand.',
+  'error.restart_required': 'Module 1 can only change this setting when it is restarted, so nothing was changed. Ask the person who runs the platform to change it and restart module 1.',
+  'error.module_error':
+    'Module 1 answered in a way the console could not use, so the result is not known: the change may or may not have been made. Look at its current state before you try again.',
+  'error.conflict.already_engaged': 'That switch is already on, so nothing was changed. Reload the page to see where things stand.',
+  'error.conflict.not_engaged': 'That switch is already off, so nothing was changed. Reload the page to see where things stand.',
   'error.conflict':
     'That cannot be done in the current state. For example, you cannot disable your own account, and something that is already as you asked cannot be set again. Reload the page to see where things stand.',
   'error.conflict.insufficient_credits':
@@ -128,6 +147,10 @@ export const errors = {
   'error.conflict.not_paused': 'This job is not paused, so it cannot be resumed. Reload the page to see where it stands.',
   'error.conflict.start_deadline_passed': 'The time this job was due to start has passed, so it cannot be resumed. Cancel it instead.',
   'error.conflict.not_confirmed': 'This job has not been confirmed, so that cannot be done to it yet.',
+  'error.conflict.own_code': 'An administrator cannot issue an enrolment code for their own account, so nothing was changed. Ask another administrator to do it.',
+  'error.conflict.not_active': 'That administrator is not active, so no enrolment code was issued. Add them as an administrator again first.',
+  'error.conflict.own_account': 'You cannot deactivate your own administrator account, so nothing was changed. Ask another administrator to do it.',
+  'error.conflict.already_inactive': 'That administrator is already deactivated, so nothing was changed. Reload the page to see where things stand.',
   'error.module_failed':
     "A module could not do this. Nothing is known to have changed. Look at that module's page for its current state, then try again.",
   'error.module_failed.unavailable': '{module} could not be reached or is not ready. Nothing was changed. Try again in a moment.',

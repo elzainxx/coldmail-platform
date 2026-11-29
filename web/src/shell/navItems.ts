@@ -40,5 +40,7 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
   { id: 'admin-jobs', to: '/admin/jobs', label: 'admin.nav.jobs' },
   { id: 'admin-audit', to: '/admin/audit', label: 'admin.nav.audit' },
   { id: 'admin-modules', to: '/admin/modules', label: 'admin.nav.modules' },
+  { id: 'admin-switches', to: '/admin/switches', label: 'admin.nav.switches' },
+  { id: 'admin-admins', to: '/admin/admins', label: 'admin.nav.admins' },
   { id: 'admin-breakglass', to: '/admin/break-glass', label: 'admin.nav.breakglass' },
 ]

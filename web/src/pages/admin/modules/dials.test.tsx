@@ -123,13 +123,11 @@ describe('the table', () => {
 })
 
 describe('module 1', () => {
-  it('has no settings to list: it says so, asks the platform once for its note, and has no table and no edit', async () => {
-    const fn = await openDials(undefined, { 'GET /v1/admin/modules/m1/config': { items: [], editable: false, note: 'the platform note' } })
+  it('has its own console of settings: choosing module 1 asks module 1\x27s list once and not the generic one (the editing is tested in m1/m1.test.tsx)', async () => {
+    const fn = await openDials(undefined, { 'GET /v1/admin/modules/m1/config': { items: [], next_cursor: '' } })
     type(screen.getByRole('combobox', { name: t('admin.modules.dials.module.label') }), 'm1')
-    expect(await screen.findByTestId('admin-config-m1-note')).toHaveTextContent(t('admin.modules.dials.m1.note'))
+    expect(await screen.findByRole('heading', { level: 3, name: t('admin.m1.dials.title') })).toBeInTheDocument()
     expect(requests(fn, 'GET', '/v1/admin/modules/m1/config')).toHaveLength(1)
-    expect(screen.queryByRole('table')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument()
     expect(requests(fn, 'PUT', '/v1/admin/modules/m1/config/x')).toHaveLength(0)
   })
 

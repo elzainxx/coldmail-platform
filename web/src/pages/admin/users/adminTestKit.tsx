@@ -4,7 +4,7 @@ import { screen } from '@testing-library/react'
 import { vi } from 'vitest'
 import type { AdminM3Detail, AdminUser, AdminUserDetail, LedgerEntry } from '../../../api/adminTypesUsers.ts'
 import type { UnitCost } from '../../../api/adminTypesCosts.ts'
-import { fakeClient, fakeGrant, jsonResponse, mockApi, renderApp, signInForTest } from '../../../test/helpers.tsx'
+import { fakeClient, fakeGrant, jsonResponse, meOk, mockApi, renderApp, signInForTest } from '../../../test/helpers.tsx'
 
 export const LEAK = 'LEAK-the-server-sentence'
 export const REQUEST_ID = 'req_00000000000000000000000000000001'
@@ -33,6 +33,7 @@ export async function openAdmin(path: string, routes: Record<string, unknown>, h
   await signInForTest(
     fakeClient({
       login: vi.fn(async () => fakeGrant({ aal: 'aal2', factors: [{ id: 'factor-1', type: 'totp', status: 'verified' }] })),
+      me: vi.fn(async () => meOk()), // the platform says the second step is done (GET /session/me)
     }),
   )
   const fn = mockApi({ 'GET /v1/me': { email: 'admin@example.test', is_admin: isAdmin }, ...routes })

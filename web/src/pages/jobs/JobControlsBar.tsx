@@ -1,7 +1,7 @@
 // Pause, Resume and Cancel of one job. Only the controls the job's state allows are there (controls.ts); a refusal the API makes anyway for a reason this screen now knows
 // (a verification job has no pause, a start that has passed cannot be resumed) takes the control away and says why in a calm sentence. Cancel asks first, in plain words
 // about what happens to what was not done and to the credits. Whatever a request answers, the job it returns is what the page shows at once.
-import { useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { jobsApi } from '../../api/endpoints.ts'
 import type { ApiError } from '../../api/errors.ts'
 import { isAbortError } from '../../api/errors.ts'
@@ -10,6 +10,8 @@ import { maybeT, t, type CopyKey } from '../../copy/index.ts'
 import { Button, ConfirmDialog, useToast } from '../../ui/index.ts'
 import { controlsFor, refusalOf, type CancelKind, type Refusal } from './controls.ts'
 import { ErrorNotice } from './ErrorNotice.tsx'
+import { HaltedNotice, type HaltedKind } from './HaltedNotice.tsx'
+import { useHalted } from './useHalted.ts'
 import { asApiError, type Remote } from './useRemote.ts'
 
 type Action = 'pause' | 'resume' | 'cancel'
@@ -26,12 +28,31 @@ export function cancelSentences(module: string, kind: CancelKind): string[] {
   return [maybeT(`jobs.cancel.started.${module}`) ?? t('jobs.cancel.started.other'), t('jobs.cancel.stopping')]
 }
 
+/** The banner sentence for a job of a paused kind, or null when its state has nothing a pause touches (a finished job, one that is stopping). */
+function haltedKind(status: string): HaltedKind | null {
+  switch (status) {
+    case 'paused':
+      return 'resume'
+    case 'confirmed':
+    case 'scheduled':
+      return 'waiting'
+    case 'running':
+      return 'running'
+    default:
+      return null
+  }
+}
+
 export function JobControlsBar({ job, remote }: { job: Job; remote: Remote<Job> }) {
   const toast = useToast()
   const [asking, setAsking] = useState(false)
   const [acting, setActing] = useState<Action | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const inFlight = useRef(false)
+  // new work is paused for this kind of job: Resume is off and a banner says so (the platform refuses a resume anyway); Pause and Cancel still work
+  const paused = useHalted(job.module)
+  const haltedId = useId()
+  const bannerKind = paused.halted ? haltedKind(job.status) : null
 
   // The refusals met for this state of the job; they are forgotten when the job moves to another state.
   const stateKey = `${job.status}/${job.paused_from ?? ''}`
@@ -52,6 +73,7 @@ export function JobControlsBar({ job, remote }: { job: Job; remote: Remote<Job> 
       if (isAbortError(e)) return
       const err = asApiError(e)
       setError(err)
+      if (err.code === 'platform_halted') paused.refresh()
       const refusal = err.code === 'not_allowed' ? refusalOf(err.reason) : null
       if (refusal !== null) setMet((prev) => ({ key: stateKey, refusals: [...new Set([...(prev.key === stateKey ? prev.refusals : []), refusal])] }))
       void remote.refresh() // the job may have moved on its own (it finished while the page was open): show where it really stands
@@ -67,6 +89,7 @@ export function JobControlsBar({ job, remote }: { job: Job; remote: Remote<Job> 
 
   return (
     <div className="flex flex-col gap-2">
+      {bannerKind !== null && <HaltedNotice kind={bannerKind} id={haltedId} />}
       {hasButtons && (
         <div role="group" aria-label={t('jobs.controls.label')} className="flex flex-wrap items-center gap-2">
           {controls.pause && (
@@ -75,7 +98,7 @@ export function JobControlsBar({ job, remote }: { job: Job; remote: Remote<Job> 
             </Button>
           )}
           {controls.resume && (
-            <Button variant="primary" onClick={() => void run('resume')} busy={acting === 'resume'}>
+            <Button variant="primary" onClick={() => void run('resume')} busy={acting === 'resume'} disabled={paused.halted} aria-describedby={paused.halted ? haltedId : undefined}>
               {t('jobs.control.resume')}
             </Button>
           )}

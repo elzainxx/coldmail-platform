@@ -1,0 +1,114 @@
+# The load test (Phase 8, chunk B5)
+
+What the platform does at the size of a real day, measured on the runner and written down in numbers, with the money invariants and the "nothing sent twice" guarantee holding while it happens. The scope is `load`:
+
+```
+gh workflow run harness.yml -f scope=load
+```
+
+It is dormant everywhere else (the full run, every other scope and every push never start it). It takes about an hour. Its code is `tests/harness/load/stage.sh` (the stages), `tests/harness/jobscenario/load*.go` (the commands that drive and judge the jobs), `tests/harness/load/pages.mjs` (the page timings in a real browser) and `tests/harness/docker-compose.load.yml` (what the scope adds to the browser scope's stack). `tests/harness/load/stage-selftest.sh` proves the checks go red for the reason they name. The first-run notes are `tests/harness/load/README.md`.
+
+**This document is the design and the record of every dial. The numbers of a run are printed by the scope as the table `LOAD RESULT` (and the raw page timings are uploaded as the `load-artifacts` artifact); the lead pastes them into the section "Results" below and into `Docs/runbook.md` section 12.** Until a run has been pasted there, the section says so and no figure in this file is a measurement.
+
+## What it measures, and what it asserts
+
+| # | What | How it is measured | What is asserted |
+|---|---|---|---|
+| 1 | One verification job of 100,000 lines through module 1 | wall time from its start to its end, rows a second, how long the platform took to record the results (the span from the first recorded result to the last, and how long after the last one the job ended) | the job succeeded; every row has exactly one result; the reserve is closed; one charge per item; the charges equal the results that carry a unit; module 1 holds the job once and its item count is the pending rows |
+| 2 | One send job through module 2 to a controllable sink: 100,000 recipients when that fits, else the largest size that does (never fewer than 20,000) | wall time, messages a second | the sink holds exactly one message for every recipient the platform recorded as sent: no duplicate, none missing, none for an address that is not a pending row of the job; every RCPT accepted once and never refused; module 2's own table says the same number sent; books closed |
+| 3 | Twenty users at once, each with a job, beside the two big ones: ten verification jobs of 5,000 lines and ten send jobs of 2,000 recipients | the clock of every job (confirm, start, end) and the module's aggregate rate | every job ends with its books closed; no user's result is another's (rows and results in SQL, and the API refuses a user another user's job and results); no small job takes longer than a bound derived from the run's own numbers (below); the engine raised no `stale` event; the engine's leader lock is still held by the instance that serves the load |
+| 4 | The cancel of a second job of 100,000 lines while the others run | the seconds from the user's cancel request to `cancelled`, by the database's clock and the program's | `cancelled` within the cancel target (`PLATFORM_CANCEL_TARGET_SECONDS`, default 60 s) plus a margin for the load (`LOAD_CANCEL_MARGIN_S`, 60 s): 120 s; the books of the cancelled job are judged like every other |
+| 5 | The page loads of twenty users and four administrators, each loading each page five times, while all of the above runs | the browser's navigation timing of six screens: sign-in, dashboard, jobs list, one job's detail with its results table, and for an administrator the Users and the Monitoring (every user's jobs) screens; p50, p95 and max per page | the p95 of the load event of every page is at most `LOAD_P95_MS` (3000 ms to start with); the JS console and the page report no error in any load; every user loaded every page in every round |
+| 6 | The end | the three money views, the balance invariant gate, the leak scan, the exposure check | `platform.balance_drift`, `platform.reserve_overdrawn` and `platform.job_settlement_drift` are empty; no secret of the run in any log or output; no service publishes a port |
+
+The scope prints thirty-two properties as `OK <name>` lines and is red unless every one is printed exactly once (the floor in `tests/floors-harness.txt`, `# scope|load|32`).
+
+## The stack
+
+The scope runs on the whole wiring of the browser scope (`e2e`): one Postgres, a real login service (GoTrue), module 1 as `m1j` asking a fixture DNS, module 2 with its Control and workers, one platform instance with the job engine on serving the built app and the API behind a TLS edge, and Playwright's Chromium from the digest-pinned image inside the private network. It differs in what it adds and what it turns off:
+
+- **Module 1 has no vendor** (the browser scope turns its vendor fallback on for its vendor screens): every verification is a lookup in the fixture DNS, one credit a row. Four of five addresses are charged (`invalid`, no mail exchanger) and one in five is free (`risky`, with a mail exchanger but no SMTP stage), the mix every job scope uses.
+- **Module 2 has twelve workers** (`m2-worker` and `load-m2-worker-2` to `-12`) and **two controllable sinks**: `smtp-ctl` for the small jobs, `load-sink-big` for the big one. A worker holds one job in flight, so the number of workers is the number of sends at once; the second sink exists because the sink refuses past 100,000 stored messages, and the small jobs must not share that cap with the big one.
+- **Module 3's Control is up and unused**, so that the platform's health and the administrator's screens see all three modules. Nothing of module 3 is exercised.
+- **The rate limits are OFF**, as in every harness stack (`PLATFORM_RATE_LIMIT_ENABLED=false`: every request of a run comes from one address at test speed). The scope reads the variable back from the running container and says so in its output; the numbers are those of a platform with no limiter in front of it.
+
+## The users and the jobs
+
+Twenty users are made at the login service with a password each (so a browser can sign in as them) and a platform user, then funded through the ledger. Users 1 to 10 each get one verification job of 5,000 lines (`v01` to `v10`), users 11 to 20 one send job of 2,000 recipients (`s01` to `s10`) with one sending account at module 2. Before the load every one of the twenty also has a **seed job** (300 lines through module 1, finished) so that the job-detail page of the browser run has a results table to show. Four more users, who do not use a browser, have the two big jobs, the cancelled job and the pilot: `vbig` (100,000 lines to module 1), `sbig` (module 2), `cancel` (100,000 lines to module 1, cancelled) and `pilot`.
+
+Every address carries its user's prefix (`lv-<8 hex of the user id>-` for a verification list, `sj-<8 hex>-` for a send list), which is how "no user's result is another's" is judged over every row and every result in SQL, and how a user's messages are found at the sink.
+
+## How big the send job is
+
+Module 2's own pacing is a safety dial against a mailbox provider: its defaults send about one message in a few seconds per lane. For a test sink that would be days, so the scope sets the live dials as high as a sink honestly allows (the table below) and **decides the size of the big send job from a measurement**: a pilot job of 1,500 lines for its own user runs first, alone, and its rate (results a second, from the start to the end of the job) is taken at 70 percent for the share of the sender the ten small jobs use at first; the big job is what that rate does in 35 minutes, less the 20,000 messages of the small jobs, rounded down to a thousand: 100,000 when that fits, never more (the job API takes at most 100,000 lines), never fewer than 20,000. The scope prints the pilot's rate, the size and the sentence that says why, and writes the same sentence into the table. A rate so low that not even 20,000 fits is printed as such: the floor is used and the job may not finish inside the scope's own deadline, which is then red, with the figures that say what the sender did.
+
+`LOAD_SEND_ROWS` (an environment variable of the stage, `auto` by default) can be set to a number for a rehearsal. It is printed as an override and the pilot does not decide the size then; the scope's own run is always `auto`.
+
+## The dials the scope sets
+
+Every dial the scope sets is printed in the run (`LOAD DIAL`) with the module's own default read from the module, and again in the table. A number from a run holds for these values and for no other.
+
+| System | Dial | Default | Value | Why |
+|---|---|---|---|---|
+| module 1 (operator API) | `queue_drain_batch_size` | 10 | 100 | Items one drain tick leases. Module 1's drainer settles a leased batch one item after another, so the batch size changes the claim overhead, not the per-item cost; 100 keeps the claim from being the bottleneck at the sizes of this test |
+| module 2 (operator API) | `concurrency_per_user_default` | 3 | 12 | Lanes a user may have in flight at once; with one send in flight per worker, a user's rate is bounded by the lanes and the workers (12 each) |
+| module 2 | `dispatch_tick_interval_ms` | 1000 | 100 | The dispatcher refills a user's lanes once a tick |
+| module 2 | `send_delay_min_sec` | 3 | 0 | The per-lane pause between two sends (the pacing dial; a test sink needs none) |
+| module 2 | `send_delay_max_sec` | 7 | 0 | The same, upper bound |
+| module 2 | `job_max_failed_attempts` | 6 | 6 | The browser scope shortens this to 2 for its failure screens; the load test puts it back to the module's own default |
+| module 2 | `retry_backoff_schedule` | ladder 30, 120, 600 s, at most 600 s | the same | Put back to the module's default for the same reason |
+| platform | `PLATFORM_JOB_TICK_MS` | 1500 | 500 | Milliseconds between two passes of the job engine (the browser scope runs it at 200 so that a page moves in seconds) |
+| platform | `PLATFORM_JOB_SETTLE_INTERVAL_SEC` | 10 | 3 | Seconds the engine leaves a running job alone between two observations of its module |
+| platform | `PLATFORM_JOB_BACKOFF_CAP_SEC` | 60 | 10 | The longest the engine leaves a job alone after a pass that made no progress on it |
+| platform | `PLATFORM_JOB_SUBMIT_BATCH` | 500 | 1000 | Rows one submit call offers a sender (module 1 takes a list whole and ignores it) |
+| platform | `PLATFORM_JOB_SUBMIT_CONCURRENCY` | 8 | 16 | Run calls to a sender in flight at once in one submit batch |
+| sink | `SINK_REPLY_DELAY_MS` | 8 | 0 | The pause before every SMTP reply; the 8 ms exists for module 3's worker, which this scope does not run; 0 is the fastest mode of a test sink |
+
+Other settings of the scope that are sizes, not dials of a module: twelve workers of module 2; one account of a daily limit of 5,000 for each small sender and two accounts of the ceiling of 100,000 for the big one (module 2's account default is 500 a day: a list of 100,000 recipients would stop after the first 500); module 1's vendor fallback off.
+
+What the scope leaves at the shipped defaults: the platform's step timeout (120 s), its cancel target (60 s), its staleness limits (30 minutes for module 1, 15 for module 2), the log level, the job API's limits.
+
+## The time budget and the timeouts
+
+The harness job's limit is 90 minutes. Before the scope's own code starts (checkout, the pin checks, the secrets, the no-cache builds, the migrations, the first admin) about 12 minutes go; the scope then plans for **3720 seconds (62 minutes)** from its start, of which the load itself gets at most **2700 seconds (45 minutes)** and **480 seconds** are kept for the checks, the leak scan and the table. The send job's size is decided from what is left (35 minutes, or less when the stages before the load were slow). The stage prints the time of each stage (`LOAD TIMINGS`) and the end of the load phase is the deadline of every wait inside it.
+
+Every wait names what it waited for and has a timeout (printed at the end as `TIMEOUTS`):
+
+| What the stage waits for | Timeout |
+|---|---|
+| the web build (`npm ci` and `npm run build`) | 600 s |
+| a service to become healthy | 300 s |
+| module 2's twelve workers to heartbeat | 180 s |
+| the twenty users to be made at the login service | 300 s |
+| the twenty seed jobs to end | 480 s |
+| the send pilot to end | 420 s |
+| the big jobs and the twenty users' jobs to be created and confirmed (a list of 100,000 lines is several megabytes) | 1200 s |
+| module 1 and module 2 to hold the two big jobs, and module 1 to hold the cancelled job | 900 s |
+| every job of the load phase to end | what is left of the load phase (at most 2700 s) |
+| the browser run to end after the jobs did | 600 s |
+
+## The bounds and where they come from
+
+- **The page bound** is the one constant `LOAD_P95_MS` of the stage (3000 ms to start with). It is the brief's first guess for a runner of four vCPUs running the whole stack, the browser and two big jobs; **the first run's table is what sets it.** The lead replaces the number with one that the figures justify, with the reason beside it in the stage and here.
+- **The cancel bound** is the platform's cancel target plus `LOAD_CANCEL_MARGIN_S` (60 s): the engine steps jobs one after another, so a cancel waits for the step in front of it, and module 1 is busy settling 100,000 other rows. The margin is documented, not hidden: the figure printed is the real number of seconds, and the bound is the target plus the margin.
+- **The fairness bound of a small job** is derived from the run, not chosen. Module 1 drains one queue, oldest first, so what is ahead of a small verification job when it is confirmed is the results of module 1's jobs confirmed no later than it that were recorded after that moment, its own among them; the bound is twice that many rows at the rate module 1 settled them over the run, plus 120 seconds for the engine's own lag. Module 2's dispatcher visits every user with work at every tick, so the users who are active share its workers: a small send job waits for its own rows as many times over as there are active send jobs when it is confirmed, at module 2's measured rate. A job past its bound is a starved one. The table prints, for each of the twenty, the backlog, the rate, the bound and the time it took.
+
+## Reading a failure
+
+The scope is red at the first failed assertion and prints which. The things to look at, in order: the line `THE SIZE OF THE BIG SEND JOB` (the pilot's rate and the sentence that decided the size); `LOAD TIMINGS` (how long each stage took: the scope plans about 62 minutes after the first admin is made, and the load itself gets at most 45); the `load_progress` lines of the main phase (the states of the 24 jobs and the results recorded so far by each module); the last 60 non-request lines of the platform (printed when a stage fails); the per-job lines `load_result` (start, end, rate, recording span).
+
+## What it does not check
+
+Printed at the end of every run and kept here:
+
+- ONE runner: a GitHub-hosted machine running the whole stack on one host. The numbers are of this runner and this stack, not a capacity claim for any other machine.
+- The rate limits are OFF.
+- Module 1 answers from a fixture DNS with no SMTP stage and no vendor: a real probe costs a second or more per address, which is not in the rate; a real day's verification rate is lower. Module 2 sends to a controllable sink with no pause before its replies and with its pacing dials as high as a sink allows: a real mailbox provider throttles, defers and bounces.
+- The size of the big send job is decided from a pilot of one user with the sender to itself; the job shares the sender with ten others at first.
+- The page loads are the navigation timing of six screens with a cold cache and a fresh sign-in each, from a browser one hop away on a private network with a self-signed TLS edge: a user's own network, a CDN, a warm cache and a real certificate chain are not in the numbers. A page's data may arrive after its load event; the table prints the time to the first data row too, and does not assert it.
+- Twenty users with one job each: a user with many jobs, lists near the engine's limit for every user and hours of load are not exercised. A kill of a service during the load is the `jobs` and `sendjobs` scopes'.
+- The cancelled job is cancelled when module 1 holds it, which behind 100,000 other rows means it has settled few or no rows of its own: the cancel's books are judged, but the money half of the cancel of a job that settled a great many rows is the `jobs` scope's J8 proof.
+
+## Results
+
+**No run has been pasted here yet.** The first run of `harness.yml -f scope=load` prints the table `LOAD RESULT`; the lead pastes it below, with the run id and the head it ran on, and sets `LOAD_P95_MS` from its page rows.

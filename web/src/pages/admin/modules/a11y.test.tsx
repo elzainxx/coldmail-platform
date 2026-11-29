@@ -6,7 +6,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { t } from '../../../copy/index.ts'
 import { resetForTest } from '../../../test/helpers.tsx'
-import { ACCOUNT_ID, POOL_ID, makeAccount, makeDial, makeEvent, makeHealth, makeNode, makePool, makeStuck } from './fixtures.ts'
+import { ACCOUNT_ID, POOL_ID, makeAccount, makeDial, makeEvent, makeHealth, makePool, makeStuck } from './fixtures.ts'
+import { drainedNode, makeAuditEntry, makeM1Dial, makeM1Node, sickNode, unregisteredNode } from './m1/fixtures.ts'
 import { openAdmin } from './testkit.ts'
 
 beforeEach(() => {
@@ -61,11 +62,32 @@ describe('the page by axe', () => {
     expect(await violations()).toEqual([]) // the history
   })
 
-  it('module 1 nodes', async () => {
-    const bad = makeNode({ id: 'node-2', status: 'quarantined', last_audit: { at: '2026-12-01T08:00:00Z', ok: false, failed_checks: ['dns'] } })
-    await openAdmin('/admin/modules?section=nodes', { 'GET /v1/admin/modules/m1/nodes': { nodes: [makeNode(), bad], quarantined: ['node-2'], editable: false, note: 'x' } })
-    await screen.findByTestId('admin-node-row-node-2')
+  it('module 1 nodes and settings (the console: its table, its dialogs and its record)', async () => {
+    await openAdmin('/admin/modules?section=nodes', {
+      'GET /v1/admin/modules/m1/nodes': { items: [makeM1Node(), sickNode(), drainedNode({ id: 'node-d' }), unregisteredNode()], next_cursor: '' },
+      'GET /v1/admin/modules/m1/audit': { items: [makeAuditEntry()], next_cursor: '' },
+    })
+    await screen.findByTestId('admin-m1-node-node-b')
+    await screen.findByTestId('admin-m1-record-018f0000-0000-7000-8000-000000000002')
     expect(await violations()).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: t('admin.m1.nodes.action.for', { action: t('admin.m1.nodes.action.drain'), id: 'node-a' }) }))
+    expect(await violations()).toEqual([]) // the reason dialog
+  })
+
+  it('module 1 settings: an editable one, an overridden one, a restart-only one, a hidden one, and the editor open', async () => {
+    const dials = [
+      makeM1Dial(),
+      makeM1Dial({ key: 'frontdoor_mode', value: 'accept_and_defer', default_value: 'serving', env_value: 'serving', value_type: 'string', allowed: ['serving', 'accept_and_defer', 'reject'], source: 'override', override: { set_by: 'Ada', set_by_id: 'x', set_at: '2026-11-29T10:00:00Z', reason: 'incident', audit_id: null } }),
+      makeM1Dial({ key: 'smtp_mode', reloadable: false, restart_reason: 'It is read when module 1 starts.' }),
+      makeM1Dial({ key: 'operator_key_hashes', value: '[set]', default_value: '[unset]', value_type: 'string', reloadable: false, secret: true, hidden: true }),
+    ]
+    await openAdmin('/admin/modules?section=dials', { 'GET /v1/admin/modules/m2/config': { items: [], next_cursor: '' }, 'GET /v1/admin/modules/m1/config': { items: dials, next_cursor: '' } })
+    await screen.findByRole('heading', { level: 2, name: t('admin.modules.dials.title') })
+    fireEvent.change(screen.getByRole('combobox', { name: t('admin.modules.dials.module.label') }), { target: { value: 'm1' } })
+    await screen.findByTestId('admin-m1-dial-queue_drain_batch_size')
+    expect(await violations()).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: t('admin.m1.dials.edit.for', { key: 'frontdoor_mode' }) }))
+    expect(await violations()).toEqual([]) // the editor of a choice
   })
 
   it('settings, with the editor open for each kind of value', async () => {

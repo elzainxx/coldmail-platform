@@ -5,7 +5,7 @@
 // NOTHING HERE PRINTS A TOKEN, AN ADDRESS LIST OR A BODY: a refusal names the call and the status and, for the platform's own error envelope, its code (a word of the API, never a value). The run's users are
 // shared by every spec (README, "The users"), so every helper works on what it is given and never assumes an empty account.
 import { type APIRequestContext, type APIResponse } from '@playwright/test'
-import type { Balances, ConfirmResult, Job, JobResult, Preview, SuppressionsPage, UserSettings } from '../../src/api/types.ts'
+import type { Balances, ConfirmResult, Job, JobResult, Preview, ResultsPage, SuppressionsPage, UserSettings } from '../../src/api/types.ts'
 import { bearer, type Session } from './users.ts'
 
 export type SendModule = 'm2' | 'm3'
@@ -153,6 +153,29 @@ export async function waitForStatus(request: APIRequestContext, s: Session, id: 
   }
 }
 
+/**
+ * THE DETERMINISTIC PRECONDITION OF A CANCEL IN THE MIDDLE OF A JOB: polls the job's results (the FIRST page, the lowest ordinals: the platform's own results of a list's malformed and repeated lines are a
+ * handful, far fewer than a page, so a module answer that exists at all is on it) until at least `min` rows are answered by the MODULE and recorded by the platform, then reads the job. Returns that job (its
+ * status was read AFTER the results, so `running` means the job was still running once the module had settled `min` rows) and how many module answers the page held. It does not guess a time: a job that reaches a
+ * final status first, or none that has a module answer in `timeoutMs`, is a failure that says so and names the status.
+ */
+export async function waitForModuleResults(request: APIRequestContext, s: Session, id: string, min: number, timeoutMs = 120_000): Promise<{ job: Job; seen: number }> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const page = await okJson<ResultsPage>(
+      await request.get(`/v1/jobs/${id}/results`, { headers: bearer(s), params: { limit: 1000 } }),
+      200,
+      'GET the first page of the results of a job',
+    )
+    const seen = page.results.filter((r) => r.origin === 'module' && r.state !== 'cancelled').length
+    const job = await getJob(request, s, id)
+    if (seen >= min) return { job, seen }
+    if (FINAL_STATUSES.includes(job.status)) throw new Error(`the job ended ${job.status} before module 1 had settled ${min} row(s) (${seen} seen)`)
+    if (Date.now() > deadline) throw new Error(`module 1 had settled ${seen} row(s) after ${timeoutMs} ms (waiting for ${min}); the job is ${job.status}`)
+    await sleep(500)
+  }
+}
+
 /** A finished verification job of `addresses` (made through the API, waited for): what a spec needs when it only wants a job that finished. */
 export async function finishedVerifyJob(request: APIRequestContext, s: Session, addresses: string[]): Promise<Job> {
   const started = await startJob(request, s, await createVerifyDraft(request, s, addresses))
@@ -183,6 +206,32 @@ export async function endJob(request: APIRequestContext, s: Session, id: string)
 
 export async function getBalances(request: APIRequestContext, s: Session): Promise<Balances> {
   return await okJson<Balances>(await request.get('/v1/balances', { headers: bearer(s) }), 200, 'GET the balances')
+}
+
+/**
+ * A credit grant THROUGH THE REAL ROUTE (`POST /v1/admin/users/{id}/credits/grant`, as an administrator whose access token is at aal2 and whose session the platform verified: `adminToken` of support/admin.ts), so
+ * that the ledger stays honest (a `grant` row naming the administrator, the `credits.grant` audit row, the balance written by the ledger's own trigger). `idempotencyKey` must be new for every call that is
+ * meant to add credits (a repeat of a key is the first grant, not a second one). Returns the balance the answer reports; the entry is checked to be a grant of exactly `amount`.
+ */
+export async function grantCredits(
+  request: APIRequestContext,
+  adminAccessToken: string,
+  userId: string,
+  module: 'm1' | 'm2',
+  amount: number,
+  reason: string,
+  idempotencyKey: string,
+): Promise<{ available: number; reserved: number }> {
+  const res = await request.post(`/v1/admin/users/${userId}/credits/grant`, {
+    headers: { Authorization: `Bearer ${adminAccessToken}` },
+    data: { module, amount, reason, idempotency_key: idempotencyKey },
+  })
+  const body = await okJson<{ entry?: { kind?: string; module?: string; available_delta?: number }; balance?: { available?: number; reserved?: number } }>(res, [200, 201], 'POST a credit grant')
+  if (body.entry?.kind !== 'grant' || body.entry.module !== module || body.entry.available_delta !== amount) {
+    throw new Error(`the credit grant answered an entry that is not a grant of ${amount} credits at ${module}`)
+  }
+  if (typeof body.balance?.available !== 'number' || typeof body.balance.reserved !== 'number') throw new Error('the credit grant answered no balance')
+  return { available: body.balance.available, reserved: body.balance.reserved }
 }
 
 export async function getSettings(request: APIRequestContext, s: Session): Promise<UserSettings> {

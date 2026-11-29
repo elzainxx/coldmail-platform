@@ -3,7 +3,6 @@ import type {
   AccountEvent,
   ConfigDial,
   LoopsView,
-  M1Node,
   ModuleAccount,
   ModuleHealthRow,
   ModulePool,
@@ -108,20 +107,4 @@ export function makePool(over: Partial<ModulePool> = {}): ModulePool {
 
 export function makeDial(over: Partial<ConfigDial> = {}): ConfigDial {
   return { key: 'daily_limit_default', value: 500, default_value: 500, value_type: 'integer', description: 'Default daily limit of an account', hidden: false, ...over }
-}
-
-export function makeNode(over: Partial<M1Node> = {}): M1Node {
-  return {
-    id: 'node-1',
-    label: 'First node',
-    status: 'active',
-    enabled: true,
-    port25_open: true,
-    created_at: '2026-10-01T10:00:00Z',
-    registered_at: '2026-11-30T10:00:00Z',
-    promoted: true,
-    last_audit: { at: '2026-12-01T08:00:00Z', ok: true, failed_checks: [] },
-    warmup: { window_start: '2026-12-01T00:00:00Z', used: 30, cap: 100, updated_at: '2026-12-01T08:30:00Z', current: true },
-    ...over,
-  }
 }

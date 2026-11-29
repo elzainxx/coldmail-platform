@@ -10,6 +10,16 @@
 //   nomfa     active   an administrator who never enrols a factor: an aal1 session must be refused the admin area and the admin API (`mfa_required`). No helper ever enrols it (`adminToken` refuses)
 //   disabled  disabled an administrator whose row has `disabled_at` set: signs in like any user, is refused everywhere as a non-admin (`forbidden`), is never named by the audit log as acting
 //
+// PHASE 8 (Docs/session-api.md, Docs/admin-api.md): the web enrols nobody but an administrator with a ONE-TIME CODE, and the platform counts only the sessions it verified itself. The stage therefore writes, for each
+// administrator who may enrol, a row of platform.admin_enrolment_codes (the platform keeps only its hash) and puts the code in the fixtures file (`enrolment_code`); `a` and `b` use theirs the first time a helper or
+// a screen enrols them (`adminToken`, `enrolMfa`), and four more are for the proofs of web/e2e/admin-enrolment.spec.ts:
+//
+//   c1, c2    active   a live code each: what a code does (c1 through the screen: the code, the picture, the first code, then it is used) and does not do (c2 is refused c1's code, and its own works)
+//   late      active   a code that EXPIRED before the run began: it is refused exactly as a wrong one is
+//   att       active   a password and no code at all: the person who knows an administrator's password and enrols an authenticator at the login service DIRECTLY (the platform must not honour it)
+//
+// A CODE IS A CREDENTIAL OF THE RUN: it is never in an assertion message, a log line or a picture (the stage reads every log and the run's own output for it).
+//
 // THE REPLAY RULE, TOTP SECRETS AND SESSIONS (read before writing a spec that signs the same admin in twice):
 //  * Every code comes from `freshCode(secret)` (totp.ts): a step is never handed out twice for one secret in one process, a fourth code inside a minute waits for the next step. GoTrue v2.198.0 itself accepts a
 //    code of the previous, the current and the next step and has no replay check, so this is stricter than it needs to be on purpose.
@@ -36,7 +46,7 @@ export { freshCode } from './totp.ts'
 // who they are
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 
-export type AdminTag = 'a' | 'b' | 'nomfa' | 'disabled'
+export type AdminTag = 'a' | 'b' | 'nomfa' | 'disabled' | 'c1' | 'c2' | 'late' | 'att'
 
 export interface FixtureAdmin {
   tag: string
@@ -49,6 +59,10 @@ export interface FixtureAdmin {
   active: boolean
   /** `enrol`: a spec or a helper may enrol the second step; `never`: nothing may (the admin without a factor) */
   mfa: 'enrol' | 'never'
+  /** what the stage wrote for the admin in platform.admin_enrolment_codes (Phase 8): a code that is valid now, one that has already expired, or nothing */
+  code: 'live' | 'expired' | 'none'
+  /** the code itself as the stage minted it: 32 lower-case hexadecimal characters (the platform's canonical form), or '' when there is none. Never in an assertion message. */
+  enrolment_code: string
 }
 
 /** The administrators of the fixtures file (the file's `admins`; it is additive to the users, so users.ts's own type does not name it). */
@@ -64,7 +78,7 @@ export function admin(tag: AdminTag): FixtureAdmin {
   return a
 }
 
-type Who = AdminTag | FixtureAdmin
+export type Who = AdminTag | FixtureAdmin
 
 const whoOf = (w: Who): FixtureAdmin => (typeof w === 'string' ? admin(w) : w)
 
@@ -118,14 +132,32 @@ export async function signInAs(page: Page, who: Who): Promise<void> {
   await signIn(page, { email: a.email, password: a.password })
 }
 
+/** The first step of the enrol screen: the one-time enrolment code is typed as given (any case, with or without the groups) and Continue is pressed. It waits for nothing: the caller says what must follow. */
+export async function typeEnrolmentCode(page: Page, code: string): Promise<void> {
+  await page.getByLabel(t('auth.mfa.enroll.code.label'), { exact: true }).fill(code)
+  await page.getByRole('button', { name: t('auth.mfa.enroll.code.submit'), exact: true }).click()
+}
+
 /**
- * The enrol screen is showing (the admin area was entered by a session that has no verified factor): reads the secret the screen shows as text, types the current code, confirms, and waits for the screen
- * to go. Returns the secret (normalised: upper case, no spaces); with `tag` it is also kept (`rememberSecret`) for `signInWithMfa` and `adminToken`.
+ * The enrol screen is showing (the admin area was entered by an administrator the platform has no registered authenticator for): types the administrator's one-time enrolment code (the fixture's, or `options.code`),
+ * reads the secret the screen then shows as text, types the current code, confirms, and waits for the screen to go. Returns the secret (normalised: upper case, no spaces); with `tag` it is also kept
+ * (`rememberSecret`) for `signInWithMfa` and `adminToken`.
  */
-export async function enrolMfa(page: Page, tag?: AdminTag): Promise<string> {
+export async function enrolMfa(page: Page, tag?: AdminTag, options: { code?: string } = {}): Promise<string> {
   await expect(h1(page, t('auth.mfa.enroll.title')), 'the enrol screen of the second step is shown').toBeVisible()
+  const code = options.code ?? (tag === undefined ? '' : admin(tag).enrolment_code)
+  if (code === '') throw new Error(`the enrol screen needs the one-time code of the administrator${tag === undefined ? '' : ` '${tag}'`}: the fixtures hold none (or it was already used), and the screen would refuse it`)
+  await typeEnrolmentCode(page, code)
+  return finishEnrolment(page, tag)
+}
+
+/**
+ * The second step of the enrol screen, after the platform accepted the enrolment code (the picture, the key as text, one field): reads the secret, types the current code, confirms, and waits for the screen to
+ * go. Returns the secret (normalised: upper case, no spaces); with `tag` it is also kept (`rememberSecret`).
+ */
+export async function finishEnrolment(page: Page, tag?: string): Promise<string> {
   const shown = page.getByTestId('mfa-secret')
-  await expect(shown, 'the enrol screen shows the secret as text').toBeVisible()
+  await expect(shown, 'the platform accepted the enrolment code: the enrol screen shows the secret as text').toBeVisible()
   const secret = normalizeSecret(await shown.innerText())
   if (tag !== undefined) rememberSecret(tag, secret)
   await typeCode(page, await freshCode(secret))
@@ -219,6 +251,21 @@ export async function verifyMfa(request: APIRequestContext, accessToken: string,
   return body.access_token
 }
 
+/** What `GET /session/me` says (Docs/session-api.md): which step of the second factor the PLATFORM says this signed-in person is at. */
+export interface SessionMe {
+  admin: boolean
+  /** `enrol` (no registered authenticator: only a code lets them enrol one), `verify` (one is registered, this session is not verified), `ok`, or `''` for a person who is not an active administrator */
+  admin_mfa: '' | 'enrol' | 'verify' | 'ok'
+  /** the factor the platform enrolled (`''` in the `enrol` state and for anybody else) */
+  admin_factor_id: string
+  aal: string
+}
+
+/** `GET /session/me` with an access token: where the platform says the second step stands. */
+export async function sessionMe(request: APIRequestContext, accessToken: string, what = 'the signed-in person'): Promise<SessionMe> {
+  return okJson<SessionMe>(await request.get('/session/me', { headers: { Authorization: `Bearer ${accessToken}` } }), 200, `GET /session/me of ${what}`)
+}
+
 interface CachedToken {
   accessToken: string
   /** ms since the epoch after which it is not used again (a margin before its real end) */
@@ -233,29 +280,34 @@ export function forgetToken(tag: string): void {
 }
 
 /**
- * An access token of the admin at aal2, WITHOUT a screen: signs in through POST /session/login and answers the second step with a code of the secret the helpers kept. When the admin has no verified factor
- * yet it enrols one through the platform's own route (POST /session/mfa/enroll) and keeps the secret: only for an admin whose fixture says `mfa: enrol` (the admin without a factor is never enrolled by a
- * helper: its whole point is that it has none). The token is cached for the process until shortly before it ends. See the header on the sessions GoTrue ends.
+ * An access token of the admin at aal2, WITHOUT a screen: signs in through POST /session/login, asks the platform where the second step stands (`GET /session/me`: the platform's own record, never the list of factors
+ * the login service holds) and answers it. When the admin has no registered authenticator yet it enrols one through the platform's own route with the admin's one-time enrolment code
+ * (POST /session/mfa/enroll {enrolment_code}) and keeps the secret: only for an admin whose fixture says `mfa: enrol` (an admin that never enrols is never enrolled by a helper: its whole point is that it has none);
+ * the first verification uses the code up. Otherwise it answers with a code of the secret the helpers kept, for the factor the platform names. The token is cached for the process until shortly before it ends.
+ * See the header on the sessions GoTrue ends.
  */
 export async function adminToken(request: APIRequestContext, who: Who, options: { fresh?: boolean } = {}): Promise<string> {
   const a = whoOf(who)
   const cached = tokens.get(a.tag)
   if (options.fresh !== true && cached !== undefined && Date.now() < cached.until) return cached.accessToken
   const session = await login(request, a)
-  const factor = (session.factors ?? []).find((f) => f.type === 'totp' && f.status === 'verified')
+  const me = await sessionMe(request, session.access_token, `the admin '${a.tag}'`)
   let accessToken: string
-  if (factor === undefined) {
-    if (a.mfa === 'never') throw new Error(`the admin '${a.tag}' is the one that never has a second step: no helper enrols it, so it has no aal2 token`)
+  if (me.admin_mfa === 'enrol') {
+    if (a.mfa === 'never') throw new Error(`the admin '${a.tag}' is one that never has a second step: no helper enrols it, so it has no aal2 token`)
+    if (a.enrolment_code === '') throw new Error(`the admin '${a.tag}' has no one-time enrolment code in the fixtures (the stage wrote none), so nothing can enrol it`)
     const enrol = await okJson<{ factor_id?: string; secret?: string }>(
-      await request.post('/session/mfa/enroll', { headers: { Authorization: `Bearer ${session.access_token}` } }),
+      await request.post('/session/mfa/enroll', { headers: { Authorization: `Bearer ${session.access_token}` }, data: { enrolment_code: a.enrolment_code } }),
       200,
-      `the enrolment of the admin '${a.tag}'`,
+      `the enrolment of the admin '${a.tag}' (its one-time code was refused: used by another helper or screen already, or expired)`,
     )
     if (typeof enrol.factor_id !== 'string' || typeof enrol.secret !== 'string') throw new Error(`the enrolment of the admin '${a.tag}' answered no factor`)
     rememberSecret(a.tag, enrol.secret)
     accessToken = await verifyMfa(request, session.access_token, enrol.factor_id, await freshCode(enrol.secret), a.tag)
+  } else if (me.admin_mfa === 'verify') {
+    accessToken = await verifyMfa(request, session.access_token, me.admin_factor_id, await freshCode(needSecret(a.tag)), a.tag)
   } else {
-    accessToken = await verifyMfa(request, session.access_token, factor.id, await freshCode(needSecret(a.tag)), a.tag)
+    throw new Error(`the platform says the admin '${a.tag}' is at the step '${me.admin_mfa}' (admin: ${String(me.admin)}): there is no second step for a helper to take`)
   }
   tokens.set(a.tag, { accessToken, until: Date.now() + Math.max(60, (session.expires_in ?? 3600) - 300) * 1000 })
   return accessToken

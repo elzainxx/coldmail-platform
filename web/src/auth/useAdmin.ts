@@ -58,6 +58,10 @@ export function useAdminStatus(): AdminState {
   useEffect(() => {
     if (status === 'signed-in') load()
   }, [status])
+  // "Forget the answer" (resetAdminState while still signed in: an admin call was refused as `forbidden`) asks again; a failed answer is not asked again by this line.
+  useEffect(() => {
+    if (status === 'signed-in' && current.status === 'idle') load()
+  }, [status, current.status])
   return current
 }
 

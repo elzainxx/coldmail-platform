@@ -7,6 +7,7 @@ import { usePolling } from '../../../api/poll.ts'
 import { t } from '../../../copy/index.ts'
 import { Button, EmptyState, Spinner, StatusBadge } from '../../../ui/index.ts'
 import { ErrorNotice } from '../../jobs/ErrorNotice.tsx'
+import { AlertsPanel } from './AlertsPanel.tsx'
 import { useRemote } from '../../jobs/useRemote.ts'
 import { checkName, formatCount, formatWhen, healthErrorText, humanize, moduleName, rungText, severityText, severityToken } from './words.ts'
 
@@ -63,6 +64,7 @@ export function HealthSection() {
             ))}
           </div>
           <LoopsCard loops={health.data.loops} />
+          <AlertsPanel watch={health.data.break_glass} />
         </>
       )}
     </section>
@@ -101,8 +103,8 @@ function ModuleCard({ row }: { row: ModuleHealthRow }) {
           <StatusBadge status={row.configured ? 'valid' : 'unknown'} label={t(row.configured ? 'common.yes' : 'common.no')} />
           <span className="text-sm text-fg-muted">{t('admin.modules.health.operatorKey.label')}</span>
           <StatusBadge
-            status={row.module === 'm1' ? 'unknown' : row.admin_configured ? 'valid' : 'risky'}
-            label={t(row.module === 'm1' ? 'admin.modules.health.operatorKey.none' : row.admin_configured ? 'admin.modules.health.operatorKey.set' : 'admin.modules.health.operatorKey.notSet')}
+            status={row.admin_configured ? 'valid' : 'risky'}
+            label={t(row.admin_configured ? 'admin.modules.health.operatorKey.set' : 'admin.modules.health.operatorKey.notSet')}
           />
         </div>
         {!row.configured ? (

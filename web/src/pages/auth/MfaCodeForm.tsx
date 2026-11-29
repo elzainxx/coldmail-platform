@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { authErrorKeyOf } from '../../auth/errors.ts'
+import { authErrorText } from '../../auth/errors.ts'
 import { t } from '../../copy/index.ts'
 import { Button, FormField, TextInput } from '../../ui/index.ts'
 
@@ -39,7 +39,7 @@ export function MfaCodeForm({ submitLabel, workingLabel, onCode }: MfaCodeFormPr
     try {
       await onCode(digits)
     } catch (err) {
-      setError(t(authErrorKeyOf(err)))
+      setError(authErrorText(err))
     } finally {
       setCode('')
       setBusy(false)

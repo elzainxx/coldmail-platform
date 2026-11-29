@@ -273,7 +273,6 @@ describe('the actions', () => {
     ['audit_unavailable', 503],
     ['module_failed', 502],
     ['not_found', 404],
-    ['forbidden', 403],
   ])('a refusal with the code %s is shown as the shared line, with the reference, and the dialog stays', async (code, status) => {
     await openAccounts({ [LIST_M2]: { items: [makeAccount()], next_cursor: '' }, [`POST /v1/admin/modules/m2/accounts/${ACCOUNT_ID}/quarantine`]: () => apiError(code, status, { module: 'm2', reason: 'unavailable' }) })
     await screen.findByTestId(`admin-account-row-m2-${ACCOUNT_ID}`)

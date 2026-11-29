@@ -209,7 +209,7 @@ export interface Failure {
 export function failureOf(err: unknown): Failure {
   // A thrown value that is not an ApiError is a mistake of the app's own: the user gets the generic line (it was not the user's doing).
   if (!isApiError(err)) return { text: t('error.unknown'), wait: null, reference: null }
-  return { text: errorText(err), wait: err.code === 'rate_limited' ? waitText(err.retryAfterSeconds) : null, reference: errorReference(err) }
+  return { text: errorText(err, { wait: false }), wait: err.code === 'rate_limited' ? waitText(err.retryAfterSeconds) : null, reference: errorReference(err) }
 }
 
 // ---- dates ----

@@ -42,6 +42,8 @@ export const USER_API_ERROR_CODES = [
   'impersonation_invalid',
   'impersonation_read_only',
   'audit_unavailable',
+  // Phase 8: the panic switch or the kill switch of the job's module is engaged: a confirm or a resume is refused, nothing is written (Docs/jobs-api.md)
+  'platform_halted',
 ] as const
 
 /**
@@ -59,6 +61,11 @@ export const ADMIN_ONLY_ERROR_CODES = [
   'invite_unavailable',
   'module_failed',
   'module_unconfigured',
+  // Phase 8, module 1's console (Docs/admin-api.md, "Module 1: nodes and dials")
+  'invalid_value',
+  'already_in_state',
+  'restart_required',
+  'module_error',
 ] as const
 
 /** Every code of the platform's envelope, the user API's and the admin API's. */
@@ -98,6 +105,14 @@ export const CONFLICT_REASONS = [
   'not_paused',
   'start_deadline_passed',
   'not_confirmed',
+  // the administrator management routes (Phase 8): an administrator never issues their own code or deactivates themselves; a code is issued for an ACTIVE administrator; a deactivation of one already off
+  'own_code',
+  'not_active',
+  'own_account',
+  'already_inactive',
+  // the switches (Phase 8): an engaged switch cannot be engaged again, a switch that is off cannot be released
+  'already_engaged',
+  'not_engaged',
 ] as const
 
 /** The `details.reason` of `502 module_failed`: a closed word, never the module's text (Docs/admin-api.md, "Module operations" and the break-glass section). */

@@ -6,3 +6,8 @@ go|github.com/coldmail-platform/platform/tests/harness|656
 # count above. Its floor is the next line. It is a COMMENT to scripts/check-test-floors.sh (which reads the lines of the full run's package) and a DIRECTIVE to the scope itself (rs_floor in the stage): the scope reads the number, writes a
 # floors file of one package with it and runs this same gate on the PASS lines of its own run, and it is red if the stage names fewer tests than the number. Lowering it is a reviewed diff, like any floor.
 # scope|restore|6
+#
+# The scope `load` (Phase 8, chunk B5: tests/harness/load/stage.sh) runs no Go test: its proofs are the properties the scenario program and the stage print as `OK <name>` lines (the load-* commands of tests/harness/jobscenario). The line
+# below is, like the restore scope's, a COMMENT to scripts/check-test-floors.sh and a DIRECTIVE to the scope itself (load_floor in the stage): the scope is red if the properties it requires (LOAD_OKS) number fewer than N, or if one of them
+# was not printed exactly once. Lowering it is a reviewed diff, like any floor.
+# scope|load|32

@@ -1,7 +1,7 @@
 // The client of the /session routes: what it sends (same origin, the cookie routes with the CSRF header, the Bearer routes with the token, JSON bodies of exactly the
 // documented members), what it makes of the answers (a closed set of kinds, the server's sentence never kept), and what it never holds (the refresh token).
 import { describe, expect, it, vi } from 'vitest'
-import { AUTH_ERROR_KINDS, AuthError, classifyAuthFailure, createSessionClient, readGrant, type AuthErrorKind } from './sessionClient.ts'
+import { AUTH_ERROR_KINDS, AuthError, classifyAuthFailure, createSessionClient, readGrant, readMe, type AuthErrorKind } from './sessionClient.ts'
 import { fakeJwt } from '../test/helpers.tsx'
 
 const LEAK = 'LEAK-the-server-sentence'
@@ -77,7 +77,7 @@ describe('what it sends', () => {
       ['/session/forgot', (c) => c.forgot('a@b.test'), false],
       ['/session/set-password', (c) => c.setPassword({ accessToken: 'A', refreshToken: 'R' }, 'a long enough password'), false],
       ['/session/password', (c) => c.changePassword(ACCESS, 'a long enough password'), true],
-      ['/session/mfa/enroll', (c) => c.mfaEnroll(ACCESS), true],
+      ['/session/mfa/enroll', (c) => c.mfaEnroll(ACCESS, 'ENROL-CODE'), true],
       ['/session/mfa/verify', (c) => c.mfaVerify(ACCESS, 'f1', '123456'), true],
     ]
     for (const [path, run, bearer] of calls) {
@@ -103,8 +103,8 @@ describe('what it sends', () => {
     await a.client.changePassword(ACCESS, 'a long enough password')
     expect(sent(a.fetchImpl).body).toEqual({ password: 'a long enough password' })
     const b = stub(reply({ factor_id: 'f1', secret: 'S', uri: 'u', qr_svg: '<svg/>' }))
-    await b.client.mfaEnroll(ACCESS)
-    expect(sent(b.fetchImpl).init.body).toBeUndefined()
+    await b.client.mfaEnroll(ACCESS, 'a'.repeat(32))
+    expect(sent(b.fetchImpl).body, 'the enrolment code, and nothing else').toEqual({ enrolment_code: 'a'.repeat(32) })
     const c = stub()
     await c.client.mfaVerify(ACCESS, 'f1', '123456')
     expect(sent(c.fetchImpl).body).toEqual({ factor_id: 'f1', code: '123456' })
@@ -167,9 +167,9 @@ describe('what it makes of the answers', () => {
 
   it('enroll returns the factor, the secret, the address and the picture, and refuses an answer without a factor or a secret', async () => {
     const a = stub(reply({ factor_id: 'f1', secret: 'JBSWY3DP', uri: 'otpauth://totp/x', qr_svg: '<svg></svg>' }))
-    expect(await a.client.mfaEnroll(ACCESS)).toEqual({ factorId: 'f1', secret: 'JBSWY3DP', uri: 'otpauth://totp/x', qrSvg: '<svg></svg>' })
+    expect(await a.client.mfaEnroll(ACCESS, 'a'.repeat(32))).toEqual({ factorId: 'f1', secret: 'JBSWY3DP', uri: 'otpauth://totp/x', qrSvg: '<svg></svg>' })
     const b = stub(reply({ factor_id: 'f1', uri: 'u' }))
-    await expect(b.client.mfaEnroll(ACCESS)).rejects.toMatchObject({ kind: 'unknown' })
+    await expect(b.client.mfaEnroll(ACCESS, 'a'.repeat(32))).rejects.toMatchObject({ kind: 'unknown' })
   })
 })
 
@@ -181,6 +181,8 @@ describe('the kinds of failure', () => {
     ['weak_password', 400, 'weak_password'],
     ['link_invalid', 400, 'link_invalid'],
     ['mfa_invalid_code', 400, 'mfa_invalid_code'],
+    ['enrol_forbidden', 403, 'enrol_forbidden'],
+    ['enrol_code_invalid', 403, 'enrol_code_invalid'],
     ['rate_limited', 429, 'rate_limited'],
     ['auth_unavailable', 503, 'auth_unavailable'],
     ['unauthenticated', 401, 'no_session'],
@@ -209,7 +211,7 @@ describe('the kinds of failure', () => {
   it('the set of kinds is closed, and an AuthError carries the kind and the status, never a sentence', async () => {
     expect(new Set(AUTH_ERROR_KINDS).size).toBe(AUTH_ERROR_KINDS.length)
     expect([...AUTH_ERROR_KINDS].sort()).toEqual(
-      ['auth_unavailable', 'csrf_refused', 'invalid_credentials', 'link_invalid', 'mfa_invalid_code', 'network', 'no_session', 'rate_limited', 'unknown', 'weak_password'].sort(),
+      ['auth_unavailable', 'csrf_refused', 'enrol_code_invalid', 'enrol_forbidden', 'invalid_credentials', 'link_invalid', 'mfa_invalid_code', 'network', 'no_session', 'rate_limited', 'unknown', 'weak_password'].sort(),
     )
     const { client } = stub(reply(envelope('invalid_credentials'), 401))
     const err = (await client.login('a@b.test', 'pw').catch((e: unknown) => e)) as AuthError
@@ -243,6 +245,55 @@ describe('the kinds of failure', () => {
   })
 })
 
+describe('Phase 8: the administrator\'s second step (GET /session/me, the enrolment code, the sign out that names its session)', () => {
+  it('me: a GET with the Bearer token, no body, no CSRF header, and the platform\'s words read as they are', async () => {
+    const { client, fetchImpl } = stub(reply({ admin: true, admin_mfa: 'verify', admin_factor_id: 'f-9', aal: 'aal1' }))
+    expect(await client.me(ACCESS)).toEqual({ admin: true, adminMfa: 'verify', adminFactorId: 'f-9', aal: 'aal1' })
+    const s = sent(fetchImpl)
+    expect(s.url).toBe('/session/me')
+    expect(s.init.method).toBe('GET')
+    expect(s.init.body).toBeUndefined()
+    expect(s.headers['Authorization']).toBe(`Bearer ${ACCESS}`)
+    expect(s.headers['X-Platform-Csrf']).toBeUndefined()
+    expect(s.init.credentials).toBe('same-origin')
+  })
+
+  it('me: somebody who is no administrator has no step and no factor, whatever else the answer says (paired control: the same words for an administrator are kept)', async () => {
+    const lie = stub(reply({ admin: false, admin_mfa: 'ok', admin_factor_id: 'f-9', aal: 'aal2' }))
+    expect(await lie.client.me(ACCESS)).toEqual({ admin: false, adminMfa: '', adminFactorId: '', aal: 'aal2' })
+    const real = stub(reply({ admin: true, admin_mfa: 'ok', admin_factor_id: 'f-9', aal: 'aal2' }))
+    expect(await real.client.me(ACCESS)).toEqual({ admin: true, adminMfa: 'ok', adminFactorId: 'f-9', aal: 'aal2' })
+  })
+
+  it('me: a word it does not know is no step, and an answer that is not the documented one is "unknown"; a refused token is no_session', async () => {
+    expect(readMe({ admin: true, admin_mfa: 'brand_new', admin_factor_id: 'f', aal: 'aal2' })).toEqual({ admin: true, adminMfa: '', adminFactorId: 'f', aal: 'aal2' })
+    expect(readMe({ admin_mfa: 'ok' })).toBeNull()
+    expect(readMe(undefined)).toBeNull()
+    await expect(stub(reply({ nonsense: true })).client.me(ACCESS)).rejects.toMatchObject({ kind: 'unknown' })
+    await expect(stub(reply(envelope('no_session'), 401)).client.me(ACCESS)).rejects.toMatchObject({ kind: 'no_session' })
+  })
+
+  it('enroll: a non-administrator\'s refusal and a refused code are two kinds, and neither keeps the server\'s sentence', async () => {
+    const forbidden = await stub(reply(envelope('enrol_forbidden'), 403)).client.mfaEnroll(ACCESS, 'x').catch((e: unknown) => e)
+    expect(forbidden).toMatchObject({ kind: 'enrol_forbidden', status: 403 })
+    const invalid = await stub(reply(envelope('enrol_code_invalid'), 403)).client.mfaEnroll(ACCESS, 'x').catch((e: unknown) => e)
+    expect(invalid).toMatchObject({ kind: 'enrol_code_invalid', status: 403 })
+    expect(JSON.stringify({ ...(invalid as AuthError), message: (invalid as AuthError).message })).not.toContain(LEAK)
+    await expect(stub(reply(envelope('rate_limited'), 429)).client.mfaEnroll(ACCESS, 'x')).rejects.toMatchObject({ kind: 'rate_limited' })
+  })
+
+  it('logout: carries the access token when it is given (the platform ends the administrator\'s own record from it), and none when it is not', async () => {
+    const withToken = stub(new Response(null, { status: 204 }))
+    await withToken.client.logout(ACCESS)
+    expect(sent(withToken.fetchImpl).headers['Authorization']).toBe(`Bearer ${ACCESS}`)
+    expect(sent(withToken.fetchImpl).headers['X-Platform-Csrf']).toBe('1')
+    expect(sent(withToken.fetchImpl).init.keepalive).toBe(true)
+    const without = stub(new Response(null, { status: 204 }))
+    await without.client.logout()
+    expect(sent(without.fetchImpl).headers['Authorization']).toBeUndefined()
+  })
+})
+
 describe('forgot password says nothing about the address', () => {
   it('a 202 resolves', async () => {
     await expect(stub(new Response(null, { status: 202 })).client.forgot('a@b.test')).resolves.toBeUndefined()
@@ -261,5 +312,36 @@ describe('forgot password says nothing about the address', () => {
       throw new TypeError('x')
     }) as unknown as typeof fetch)
     await expect(offline.forgot('a@b.test')).rejects.toMatchObject({ kind: 'network' })
+  })
+})
+
+describe('Phase 8: how long to wait (the Retry-After of a 429)', () => {
+  const limited = (retryAfter?: string): Response =>
+    new Response(JSON.stringify(envelope('rate_limited')), { status: 429, headers: { 'Content-Type': 'application/json', ...(retryAfter === undefined ? {} : { 'Retry-After': retryAfter }) } })
+
+  it.each([
+    ['login', (c: ReturnType<typeof stub>['client']) => c.login('a@b.test', 'pw')],
+    ['refresh', (c: ReturnType<typeof stub>['client']) => c.refresh()],
+    ['mfa verify', (c: ReturnType<typeof stub>['client']) => c.mfaVerify(ACCESS, 'f1', '123456')],
+    ['mfa enrol', (c: ReturnType<typeof stub>['client']) => c.mfaEnroll(ACCESS, 'a'.repeat(32))],
+  ])('%s: a rate limit that says how long keeps the seconds on the error, and nothing else of the answer', async (_name, run) => {
+    const { client } = stub(() => limited('120'))
+    const err = await run(client).then(
+      () => null,
+      (e: unknown) => e,
+    )
+    expect(err).toBeInstanceOf(AuthError)
+    expect(err).toMatchObject({ kind: 'rate_limited', status: 429, retryAfterSeconds: 120 })
+    expect(JSON.stringify(err)).not.toContain(LEAK)
+  })
+
+  it('paired control: no Retry-After, a Retry-After that is a date or too long, and a failure that is not a rate limit keep no wait it was not given', async () => {
+    for (const header of [undefined, 'Wed, 21 Oct 2026 07:28:00 GMT', '99999', 'soon', '-5']) {
+      const err = await stub(() => limited(header)).client.login('a@b.test', 'pw').catch((e: unknown) => e)
+      expect(err, String(header)).toMatchObject({ kind: 'rate_limited', retryAfterSeconds: undefined })
+    }
+    // a 503 with a header is not a rate limit, and the header it carries is read all the same (the page decides what it means: only a rate limit says a wait)
+    const down = await stub(() => new Response(JSON.stringify(envelope('auth_unavailable')), { status: 503, headers: { 'Retry-After': '30' } })).client.login('a@b.test', 'pw').catch((e: unknown) => e)
+    expect(down).toMatchObject({ kind: 'auth_unavailable', retryAfterSeconds: 30 })
   })
 })

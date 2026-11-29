@@ -2,7 +2,7 @@
 import { vi } from 'vitest'
 import type { FactorInfo, SessionClient } from '../../../auth/sessionClient.ts'
 import type { RenderResult } from '@testing-library/react'
-import { fakeClient, fakeGrant, jsonResponse, mockApi, renderApp, signInForTest } from '../../../test/helpers.tsx'
+import { fakeClient, fakeGrant, jsonResponse, meOk, mockApi, renderApp, signInForTest } from '../../../test/helpers.tsx'
 
 export const VERIFIED: FactorInfo[] = [{ id: 'factor-1', type: 'totp', status: 'verified' }]
 
@@ -14,6 +14,7 @@ export async function signInAdmin(overrides: Partial<SessionClient> = {}): Promi
     fakeClient({
       login: vi.fn(async () => fakeGrant({ aal: 'aal2', factors: VERIFIED })),
       mfaVerify: vi.fn(async () => fakeGrant({ aal: 'aal2', factors: VERIFIED })),
+      me: vi.fn(async () => meOk()), // the platform says the second step is done (GET /session/me)
       ...overrides,
     }),
   )

@@ -13,7 +13,7 @@ import { installPageshowGuard } from './auth/lifecycle.ts'
 import { ACCEPT_INVITE_PATH, RESET_PASSWORD_PATH, SIGN_IN_PATH } from './auth/paths.ts'
 import { session, type BootOutcome } from './auth/session.ts'
 import { useSession } from './auth/useSession.ts'
-import { t } from './copy/index.ts'
+import { t, waitPhrase } from './copy/index.ts'
 import { NotFoundPage } from './pages/NotFound.tsx'
 import { navigate, Router, type LocationInfo, type RouteDef } from './router.tsx'
 import { routes } from './routes.ts'
@@ -41,6 +41,7 @@ function Routed() {
 
 export function App({ landing = null, boot: ask = defaultBoot }: AppProps) {
   const [boot, setBoot] = useState<Boot>(session.isBooted() ? 'ready' : 'booting')
+  const [bootWait, setBootWait] = useState<number | undefined>(undefined)
   const landed = useRef(false)
 
   // An invitation or reset link: keep its tokens in memory and go and choose the password. A dead link: say so on the sign-in page. Once only.
@@ -60,6 +61,7 @@ export function App({ landing = null, boot: ask = defaultBoot }: AppProps) {
     ask().then(
       (outcome) => {
         if (outcome === 'unavailable') {
+          setBootWait(session.bootWaitSeconds())
           setBoot('failed')
           return
         }
@@ -97,7 +99,7 @@ export function App({ landing = null, boot: ask = defaultBoot }: AppProps) {
           {boot === 'failed' && (
             <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-3 px-4">
               <h1 className="text-2xl font-semibold">{t('common.boot.title')}</h1>
-              <p className="text-fg-muted">{t('common.boot.body')}</p>
+              <p className="text-fg-muted">{bootWait !== undefined && bootWait > 0 ? t('common.boot.waiting', { wait: waitPhrase(bootWait) }) : t('common.boot.body')}</p>
               <div>
                 <Button variant="primary" onClick={start}>
                   {t('common.retry')}

@@ -23,6 +23,9 @@ import { adminMonitor } from './adminMonitor.ts'
 import { adminAudit } from './adminAudit.ts'
 import { adminModules } from './adminModules.ts'
 import { adminBreakglass } from './adminBreakglass.ts'
+import { adminAdmins } from './adminAdmins.ts'
+import { adminSwitches } from './adminSwitches.ts'
+import { adminM1 } from './adminM1.ts'
 
 export const catalogue = {
   ...common,
@@ -41,6 +44,9 @@ export const catalogue = {
   ...adminAudit,
   ...adminModules,
   ...adminBreakglass,
+  ...adminAdmins,
+  ...adminSwitches,
+  ...adminM1,
 } as const
 
 export type CopyKey = keyof typeof catalogue
@@ -89,6 +95,19 @@ function formatBytes(n: number): string {
   return `${nf.format(n)} bytes`
 }
 
+/**
+ * A wait the platform asked for (the seconds of a `Retry-After`) in words, rounded UP so a person never tries a moment too early: "1 second", "45 seconds", "2 minutes", "1 hour". A wait under a
+ * second or one that is not a number is "1 second". Whole minutes up to an hour and a half, then whole hours.
+ */
+export function waitPhrase(seconds: number): string {
+  const s = Number.isFinite(seconds) && seconds > 1 ? Math.ceil(seconds) : 1
+  if (s < 60) return s === 1 ? t('error.wait.second') : t('error.wait.seconds', { n: s })
+  const minutes = Math.ceil(s / 60)
+  if (minutes <= 90) return minutes === 1 ? t('error.wait.minute') : t('error.wait.minutes', { n: minutes })
+  const hours = Math.ceil(minutes / 60)
+  return hours === 1 ? t('error.wait.hour') : t('error.wait.hours', { n: hours })
+}
+
 function numberAt(details: Record<string, unknown> | undefined, name: string): number | undefined {
   const v = details?.[name]
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined
@@ -117,8 +136,11 @@ export function templateProblem(err: ApiError): TemplateProblem | null {
   return { part: part as Part, line, column, message: typeof message === 'string' ? message : '' }
 }
 
-/** The one line a user reads for an ApiError. Never the server's message, never a code. */
-export function errorText(err: ApiError): string {
+/**
+ * The one line a user reads for an ApiError. Never the server's message, never a code. A rate limit that said how long to wait (`Retry-After`) says it in the line, unless the screen shows the wait on a
+ * line of its own (`wait: false`: the accounts area does).
+ */
+export function errorText(err: ApiError, options: { wait?: boolean } = {}): string {
   const problem = templateProblem(err)
   if (problem) {
     return t('error.validation_failed.template', {
@@ -146,12 +168,18 @@ export function errorText(err: ApiError): string {
   const moduleName = err.details?.['module']
   if (typeof moduleName === 'string' && (MODULE_IDS as readonly string[]).includes(moduleName)) vars['module'] = `Module ${moduleName.slice(1)}`
 
+  // A rate limit that said how long to wait (every limit of the platform sends `Retry-After`, Docs/security-review.md): a calm sentence with the wait in words. One that did not has the general line below.
+  if (options.wait !== false && err.code === 'rate_limited' && err.retryAfterSeconds !== undefined && err.retryAfterSeconds > 0) {
+    return t('error.rate_limited.wait', { wait: waitPhrase(err.retryAfterSeconds) })
+  }
+
   const candidates: string[] = []
   if (err.reason !== undefined && (CLOSED_REASON_CODES as readonly string[]).includes(err.code)) {
     candidates.push(`error.${err.code}.${err.reason}`)
   }
   // The admin API's validation_failed carries `details.why`, a closed word that says what is wrong with the field (never the field's own name: a screen puts the line by the input it belongs to).
-  if (err.code === 'validation_failed' && err.why !== undefined && (ADMIN_VALIDATION_WHYS as readonly string[]).includes(err.why)) {
+  // Module 1's own refusal of a value (`invalid_value`, Phase 8) carries the same closed words.
+  if ((err.code === 'validation_failed' || err.code === 'invalid_value') && err.why !== undefined && (ADMIN_VALIDATION_WHYS as readonly string[]).includes(err.why)) {
     candidates.push(`error.validation_failed.${err.why}`)
   }
   candidates.push(`error.${err.code}`)

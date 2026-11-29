@@ -62,7 +62,7 @@ export const mainNav = (page: Page): Locator => page.getByRole('navigation', { n
 export const adminNav = (page: Page): Locator => page.getByRole('navigation', { name: t('admin.nav.label') })
 
 /** The admin navigation's entries, in the order the shell shows them (the names are the catalogue's). */
-export const ADMIN_NAV_NAMES = [t('admin.nav.users'), t('admin.nav.costs'), t('admin.nav.jobs'), t('admin.nav.audit'), t('admin.nav.modules'), t('admin.nav.breakglass')] as const
+export const ADMIN_NAV_NAMES = [t('admin.nav.users'), t('admin.nav.costs'), t('admin.nav.jobs'), t('admin.nav.audit'), t('admin.nav.modules'), t('admin.nav.admins'), t('admin.nav.breakglass')] as const
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------
 // the second step

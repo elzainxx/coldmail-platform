@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { authErrorKeyOf } from '../../auth/errors.ts'
+import { authErrorText } from '../../auth/errors.ts'
 import { FORGOT_PASSWORD_PATH } from '../../auth/paths.ts'
 import { session } from '../../auth/session.ts'
 import { useSession } from '../../auth/useSession.ts'
@@ -61,7 +61,7 @@ export function SignInPage() {
       await session.signIn(email.trim(), password)
     } catch (err) {
       setPassword('')
-      setError(t(authErrorKeyOf(err)))
+      setError(authErrorText(err))
       setBusy(false)
     }
   }

@@ -247,6 +247,7 @@ describe('the silent refresh', () => {
 describe('signing out', () => {
   it('clears everything FIRST, and only then tells the platform (POST /session/logout, the cookie is the credential)', async () => {
     const { session, client } = await signedIn()
+    const tokenBefore = session.getAccessToken()
     let tokenWhenPlatformWasTold: string | null | undefined
     vi.mocked(client.logout).mockImplementation(async () => {
       tokenWhenPlatformWasTold = session.getAccessToken()
@@ -256,8 +257,23 @@ describe('signing out', () => {
     expect(session.getAccessToken()).toBeNull()
     await done
     expect(client.logout).toHaveBeenCalledTimes(1)
-    expect(client.logout).toHaveBeenCalledWith()
+    // Phase 8: the access token the page held goes WITH the request (an argument, read before the wipe), so the platform ends an administrator's own record of the session first;
+    // the page's memory was clear all the same when the request was made
+    expect(client.logout).toHaveBeenCalledWith(tokenBefore)
     expect(tokenWhenPlatformWasTold).toBeNull()
+  })
+
+  it('paired control: a sign out of nobody asks nothing, and the retry carries the same token as the first ask', async () => {
+    const idleClient = fakeClient()
+    await createSession({ client: idleClient }).signOut()
+    expect(idleClient.logout).not.toHaveBeenCalled()
+    const { session, client } = await signedIn()
+    const tokenBefore = session.getAccessToken()
+    vi.mocked(client.logout).mockRejectedValueOnce(new AuthError('network', 0))
+    const done = session.signOut()
+    await vi.advanceTimersByTimeAsync(1000)
+    await done
+    expect(vi.mocked(client.logout).mock.calls).toEqual([[tokenBefore], [tokenBefore]])
   })
 
   it('stops the refresh timer (no request after a sign out)', async () => {
@@ -328,7 +344,7 @@ describe("a sign out the platform never confirmed (the cookie is cleared by the 
     await vi.advanceTimersByTimeAsync(1)
     await done
     expect(client.logout).toHaveBeenCalledTimes(2)
-    expect(client.logout).toHaveBeenLastCalledWith()
+    expect(client.logout).toHaveBeenLastCalledWith(expect.any(String))
     expect(session.getSnapshot()).toEqual(SIGNED_OUT)
     expect(session.getAccessToken()).toBeNull()
   })
@@ -698,9 +714,23 @@ describe('the second step (MFA)', () => {
   it('enrolling asks the platform with the access token and returns what to show', async () => {
     const { session, client } = await signedIn()
     const token = session.getAccessToken()
-    const enrollment = await session.enrollMfa()
-    expect(client.mfaEnroll).toHaveBeenCalledWith(token)
+    const enrollment = await session.enrollMfa('a'.repeat(32))
+    expect(client.mfaEnroll).toHaveBeenCalledWith(token, 'a'.repeat(32))
     expect(enrollment).toMatchObject({ factorId: 'factor-1', secret: expect.any(String) })
+  })
+
+  it('me asks the platform with the access token (GET /session/me) and gives what it said, and nothing is kept', async () => {
+    const { session, client } = await signedIn()
+    const token = session.getAccessToken()
+    expect(await session.me()).toEqual({ admin: false, adminMfa: '', adminFactorId: '', aal: 'aal1' })
+    expect(client.me).toHaveBeenCalledWith(token)
+  })
+
+  it('me with nobody signed in asks nothing', async () => {
+    const client = fakeClient()
+    const session = createSession({ client })
+    await expect(session.me()).rejects.toMatchObject({ kind: 'no_session' })
+    expect(client.me).not.toHaveBeenCalled()
   })
 
   it('a verified code REPLACES the token set in memory: a new access token, aal2, the factors', async () => {
@@ -745,7 +775,7 @@ describe('the second step (MFA)', () => {
   it('with nobody signed in it asks nothing', async () => {
     const client = fakeClient()
     const session = createSession({ client })
-    await expect(session.enrollMfa()).rejects.toMatchObject({ kind: 'no_session' })
+    await expect(session.enrollMfa('a'.repeat(32))).rejects.toMatchObject({ kind: 'no_session' })
     await expect(session.verifyMfa('f', '123456')).rejects.toMatchObject({ kind: 'no_session' })
     expect(client.mfaEnroll).not.toHaveBeenCalled()
     expect(client.mfaVerify).not.toHaveBeenCalled()

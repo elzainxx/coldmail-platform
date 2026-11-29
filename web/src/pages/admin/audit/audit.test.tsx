@@ -306,10 +306,13 @@ describe('the filters', () => {
     const input = screen.getByLabelText(t('admin.audit.filter.admin'))
     const list = document.getElementById(input.getAttribute('list') ?? 'none')
     expect(list?.tagName).toBe('DATALIST')
-    expect([...(list?.querySelectorAll('option') ?? [])].map((o) => [o.getAttribute('value'), o.textContent])).toEqual([
-      [ADMIN_ID, 'Root Admin'],
-      ['88888888-8888-4888-8888-888888888888', 'Second Admin'],
-    ])
+    // the names are collected from the rows in an effect after they are drawn: asked for until they are there (the same assertion, not a weaker one)
+    await waitFor(() =>
+      expect([...(list?.querySelectorAll('option') ?? [])].map((o) => [o.getAttribute('value'), o.textContent])).toEqual([
+        [ADMIN_ID, 'Root Admin'],
+        ['88888888-8888-4888-8888-888888888888', 'Second Admin'],
+      ]),
+    )
   })
 })
 

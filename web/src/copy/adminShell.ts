@@ -8,5 +8,6 @@ export const adminShell = {
   'admin.nav.audit': 'Audit log',
   'admin.nav.modules': 'Modules',
   'admin.nav.breakglass': 'Break-glass',
+  'admin.nav.admins': 'Administrators',
   'admin.shell.failed': 'The admin area could not be opened right now. Reload the page to try again.',
 } as const

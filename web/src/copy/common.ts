@@ -32,6 +32,7 @@ export const common = {
   'common.notFound.home': 'Go to the dashboard',
   'common.boot.title': 'The app could not start',
   'common.boot.body': 'We could not check your sign-in. Check your connection and try again.',
+  'common.boot.waiting': 'Too many requests came from this device in a short time, so your sign-in was not checked. Wait {wait} and try again.',
 
   // ---- words every screen uses ----
   'common.loading': 'Loading',

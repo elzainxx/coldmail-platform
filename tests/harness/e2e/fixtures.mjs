@@ -2,7 +2,7 @@
 //
 //   E2E_TAGS="a b c s" E2E_APP_URL=... E2E_AUTH_URL=... E2E_ISSUER=... E2E_SINK_URL=... E2E_M3_SINK_HOST=... E2E_SINK_SMTP_PORT=1025 \
 //   E2E_ID_a=<uuid> E2E_EMAIL_a=<address> E2E_PW_a=<password> E2E_LINK_a=<invite link> E2E_FUNDED_a=1|0 E2E_M2ACCOUNT_a=<id or empty> ... \
-//   E2E_ADMINS="a b nomfa disabled" E2E_ADMIN_ID_a=<uuid> E2E_ADMIN_EMAIL_a=<address> E2E_ADMIN_PW_a=<password> E2E_ADMIN_NAME_a=<display name> E2E_ADMIN_STATE_a=active|disabled E2E_ADMIN_MFA_a=enrol|never ... \
+//   E2E_ADMINS="a b nomfa disabled" E2E_ADMIN_ID_a=<uuid> E2E_ADMIN_EMAIL_a=<address> E2E_ADMIN_PW_a=<password> E2E_ADMIN_NAME_a=<display name> E2E_ADMIN_STATE_a=active|disabled E2E_ADMIN_MFA_a=enrol|never E2E_ADMIN_CODESTATE_a=live|expired|none E2E_ADMIN_CODE_a=<32 hex digits or empty> ... \
 //   E2E_BREAKGLASS_CANARY=<bgcanary- and 32 hex digits> \
 //   node fixtures.mjs > fixtures.json
 //
@@ -13,10 +13,12 @@
 // The shape (the spec helpers, web/e2e/support/users.ts, read exactly this):
 //   { "version": 1, "urls": { "app", "auth", "issuer", "sink", "m3_sink_host", "sink_smtp_port" },
 //     "users": { "<tag>": { "tag", "id", "email", "password", "invite_link", "funded", "m2_account_id" } },
-//     "admins": { "<tag>": { "tag", "id", "email", "display_name", "password", "active", "mfa" } },
+//     "admins": { "<tag>": { "tag", "id", "email", "display_name", "password", "active", "mfa", "code", "enrolment_code" } },
 //     "breakglassCanary": "bgcanary-<32 hex digits>" }
 // (Phase 7: the administrators are logins that sign in with a password at once and are rows of platform.admins; "active" is false for the one whose disabled_at the stage set; "mfa" is "enrol" for an
-// administrator who may enrol a second step and "never" for the one that must never have one. The users and the administrators are all logins: no id, address or password is shared between any two.
+// administrator who may enrol a second step and "never" for the one that must never have one. Phase 8: "code" says what the stage wrote for the administrator in platform.admin_enrolment_codes ("live": a code that
+// is valid now, "expired": one whose end has passed, "none": no row) and "enrolment_code" is that code as the stage minted it (32 lower-case hexadecimal characters, the platform's canonical form; the platform keeps
+// only its hash), or "" when there is none. A code is single use and the stack is thrown away, but it is still a credential of the run: the stage reads every log for it. The users and the administrators are all logins: no id, address or password is shared between any two.
 // "breakglassCanary" is the one SMTP password the break-glass specs give their module 3 account and look for everywhere else (web/e2e/admin-breakglass.spec.ts; the stage minted it, tests/harness/e2e/stage.sh
 // e2e_mint_canary, and reads every log and artifact for it): it is in this file and in no compose file, env file or container environment, and it is never a login's password.)
 // Exit status: 0 wrote the document; 1 a variable is missing or breaks its rule; 2 usage.
@@ -87,6 +89,7 @@ const adminTags = (env.E2E_ADMINS ?? '').split(/\s+/).filter(Boolean)
 if (adminTags.length === 0) bad('E2E_ADMINS', "names no administrator: the admin console's specs have nobody to sign in as")
 const admins = {}
 const names = new Set()
+const codes = new Set()
 for (const tag of adminTags) {
   if (!/^[a-z][a-z0-9]*$/.test(tag)) {
     bad('E2E_ADMINS', `the tag '${tag}' must be lower case letters and digits, starting with a letter`)
@@ -102,6 +105,8 @@ for (const tag of adminTags) {
   const displayName = need(`E2E_ADMIN_NAME_${tag}`)
   const state = need(`E2E_ADMIN_STATE_${tag}`)
   const mfa = need(`E2E_ADMIN_MFA_${tag}`)
+  const codeState = need(`E2E_ADMIN_CODESTATE_${tag}`)
+  const enrolmentCode = env[`E2E_ADMIN_CODE_${tag}`] ?? ''
   if (id && !UUID.test(id)) bad(`E2E_ADMIN_ID_${tag}`, 'must be a lower-case uuid')
   if (email && !EMAIL.test(email)) bad(`E2E_ADMIN_EMAIL_${tag}`, 'must be a lower-case address')
   if (password && password.length < 16) bad(`E2E_ADMIN_PW_${tag}`, 'must be at least 16 characters (a minted password, never a literal)')
@@ -110,20 +115,34 @@ for (const tag of adminTags) {
   if (displayName) names.add(displayName)
   if (state && state !== 'active' && state !== 'disabled') bad(`E2E_ADMIN_STATE_${tag}`, 'must be active or disabled')
   if (mfa && mfa !== 'enrol' && mfa !== 'never') bad(`E2E_ADMIN_MFA_${tag}`, 'must be enrol or never')
+  if (codeState && !['live', 'expired', 'none'].includes(codeState)) bad(`E2E_ADMIN_CODESTATE_${tag}`, 'must be live, expired or none')
+  if (codeState === 'none' && enrolmentCode !== '') bad(`E2E_ADMIN_CODE_${tag}`, 'is set for an administrator who has no code')
+  if (codeState && codeState !== 'none' && !/^[0-9a-f]{32}$/.test(enrolmentCode)) bad(`E2E_ADMIN_CODE_${tag}`, 'must be 32 lower-case hexadecimal characters (a minted code, never a literal) for an administrator who has one')
+  if (codeState && codeState !== 'none' && state === 'disabled') bad(`E2E_ADMIN_CODESTATE_${tag}`, 'a disabled administrator cannot have a code (the table refuses it)')
+  if (mfa === 'enrol' && state === 'active' && codeState && codeState !== 'live') bad(`E2E_ADMIN_CODESTATE_${tag}`, 'an administrator who may enrol needs a live code')
+  if (enrolmentCode !== '') {
+    if (codes.has(enrolmentCode)) bad(`E2E_ADMIN_CODE_${tag}`, "equals another administrator's code: a code is for one administrator")
+    codes.add(enrolmentCode)
+  }
   for (const [kind, v] of [['id', id], ['email', email], ['password', password]]) {
     if (v && seen[kind].has(v)) bad(`E2E_ADMIN_${kind === 'password' ? 'PW' : kind.toUpperCase()}_${tag}`, `equals another login's ${kind}: the logins must be different`)
     if (v) seen[kind].add(v)
   }
-  admins[tag] = { tag, id, email, display_name: displayName, password, active: state === 'active', mfa }
+  admins[tag] = { tag, id, email, display_name: displayName, password, active: state === 'active', mfa, code: codeState, enrolment_code: enrolmentCode }
 }
 const adminList = Object.values(admins)
 if (adminList.filter((a) => a.active && a.mfa === 'enrol').length < 2) bad('E2E_ADMIN_*', 'the fixtures need at least two active administrators who may enrol a second step (one acts, the other reads the audit log and is the second name in it)')
 if (!adminList.some((a) => a.active && a.mfa === 'never')) bad('E2E_ADMIN_*', 'the fixtures need an active administrator who never enrols a second step (an aal1 session must be refused the admin area)')
 if (!adminList.some((a) => !a.active)) bad('E2E_ADMIN_*', 'the fixtures need a disabled administrator (a disabled admin must be refused whatever its token)')
+// Phase 8: the proofs of the enrolment need an administrator whose code has expired, one who has a password and no code at all, and at least two more who may enrol with a live code than the two the helpers take
+if (adminList.filter((a) => a.active && a.code === 'live').length < 4) bad('E2E_ADMIN_*', 'the fixtures need at least four active administrators with a live enrolment code (two for the helpers, two for the proofs of what a code does and does not do)')
+if (!adminList.some((a) => a.active && a.code === 'expired')) bad('E2E_ADMIN_*', 'the fixtures need an active administrator whose enrolment code has expired (an expired code must be refused like a wrong one)')
+if (adminList.filter((a) => a.active && a.code === 'none').length < 2) bad('E2E_ADMIN_*', 'the fixtures need at least two active administrators with a password and no enrolment code (the one that never enrols, and the one whose password an attacker knows)')
 
 // the break-glass canary: a minted SMTP password of the right shape, and not the password of any login (a canary that equals a password could not tell a leak of the one from a leak of the other)
 const breakglassCanary = need('E2E_BREAKGLASS_CANARY')
 if (breakglassCanary && !/^bgcanary-[0-9a-f]{32}$/.test(breakglassCanary)) bad('E2E_BREAKGLASS_CANARY', "must be 'bgcanary-' and 32 lower-case hexadecimal digits (a minted canary, never a literal)")
+for (const a of adminList) if (a.enrolment_code !== '' && seen.password.has(a.enrolment_code)) bad(`E2E_ADMIN_CODE_${a.tag}`, "equals a login's password: a code must be a value of its own")
 if (breakglassCanary && seen.password.has(breakglassCanary)) bad('E2E_BREAKGLASS_CANARY', "equals a login's password: the canary must be a value of its own")
 
 if (problems.length > 0) {

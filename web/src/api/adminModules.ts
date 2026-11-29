@@ -9,8 +9,6 @@ import type {
   AccountsQuery,
   ConfigList,
   ConfigSaved,
-  M1ConfigView,
-  M1NodesView,
   ModuleAccount,
   ModulesHealth,
   OperatedModule,
@@ -59,9 +57,5 @@ export const adminModulesApi = {
       api.put<ConfigSaved>(`${base(module)}/config/${enc(key)}`, { value, reason }, o),
   },
 
-  /** Module 1 has no operator API: both are reads, with no reason and no audit row. */
-  m1: {
-    nodes: (o: Opts = {}) => api.get<M1NodesView>('/v1/admin/modules/m1/nodes', o),
-    config: (o: Opts = {}) => api.get<M1ConfigView>('/v1/admin/modules/m1/config', o),
-  },
+  // Module 1's own console (nodes, dials, audit) is api/adminM1.ts.
 }

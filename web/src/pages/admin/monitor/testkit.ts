@@ -4,14 +4,14 @@ import { vi } from 'vitest'
 import type { AdminImpersonation, AdminJob, AdminJobCounts, AdminJobEvent } from '../../../api/adminTypesMonitor.ts'
 import type { AuditEntry } from '../../../api/adminTypesAudit.ts'
 import type { SessionClient } from '../../../auth/sessionClient.ts'
-import { fakeClient, fakeGrant, type mockApi } from '../../../test/helpers.tsx'
+import { fakeClient, fakeGrant, meOk, type mockApi } from '../../../test/helpers.tsx'
 import { jobId } from '../../jobs/fixtures.ts'
 
 export { jobId }
 
 /** A client of the /session routes whose sign in lands at aal2 with a verified TOTP factor: an administrator who has passed the second step. */
 export function adminClient(): SessionClient {
-  return fakeClient({ login: vi.fn(async () => fakeGrant({ aal: 'aal2', factors: [{ id: 'factor-1', type: 'totp', status: 'verified' }] })) })
+  return fakeClient({ login: vi.fn(async () => fakeGrant({ aal: 'aal2', factors: [{ id: 'factor-1', type: 'totp', status: 'verified' }] })), me: vi.fn(async () => meOk()) })
 }
 
 /** The answer of GET /v1/me for an administrator (the admin gate reads `is_admin`). */

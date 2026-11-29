@@ -53,7 +53,7 @@ describe('no storage', () => {
     await session.boot()
     await session.signIn('a@b.test', 'pw')
     await session.refresh()
-    await session.enrollMfa()
+    await session.enrollMfa('0123456789abcdef0123456789abcdef')
     await session.verifyMfa('factor-1', '123456')
     await session.changePassword('a brand new long password')
     await session.signOut()

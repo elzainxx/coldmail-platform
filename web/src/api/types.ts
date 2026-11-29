@@ -258,6 +258,10 @@ export interface Me {
   email: string
   /** Phase 7: true for a user who is a platform admin. Optional on purpose: a service that does not send it (an older one) means false (auth/useAdmin.ts). */
   is_admin?: boolean
+  /** Phase 8: new work is paused (the panic switch, or the kill switch of at least one module is engaged). Optional on purpose: an older service does not send it, which means not paused. */
+  halted?: boolean
+  /** Phase 8: which kinds of job are paused (`m1`, `m2`, `m3`: all three while the panic switch is engaged); never why, never who threw the switch. */
+  halted_modules?: string[]
 }
 
 export interface ModuleBalance {

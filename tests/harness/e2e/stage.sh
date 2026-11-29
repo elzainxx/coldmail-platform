@@ -30,19 +30,30 @@ E2E_VERIFY_PATH="/auth/v1/verify"   # the mailer's URL path: GoTrue resolves it 
 E2E_APP_URL="https://$E2E_APP_HOST"; E2E_AUTH_ORIGIN="https://$E2E_AUTH_HOST"; E2E_AUTH_URL="$E2E_AUTH_ORIGIN/auth/v1"; E2E_ISSUER="$E2E_AUTH_URL"   # the public Supabase URL is the whole address the browser calls GoTrue at (web/src/auth/gotrue.ts uses it as given), and it is the issuer GoTrue stamps
 E2E_SINK_SMTP_PORT=1025
 E2E_M3_SINK_HOST="10.smtp-ctl.example.test"      # the sink's alias module 3's accounts name (docker-compose.yml): private-looking, below the From domain example.test of tests/harness/m3adapter/m3dns.json
-E2E_USER_TAGS=(a b c s)                          # a, b: signed-in users (b is the other user of the cross-user specs); c: the invitee of the browser's invite flow; s: a user with no credits, no entitlement, no sending account
+E2E_USER_TAGS=(a b c s n)                        # a, b: signed-in users (b is the other user of the cross-user specs); c: the invitee of the browser's invite flow; s: a user with no credits, no entitlement, no sending account; n (Phase 8): the same kind of user as s, whom web/e2e/admin-enrolment.spec.ts makes an administrator through the console and deactivates again
 E2E_FUNDED_TAGS="a b c"                          # the users who hold credits at modules 1 and 2, an entitlement at module 3 and a sending account at module 2
 # THE ADMINISTRATORS (Phase 7; web/e2e/support/admin.ts describes how a spec uses each): a, b: active, they enrol the second step (a through the screen, b through the platform's route, as the reader of the audit log);
 # nomfa: active and NEVER enrols a factor (an aal1 session must be refused); disabled: its platform.admins row carries disabled_at (it is refused everywhere as a non-admin). NO TOTP factor is made by the stage.
-E2E_ADMIN_TAGS=(a b nomfa disabled)
-e2e_admin_name() { case "$1" in a) echo "E2E Admin A";; b) echo "E2E Admin B";; nomfa) echo "E2E Admin NoMfa";; disabled) echo "E2E Admin Disabled";; *) echo "E2E Admin $1";; esac; }
+# PHASE 8 (chunk A2): the web enrols NOBODY but an administrator with a one-time code (Docs/session-api.md), so the stage gives each administrator who may enrol a LIVE code row of platform.admin_enrolment_codes (the platform
+# keeps only its SHA-256), and the cast grew by four: c1 and c2 (a live code each: the proofs of what a code does and does not do, web/e2e/admin-enrolment.spec.ts), late (a code that EXPIRED before the run began: it must be
+# refused as a wrong one is) and att (a password and no code: the person who knows an administrator's password and enrols an authenticator at the login service directly, which the platform must not honour).
+E2E_ADMIN_TAGS=(a b nomfa disabled c1 c2 late att)
+e2e_admin_name() { case "$1" in a) echo "E2E Admin A";; b) echo "E2E Admin B";; nomfa) echo "E2E Admin NoMfa";; disabled) echo "E2E Admin Disabled";; c1) echo "E2E Admin C1";; c2) echo "E2E Admin C2";; late) echo "E2E Admin Late";; att) echo "E2E Admin Attacker";; *) echo "E2E Admin $1";; esac; }
 e2e_admin_state() { if [ "$1" = disabled ]; then echo disabled; else echo active; fi; }
-e2e_admin_mfa() { if [ "$1" = nomfa ]; then echo never; else echo enrol; fi; }
+e2e_admin_mfa() { case "$1" in nomfa|late|att) echo never;; *) echo enrol;; esac; }
+# the enrolment code row each administrator is made with: live (valid for eight hours: a run is far shorter, and the table refuses more than a day), expired (made two hours ago, ended an hour ago: the table's own
+# CHECKs refuse a code whose end is not after its start, so the past is written at insert, never updated) or none (the administrator has a password and nothing else)
+e2e_admin_code() { case "$1" in a|b|c1|c2) echo live;; late) echo expired;; *) echo none;; esac; }
 # module 1's two node rows (the console's read-only view reads them through platform.m1_nodes(), db/install/postmodule1.sql): ids and the audit rows' uuids are fixed so that the selftest and the specs can name them
 E2E_M1_NODE_ACTIVE="e2e-node-active"; E2E_M1_NODE_QUARANTINED="e2e-node-quarantined"
 E2E_CREDITS=400000                               # per metered module and funded user, through the ledger
-E2E_MIN_TESTS="${E2E_MIN_TESTS:-126}"             # the floor of this scope: the lead raises it as the screens' specs land (web/e2e/README.md); the smoke spec holds ten tests
+E2E_MIN_TESTS="${E2E_MIN_TESTS:-158}"             # the floor of this scope: the lead raises it as the screens' specs land (web/e2e/README.md); the smoke spec holds ten tests (158 = 126 + the eight of admin-switches.spec.ts, the eight of admin-m1-console.spec.ts, the thirteen of admin-enrolment.spec.ts and the three of admin-breakglass-banner.spec.ts: the number of `test(` the specs declare, which the selftest holds the floor under)
 E2E_MIN_SHOTS="${E2E_MIN_SHOTS:-160}"              # pictures the run must have left in E2E_SHOTS_DIR (the smoke spec takes one: the helper is proven; the screens' specs take one per main screen)
+# THE REPEAT MODE (Phase 8, chunk A1b; the dispatch inputs e2e_repeat and e2e_grep of .github/workflows/harness.yml arrive as H_E2E_REPEAT and H_E2E_GREP): when H_E2E_REPEAT is n, the stage runs ONLY the one test the
+# pattern names, n times, with `--repeat-each=n --retries=0 --workers=1`, instead of the suite; its floor is n (not E2E_MIN_TESTS) and check-report.mjs --repeat=n is red unless all n passed at their first attempt
+# (a retry is a failure) and says `E2E-REPEAT: k of n executions passed (retries 0)`. It is how a test that is accused of flaking is proved not to (n of n), and it proves nothing about the rest of the suite.
+E2E_REPEAT="${H_E2E_REPEAT:-}"; E2E_GREP="${H_E2E_GREP:-}"
+E2E_REPEAT_MIN_SHOTS="${E2E_REPEAT_MIN_SHOTS:-1}"  # pictures the repeat mode must have left (a gallery of zero is not a gallery; the repeated test overwrites its own pictures, so this is the number of different names)
 E2E_UNSUB=""; E2E_ANON=""; E2E_SERVICE=""        # set by e2e_mint (only the shell's copies: the leak scans look for them)
 E2E_BG_CANARY=""                                 # set by e2e_mint_canary (Phase 7, chunk C13, specs part 4): the one canary SMTP password of the break-glass specs; the leak scans look for it too
 # the logs the canary scan reads after the run (the brief of the break-glass specs: the platform, the TLS edge, module 3 with its three workers and GoTrue); the browser run's own output is read by e2e_run_tests
@@ -121,6 +132,18 @@ e2e_mint_pw() {
   printf -v "$1" '%s' "$p"
 }
 
+# e2e_mint_code <variable> <whose>: one enrolment code as the platform writes it before it is shown (128 bits: 32 lower-case hexadecimal characters), different from every other secret this mint made, masked BEFORE it is
+# stored in the variable. The platform's own display form has upper-case letters in groups of four set off by hyphens (internal/enrolcode Format); the web accepts any case and the groups (the platform ignores both).
+e2e_mint_code() {
+  local c
+  c="$(openssl rand -hex 16)"
+  [ "${#c}" = 32 ] || die "could not mint the enrolment code of $2 (openssl rand printed ${#c} characters, want 32)"
+  case " $seen " in *" $c "*) die "two of the e2e secrets were given the same value (the enrolment code of $2)";; esac
+  seen="$seen $c"
+  mask "$c"
+  printf -v "$1" '%s' "$c"
+}
+
 e2e_mint() {
   local u m other tag anon svc seen=""
   [ -n "${GT_JWT_SECRET:-}" ] || die "GoTrue's JWT secret was not minted: e2e_mint runs after gotrue_mint (the anon key and the service-role key are signed with it)"
@@ -138,6 +161,7 @@ e2e_mint() {
   [ "$anon" != "$svc" ] || die "the anon key and the service-role key are the same token"
   for tag in "${E2E_USER_TAGS[@]}"; do e2e_mint_pw "E2E_PW_$tag" "the e2e user $tag"; done
   for tag in "${E2E_ADMIN_TAGS[@]}"; do e2e_mint_pw "E2E_ADMIN_PW_$tag" "the e2e administrator $tag"; done
+  for tag in "${E2E_ADMIN_TAGS[@]}"; do [ "$(e2e_admin_code "$tag")" = none ] || e2e_mint_code "E2E_ADMIN_CODE_$tag" "the e2e administrator $tag"; done
   [ -f "$WORK/harness.env" ] || die "the env file is missing: e2e_mint runs after run.sh wrote it"
   if e2e_enforces_modes; then
     m="$(e2e_mode_of "$WORK/harness.env")"
@@ -145,7 +169,7 @@ e2e_mint() {
   fi
   ( umask 077; { echo "H_E2E_UNSUBSCRIBE_SECRET=$u"; echo "H_E2E_ANON_KEY=$anon"; echo "H_E2E_SERVICE_KEY=$svc"; } >> "$WORK/harness.env" ) || die "could not append the e2e scope's secrets to the env file"
   E2E_UNSUB="$u"; E2E_ANON="$anon"; E2E_SERVICE="$svc"
-  echo "  minted for the e2e scope: 1 unsubscribe secret (32 random bytes in hex), the anon key and the service-role key (HS256, signed with GoTrue's secret; the platform is given the second, the browser's container only the first), ${#E2E_USER_TAGS[@]} test-user and ${#E2E_ADMIN_TAGS[@]} administrator passwords — masked, none printed"
+  echo "  minted for the e2e scope: 1 unsubscribe secret (32 random bytes in hex), the anon key and the service-role key (HS256, signed with GoTrue's secret; the platform is given the second, the browser's container only the first), ${#E2E_USER_TAGS[@]} test-user and ${#E2E_ADMIN_TAGS[@]} administrator passwords and one enrolment code (128 bits) for each administrator who has one — masked, none printed"
 }
 
 # ── stage 2b: the break-glass canary ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -280,7 +304,9 @@ e2e_m1() {
   env_out="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(jobs_cid m1j)" 2>/dev/null)"
   printf '%s\n' "$env_out" | grep -qx 'TM_FALLBACK_MODE=enabled' || die "module 1's container does not have TM_FALLBACK_MODE=enabled: docker-compose.e2e.yml's override did not reach it"
   printf '%s\n' "$env_out" | grep -qx 'TM_EXTERNAL_ZEROBOUNCE_BASE_URL=http://zbstub:8080' || die "module 1's container does not have the stand-in as its vendor (TM_EXTERNAL_ZEROBOUNCE_BASE_URL): its vendor would be the real one, which the network cannot reach"
-  echo "  fixture DNS $ip answers; module 1 (m1j) is healthy, its resolv.conf is the fixture's, its vendor fallback is ON and its vendor is the stand-in (the key is present, not shown)"
+  # Phase 8 (A5): module 1's OPERATOR API is mounted only when this names the SHA-256 of an operator key (docker-compose.jobs.yml, minted by jobs_mint; the platform holds the key itself, PLATFORM_M1_OPERATOR_KEY): the console's module 1 routes answer from it
+  printf '%s\n' "$env_out" | grep -q '^TM_OPERATOR_KEY_HASHES=.' || die "module 1's container has no TM_OPERATOR_KEY_HASHES: its operator API is not mounted, and the console's module 1 routes would answer 'not configured' (docker-compose.jobs.yml's m1j block did not reach it)"
+  echo "  fixture DNS $ip answers; module 1 (m1j) is healthy, its resolv.conf is the fixture's, its vendor fallback is ON and its vendor is the stand-in (the key is present, not shown), and its operator API is mounted (the hash of the operator key is present, not shown)"
 }
 
 # ── E3b: module 1's nodes, for the console's read-only view ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -420,10 +446,10 @@ e2e_platform() {
   done
   # the platform's own container: the dials of the session and the console are in it (their NAMES are said, never a value: three of them are secrets), and the dial of Phase 6 that the browser needed is gone
   env_out="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(jobs_cid e2e-platform)" 2>/dev/null)"
-  for want in "PLATFORM_GOTRUE_URL=http://gotrue:9999" "PLATFORM_IMPERSONATION_MINUTES=2" "PLATFORM_ADMIN_MFA_FRESH_SECONDS=30" "PLATFORM_PUBLIC_BASE_URL=$E2E_APP_URL"; do
+  for want in "PLATFORM_GOTRUE_URL=http://gotrue:9999" "PLATFORM_IMPERSONATION_MINUTES=2" "PLATFORM_ADMIN_MFA_FRESH_SECONDS=30" "PLATFORM_ADMIN_ENROL_ATTEMPTS=100" "PLATFORM_PUBLIC_BASE_URL=$E2E_APP_URL"; do
     printf '%s\n' "$env_out" | grep -qx "$want" || die "the platform's container does not have ${want%%=*}=${want#*=}: docker-compose.e2e.yml's e2e-platform block did not reach it"
   done
-  for want in PLATFORM_GOTRUE_SERVICE_KEY PLATFORM_M2_ADMIN_TOKEN PLATFORM_M3_ADMIN_TOKEN PLATFORM_PUBLIC_SUPABASE_ANON_KEY; do
+  for want in PLATFORM_GOTRUE_SERVICE_KEY PLATFORM_M1_OPERATOR_KEY PLATFORM_M2_ADMIN_TOKEN PLATFORM_M3_ADMIN_TOKEN PLATFORM_PUBLIC_SUPABASE_ANON_KEY; do
     printf '%s\n' "$env_out" | grep -q "^$want=." || die "the platform's container has no value for $want (the value is a secret of this run and is not shown): docker-compose.e2e.yml's e2e-platform block did not reach it"
   done
   want="PLATFORM_PUBLIC_SUPABASE""_URL"
@@ -487,7 +513,7 @@ e2e_user() {   # <tag> <funded: 1|0>
 # the order is the one an owner follows, and an update is what the database's own trigger on the audit log judges). NO TOTP FACTOR is made: the specs enrol one through the screen (a) or the platform's route (b).
 # The rows are made AFTER the users', so the first active admin by creation time (whom the stage names as the acting admin of every credit grant, e2e_user) stays the one stage 4b made. Nothing here prints a password or a body.
 e2e_admin() {   # <tag>
-  local tag="$1" email id body shape name state mfa pwn pw dis n
+  local tag="$1" email id body shape name state mfa pwn pw dis n codestate cn code hash window live
   email="e2e-admin-$tag@example.test"; name="$(e2e_admin_name "$tag")"; state="$(e2e_admin_state "$tag")"; mfa="$(e2e_admin_mfa "$tag")"
   pwn="E2E_ADMIN_PW_$tag"; pw="${!pwn:-}"
   [ -n "$pw" ] || die "the administrator $tag has no password: e2e_mint did not run (stage 2)"
@@ -505,14 +531,28 @@ e2e_admin() {   # <tag>
   fi
   n="$(psql_su "SELECT count(*) FROM platform.admins a JOIN public.users u ON u.id = a.id WHERE a.id = '$id' AND a.display_name = '$name' AND (a.disabled_at IS NOT NULL) = $dis AND u.is_active AND u.email = '$email'")" || die "could not read back the administrator $tag"
   [ "$n" = 1 ] || die "the administrator $tag was not stored as made (read back $n row(s), want 1: an active user with a platform.admins row of that name, $state)"
-  printf -v "E2E_ADMIN_ID_$tag" '%s' "$id"; printf -v "E2E_ADMIN_EMAIL_$tag" '%s' "$email"; printf -v "E2E_ADMIN_NAME_$tag" '%s' "$name"; printf -v "E2E_ADMIN_STATE_$tag" '%s' "$state"; printf -v "E2E_ADMIN_MFA_$tag" '%s' "$mfa"
-  echo "  administrator $tag: a GoTrue login with a password, a platform user, a platform.admins row ($name, $state), no second step ($mfa)"
+  # THE ENROLMENT CODE (Phase 8): a row for the administrators who have one, made AFTER the administrator (the table refuses a code for an administrator who is not active, and the disabled one has none). Only the SHA-256 of the
+  # canonical code goes to the database (the platform compares hashes), and it is computed HERE, so that the code itself is on no command line. A live code lasts eight hours from now; an expired one was made two hours ago and
+  # ended an hour ago (the table's CHECK demands an end after the start and refuses a change of the end, so the past is written at the insert). It has no issuer: nobody issued it, as for the first administrator.
+  codestate="$(e2e_admin_code "$tag")"
+  if [ "$codestate" != none ]; then
+    cn="E2E_ADMIN_CODE_$tag"; code="${!cn:-}"
+    [ -n "$code" ] || die "the administrator $tag has no enrolment code: e2e_mint did not run (stage 2)"
+    hash="$(printf '%s' "$code" | sha256sum | cut -d' ' -f1)"
+    printf '%s\n' "$hash" | grep -qE '^[0-9a-f]{64}$' || die "could not hash the enrolment code of the administrator $tag (sha256sum printed ${#hash} characters, want 64 hexadecimal ones)"
+    if [ "$codestate" = live ]; then window="now(), now() + interval '8 hours'"; live=true; else window="now() - interval '2 hours', now() - interval '1 hour'"; live=false; fi
+    psql_su "INSERT INTO platform.admin_enrolment_codes (admin_id, code_hash, created_at, expires_at) VALUES ('$id', '$hash', $window)" >/dev/null || die "could not make the enrolment code of the administrator $tag (platform.admin_enrolment_codes: the table of platform_0024, or the administrator is not active)"
+    n="$(psql_su "SELECT count(*) FROM platform.admin_enrolment_codes WHERE admin_id = '$id' AND code_hash = '$hash' AND used_at IS NULL AND superseded_at IS NULL AND (expires_at > now()) = $live")" || die "could not read back the enrolment code of the administrator $tag"
+    [ "$n" = 1 ] || die "the enrolment code of the administrator $tag was not stored as made (read back $n row(s), want 1: unused, not superseded, $codestate)"
+  fi
+  printf -v "E2E_ADMIN_ID_$tag" '%s' "$id"; printf -v "E2E_ADMIN_EMAIL_$tag" '%s' "$email"; printf -v "E2E_ADMIN_NAME_$tag" '%s' "$name"; printf -v "E2E_ADMIN_STATE_$tag" '%s' "$state"; printf -v "E2E_ADMIN_MFA_$tag" '%s' "$mfa"; printf -v "E2E_ADMIN_CODESTATE_$tag" '%s' "$codestate"
+  echo "  administrator $tag: a GoTrue login with a password, a platform user, a platform.admins row ($name, $state), no second step ($mfa), enrolment code: $codestate"
 }
 
 e2e_admins() {
   local tag
   for tag in "${E2E_ADMIN_TAGS[@]}"; do e2e_admin "$tag"; done
-  echo "  ${#E2E_ADMIN_TAGS[@]} administrators made (${E2E_ADMIN_TAGS[*]}); none has a TOTP factor: the specs enrol through the screens"
+  echo "  ${#E2E_ADMIN_TAGS[@]} administrators made (${E2E_ADMIN_TAGS[*]}); none has a TOTP factor: the specs enrol through the screens, with the one-time codes the stage wrote (a live one, or one that has already expired, for each who has one)"
 }
 
 e2e_users() {
@@ -542,7 +582,7 @@ e2e_users() {
     for tag in "${E2E_USER_TAGS[@]}"; do for k in ID EMAIL PW LINK FUNDED M2ACCOUNT; do n="E2E_${k}_$tag"; export "$n=${!n-}"; done; done
     export E2E_BREAKGLASS_CANARY="$E2E_BG_CANARY"   # the break-glass specs' canary: the fixtures file is the one place it is written (never a compose file, never the env file)
     export E2E_ADMINS="${E2E_ADMIN_TAGS[*]}"   # a name of its own: E2E_ADMIN_TAGS is an array, and bash does not put an array in the environment
-    for tag in "${E2E_ADMIN_TAGS[@]}"; do for k in ID EMAIL PW NAME STATE MFA; do n="E2E_ADMIN_${k}_$tag"; export "$n=${!n-}"; done; done
+    for tag in "${E2E_ADMIN_TAGS[@]}"; do for k in ID EMAIL PW NAME STATE MFA CODE CODESTATE; do n="E2E_ADMIN_${k}_$tag"; export "$n=${!n-}"; done; done
     node "$E2E_STAGE_DIR/fixtures.mjs" > "$WORK/e2e-fixtures/fixtures.json" 2> "$WORK/e2e-fixtures.err" ) \
     || { sed 's/^/     | /' "$WORK/e2e-fixtures.err" | head -12; die "the fixtures file could not be written (tests/harness/e2e/fixtures.mjs refused what the stage made; it names the variable, never a value)"; }
   [ -s "$WORK/e2e-fixtures/fixtures.json" ] || die "the fixtures file is empty"
@@ -557,7 +597,7 @@ e2e_users() {
 # carry it switch their traces and failure pictures off and make their contexts by hand), so a hit in a file of the artifacts directory is a leak and the directory is emptied like for any infrastructure secret.
 e2e_infra_secrets() {
   local v
-  for v in "${GT_JWT_SECRET:-}" "${GT_DB_PASS:-}" "${E2E_UNSUB:-}" "${E2E_SERVICE:-}" "${M2_TOKEN:-}" "${M3_TOKEN:-}" "${M3_ADMIN_KEY:-}" "${M2_ADMIN_KEY:-}" "${M2_WORKER_TOKEN:-}" "${M3_WORKER_TOKEN:-}" "${M3_WORKER2_TOKEN:-}" "${M3_WORKER3_TOKEN:-}" "${SINK_PASS:-}" "${JOBS_M1K:-}" "${JOBS_VENDOR:-}" "${PG_PASS:-}" "${PL_PASS:-}" "${E2E_BG_CANARY:-}"; do
+  for v in "${GT_JWT_SECRET:-}" "${GT_DB_PASS:-}" "${E2E_UNSUB:-}" "${E2E_SERVICE:-}" "${M2_TOKEN:-}" "${M3_TOKEN:-}" "${M3_ADMIN_KEY:-}" "${M2_ADMIN_KEY:-}" "${M2_WORKER_TOKEN:-}" "${M3_WORKER_TOKEN:-}" "${M3_WORKER2_TOKEN:-}" "${M3_WORKER3_TOKEN:-}" "${SINK_PASS:-}" "${JOBS_M1K:-}" "${JOBS_M1OP:-}" "${JOBS_VENDOR:-}" "${PG_PASS:-}" "${PL_PASS:-}" "${E2E_BG_CANARY:-}"; do
     if [ -n "$v" ]; then printf '%s\n' "$v"; fi
   done
 }
@@ -568,6 +608,10 @@ e2e_user_secrets() {
   done
   for tag in "${E2E_ADMIN_TAGS[@]}"; do
     n="E2E_ADMIN_PW_$tag"; v="${!n:-}"; if [ -n "$v" ]; then printf '%s\n' "$v"; fi
+    # Phase 8: the enrolment codes, in the canonical form (32 lower-case hexadecimal characters) and in the form the platform shows (upper case, eight groups of four set off by hyphens). A code is single use and the
+    # stack is thrown away, so a code may be in a TRACE like a password (it is not in the infrastructure's list above), but it is in no LOG and not in the run's own output.
+    n="E2E_ADMIN_CODE_$tag"; v="${!n:-}"
+    if [ -n "$v" ]; then printf '%s\n' "$v"; printf '%s\n' "$v" | tr 'a-f' 'A-F' | sed 's/..../&-/g; s/-$//'; fi
   done
 }
 
@@ -622,14 +666,24 @@ e2e_canary_scan() {
 
 e2e_run_tests() {
   STAGE=e2e-browser; banner E8 "the specs, in Playwright's Chromium inside the private network (one worker, no retry; screenshots, traces and the reports under \$H_WORK/e2e-artifacts)"
-  local listed rc keep
+  local listed rc keep pick=() rep=()
+  if [ -n "$E2E_REPEAT" ]; then   # the repeat mode: ONE named test, n times, no retry, one worker (the arguments are arrays: the pattern is ONE argument, never text a shell reads)
+    e2e_repeat_check
+    pick=(--grep "$E2E_GREP"); rep=("--repeat-each=$E2E_REPEAT" --retries=0 --workers=1)
+    echo "  REPEAT MODE: the one test that matches '$E2E_GREP', $E2E_REPEAT executions, --retries=0 --workers=1 (the rest of the suite does not run)"
+  fi
   mkdir -p "$WORK/e2e-artifacts"
-  DC run --rm -T --no-deps e2e-runner node_modules/.bin/playwright test --list > "$WORK/e2e-list.log" 2>&1 || { sed 's/^/     | /' "$WORK/e2e-list.log" | tail -30; die "the specs could not be listed inside the Playwright image (web/playwright.config.ts or a spec does not load)"; }
+  DC run --rm -T --no-deps e2e-runner node_modules/.bin/playwright test --list ${pick[@]+"${pick[@]}"} > "$WORK/e2e-list.log" 2>&1 || { sed 's/^/     | /' "$WORK/e2e-list.log" | tail -30; die "the specs could not be listed inside the Playwright image (web/playwright.config.ts or a spec does not load)"; }
   listed="$(sed -n 's/^Total: \([0-9][0-9]*\) test.*/\1/p' "$WORK/e2e-list.log" | tail -1)"
   case "$listed" in ''|*[!0-9]*) sed 's/^/     | /' "$WORK/e2e-list.log" | tail -10; die "the list of the specs has no 'Total: N tests' line: the instrument matched nothing";; esac
-  [ "$listed" -ge "$E2E_MIN_TESTS" ] || die "$listed test(s) are listed, the floor of this scope is $E2E_MIN_TESTS (E2E_MIN_TESTS in tests/harness/e2e/stage.sh): a spec was lost, or the floor was raised before its specs landed"
-  echo "  $listed test(s) are listed (floor $E2E_MIN_TESTS)"
-  DC run --rm -T --no-deps e2e-runner node_modules/.bin/playwright test ${E2E_RUN_ARGS:-} > "$WORK/e2e-run.log" 2>&1; rc=$?
+  if [ -n "$E2E_REPEAT" ]; then
+    [ "$listed" = 1 ] || { sed 's/^/     | /' "$WORK/e2e-list.log" | tail -30; die "the pattern '$E2E_GREP' lists $listed test(s): the repeat mode runs exactly ONE test (narrow H_E2E_GREP to a part of its title that no other test has)"; }
+    echo "  1 test is listed for the pattern; the floor of the repeat is $E2E_REPEAT executions"
+  else
+    [ "$listed" -ge "$E2E_MIN_TESTS" ] || die "$listed test(s) are listed, the floor of this scope is $E2E_MIN_TESTS (E2E_MIN_TESTS in tests/harness/e2e/stage.sh): a spec was lost, or the floor was raised before its specs landed"
+    echo "  $listed test(s) are listed (floor $E2E_MIN_TESTS)"
+  fi
+  DC run --rm -T --no-deps e2e-runner node_modules/.bin/playwright test ${rep[@]+"${rep[@]}"} ${pick[@]+"${pick[@]}"} ${E2E_RUN_ARGS:-} > "$WORK/e2e-run.log" 2>&1; rc=$?
   # the runner's own text is read for secrets BEFORE it is printed (a workflow log is public), and so are the artifacts BEFORE the workflow uploads them (a hit empties the directory); the break-glass canary is asked
   # first and by itself, so that its refusal says how many lines held it (the general scan after it says only that a secret of the run is there)
   e2e_canary_scan_file "$WORK/e2e-run.log" "the browser run's own output"
@@ -639,9 +693,24 @@ e2e_run_tests() {
   [ "$rc" = 0 ] || [ -n "$(find "$WORK/e2e-artifacts" -type f 2>/dev/null | head -1)" ] || die "the browser run failed (exit $rc) before it wrote a single artifact (the output above says why: the browser did not start, or the config did not load)"
   e2e_scan_artifacts
   if [ "$rc" != 0 ]; then e2e_jobs_state; fi
+  if [ "$rc" != 0 ] && [ -n "$E2E_REPEAT" ]; then node "$E2E_STAGE_DIR/check-report.mjs" "$WORK/e2e-artifacts/results.json" "$E2E_REPEAT" "$E2E_REPEAT" --repeat="$E2E_REPEAT" || true; fi   # a failed repeat still says how many executions passed
   [ "$rc" = 0 ] || e2e_fail e2e-platform "the browser specs failed (exit $rc): what failed is above; the platform's log follows, the traces and screenshots are in the e2e-artifacts artifact"
-  node "$E2E_STAGE_DIR/check-report.mjs" "$WORK/e2e-artifacts/results.json" "$E2E_MIN_TESTS" "$listed" || die "the browser run's own report does not prove the run (it is not the counts the list promised, or a test did not run)"
+  if [ -n "$E2E_REPEAT" ]; then
+    node "$E2E_STAGE_DIR/check-report.mjs" "$WORK/e2e-artifacts/results.json" "$E2E_REPEAT" "$E2E_REPEAT" --repeat="$E2E_REPEAT" || die "the repeat run's own report does not prove it (not $E2E_REPEAT executions that all passed at their first attempt: a retry is a failure here)"
+  else
+    node "$E2E_STAGE_DIR/check-report.mjs" "$WORK/e2e-artifacts/results.json" "$E2E_MIN_TESTS" "$listed" || die "the browser run's own report does not prove the run (it is not the counts the list promised, or a test did not run)"
+  fi
   e2e_require_shots
+}
+
+# e2e_repeat_check: the inputs of the repeat mode (they come from a dispatch form): a whole number of executions from 1 to 50, a pattern that is a part of one test's title (letters, digits, spaces and . _ , : - only), and
+# no extra Playwright arguments (E2E_RUN_ARGS could undo --retries=0 or --workers=1). A repeat with no pattern would run the whole suite n times and is refused.
+e2e_repeat_check() {
+  case "$E2E_REPEAT" in ''|*[!0-9]*|0*) die "H_E2E_REPEAT must be a whole number of executions from 1 to 50 (got '$E2E_REPEAT')";; esac
+  [ "$E2E_REPEAT" -le 50 ] || die "H_E2E_REPEAT must be a whole number of executions from 1 to 50 (got '$E2E_REPEAT')"
+  [ -n "$E2E_GREP" ] || die "H_E2E_REPEAT is set and H_E2E_GREP is empty: the repeat mode runs ONE named test n times, never the whole suite n times (give the pattern, a part of the test's title)"
+  case "$E2E_GREP" in *[!A-Za-z0-9\ ._,:-]*) die "H_E2E_GREP may hold only letters, digits, spaces and . _ , : - (a part of one test's title: it is handed to Playwright as one argument)";; esac
+  [ -z "${E2E_RUN_ARGS:-}" ] || die "E2E_RUN_ARGS must be empty in the repeat mode: an extra argument could undo --retries=0 or --workers=1"
 }
 
 # e2e_scan_artifacts: the infrastructure's secrets are in no file of the artifacts directory, the unpacked traces and report data included; on a hit the directory is EMPTIED (the workflow uploads it whatever happens)
@@ -666,10 +735,11 @@ e2e_scan_artifacts() {
 
 # e2e_require_shots: the pictures the specs took (web/e2e/support/shots.ts writes one PNG per main screen into E2E_SHOTS_DIR) are at least the floor: a helper that wrote nothing is red, a gallery of zero is not a gallery
 e2e_require_shots() {
-  local shots
+  local shots floor="$E2E_MIN_SHOTS"
+  [ -z "$E2E_REPEAT" ] || floor="$E2E_REPEAT_MIN_SHOTS"   # the repeat mode runs one test: its own, small floor
   shots="$(find "$WORK/e2e-artifacts/shots" -type f -name '*.png' 2>/dev/null | wc -l | tr -d ' ')"
-  [ "$shots" -ge "$E2E_MIN_SHOTS" ] || die "$shots screenshot(s) in $WORK/e2e-artifacts/shots, the floor is $E2E_MIN_SHOTS: the specs took no picture (web/e2e/support/shots.ts), or E2E_SHOTS_DIR is not where the stage reads"
-  echo "  $shots screenshot(s) in the gallery (floor $E2E_MIN_SHOTS)"
+  [ "$shots" -ge "$floor" ] || die "$shots screenshot(s) in $WORK/e2e-artifacts/shots, the floor is $floor: the specs took no picture (web/e2e/support/shots.ts), or E2E_SHOTS_DIR is not where the stage reads"
+  echo "  $shots screenshot(s) in the gallery (floor $floor)"
 }
 
 # ── E9: the evidence ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -728,7 +798,8 @@ e2e_scope_run() {
   echo "================ NOT CHECKED (scope e2e: what this run did not and could not vouch for)"
   e2e_not_checked
   echo
-  echo "HARNESS RESULT: GREEN (scope e2e: $(sed -n 's/^Total: \([0-9][0-9]*\) test.*/\1/p' "$WORK/e2e-list.log" | tail -1) browser tests passed in Chromium against the real stack; $(find "$WORK/e2e-artifacts/shots" -type f -name '*.png' 2>/dev/null | wc -l | tr -d ' ') screenshot(s) in the e2e-artifacts artifact)"
+  local ran; ran="$(sed -n 's/^Total: \([0-9][0-9]*\) test.*/\1/p' "$WORK/e2e-list.log" | tail -1) browser tests passed"; [ -z "$E2E_REPEAT" ] || ran="the one test that matches '$E2E_GREP' passed $E2E_REPEAT of $E2E_REPEAT executions with no retry (REPEAT MODE: the rest of the suite did not run)"
+  echo "HARNESS RESULT: GREEN (scope e2e: $ran in Chromium against the real stack; $(find "$WORK/e2e-artifacts/shots" -type f -name '*.png' 2>/dev/null | wc -l | tr -d ' ') screenshot(s) in the e2e-artifacts artifact)"
   exit 0
 }
 
@@ -740,7 +811,7 @@ e2e_not_checked() {
   - GoTrue's mail goes to a Mailpit of its own (e2e-mail) over PLAIN SMTP with no TLS and no credential: a real mail provider, SMTP over TLS or with authentication, a bounce, a spam folder and the delivery of an invite or a recovery
     mail to a real inbox are not exercised (the owner's smoke test, Docs/phase-7-spec.md "Not checked"). The stage's own users and administrators are made by GoTrue's admin routes, which send no mail (their invite links are minted, not mailed).
     GoTrue's asymmetric keys and JWKS endpoint, SSO, social logins, phone and WebAuthn factors and recovery codes are not exercised; the one second step that is, is TOTP (tests/harness/gotrue/stage.sh says the rest).
-  - the administrators are four (a, b, nomfa, disabled) and module 1 holds two node rows the stage wrote: the console's screens are exercised against them, not against a fleet; module 1's nodes are read, never acted on (it has no operator API),
+  - the administrators are eight (a, b, nomfa, disabled, c1, c2, late, att) and module 1 holds two node rows the stage wrote: the console's screens are exercised against them, not against a fleet; module 1's nodes are read, never acted on (it has no operator API),
     and its two rows are fixtures of the stage (module 1 never reads them, as its configuration names no node).
   - the fixtures are a handful of users (four) with large balances: a user with a low balance is made by a spec, not by the stage; a real customer's volume (lists near the engine's limit, hundreds of jobs, hours-long runs) is not exercised.
   - module 1 answers from a FIXTURE DNS and an unwired SMTP stage (names under .test: NXDOMAIN is invalid/no_mx, free.example.test has an MX and is risky/plausible, provider.example.test is routed to the vendor stand-in): a valid, a catch-all,
@@ -756,6 +827,8 @@ e2e_not_checked() {
     removes it from the page after 60 seconds is proved in the DOM, not in the browser's heap.
   - the specs run with ONE worker and no retry: a race that only two browsers at once would show is not exercised; accessibility is checked by axe-core (WCAG 2 A and AA rules, contrast included) on the screens the specs open, which is an automated
     subset of what a person with assistive technology would find.
+  - the REPEAT MODE (H_E2E_REPEAT, Phase 8 chunk A1b) runs ONE named test n times, one after the other, in one worker, on one stack that the earlier executions have already used: it shows that this test passes n times in a row
+    there, not that the rest of the suite is green in that run, and not that the test passes on a stack that has never run anything else; a test whose first run alone is its race is not caught by a repeat that starts it again on a warm stack.
 EOF
   echo "NOT CHECKED: any browser but Chromium, a real certificate and the public edge, a real mail provider (GoTrue's mail goes to a plain-SMTP sink), a real mailbox provider, real DNS, a large account, a second worker, what automated accessibility rules cannot see"
 }

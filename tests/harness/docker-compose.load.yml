@@ -1,0 +1,181 @@
+# The LOAD TEST (Phase 8, chunk B5; scope `load`, tests/harness/load/stage.sh, the numbers in Docs/load-test.md): a compose override file that run.sh merges AFTER docker-compose.e2e.yml (it is appended to the
+# e2e overlay's own list, so its keys win) ONLY under H_SCOPE=load, which run.sh runs on the e2e scope's whole wiring (the real login service, module 1 as m1j with its fixture DNS, module 2 and its worker, the
+# controllable sink, ONE platform instance serving the built app and the API behind the TLS edge, Playwright's Chromium from the digest-pinned image). In the full run and in every other scope this file is not
+# read at all, so nothing here exists. Every service below carries `profiles: [load]`, and the scope merges it with `--profile load`.
+#
+# WHAT IT CHANGES, AND WHY (every change is a dial or an addition; every dial the stage sets is printed with its default, its value and where it came from, and is listed in Docs/load-test.md):
+#   e2e-platform   the engine's dials: the tick, the settle interval, the backoff cap, and how many rows one submit call offers a sender and how many run calls are in flight (a verification list goes to module 1 in ONE
+#                  request and ignores the last two). Everything else (the app, the login service, the rate limits OFF: PLATFORM_RATE_LIMIT_ENABLED=false, as the e2e overlay says why) is the e2e overlay's.
+#   m1j            module 1's vendor fallback OFF (the e2e overlay turns it ON for its vendor screens; the load test verifies through the fixture DNS alone, like the jobs scope: the reserve is one credit a row)
+#   smtp-ctl       the controllable sink with no pause before its replies (SINK_REPLY_DELAY_MS 0; the 8 ms default exists for module 3's worker, which this scope does not run): the fastest honest mode of a test sink
+#   load-sink-big  a SECOND controllable sink, the one the 100,000-recipient send job's accounts name: the sink refuses past 100,000 stored messages (tests/harness/sink/store.go), and the small jobs, the seed jobs and
+#                  the pilot must not share that cap with the big job; each sink is read and compared on its own
+#   load-m2-worker-2..12   eleven more of module 2's workers beside the e2e overlay's m2-worker: a worker holds ONE job in flight (module 2's runbook, "How many workers"), so the number of workers is the number of sends at
+#                  once; each has its own id and token (minted by load_mint, a box row seeded before it starts, tests/harness/load/stage.sh load_m2_workers). Built from the same recipe as m2-worker, from the layers
+#                  that build just made (the stage builds them without --no-cache: the cache is this run's own)
+#   jobscenario    the scenario program signs and reads with the e2e stack's secrets (the login service's JWT secret and issuer, not the jobs scope's) and is given module 2's credentials and the sink's control API
+#   e2e-runner     the page-timing script (tests/harness/load/pages.mjs), the fixtures file the stage writes (the users' and the administrators' passwords: mode 600) and the directory the script writes its numbers to
+#
+# NO service here publishes a port (the exposure check lists them all; docker inspect is the second instrument).
+
+x-load-m2-worker-env: &load-m2-worker-env
+  CONTROL_HOST: m2
+  CONTROL_STREAM_PORT: "8444"
+  CONTROL_SERVER_NAME: control          # the Control certificate's name (SAN DNS:control), as the e2e overlay's m2-worker
+  WORKER_HEARTBEAT_INTERVAL_SEC: "10"
+  WORKER_SMTP_TIMEOUT_MS: "30000"
+  MTLS_CLIENT_CERT: /secrets/mtls/worker.crt
+  MTLS_CLIENT_KEY: /secrets/mtls/worker.key
+  MTLS_CA_CERT: /secrets/mtls/ca.crt
+
+x-load-m2-worker: &load-m2-worker
+  profiles: [load]
+  build: { context: "${H_MODULES_ROOT:?}/coldmail-send-managed", dockerfile: services/worker/Dockerfile }
+  volumes:
+    - ${H_MODULES_ROOT:?}/coldmail-send-managed/secrets/dev/certs/worker.crt:/secrets/mtls/worker.crt:ro
+    - ${H_MODULES_ROOT:?}/coldmail-send-managed/secrets/dev/certs/worker.key:/secrets/mtls/worker.key:ro
+    - ${H_MODULES_ROOT:?}/coldmail-send-managed/secrets/dev/certs/ca.crt:/secrets/mtls/ca.crt:ro
+  depends_on: { m2: { condition: service_healthy } }
+  networks: [private]
+  restart: "no"
+
+services:
+  # ── the platform: the engine's dials (the e2e overlay's tick of 200 ms, settle of one second and cap of two seconds are for a page that must move in seconds, not for a day's volume) ──────────────────────────────
+  e2e-platform:
+    environment:
+      PLATFORM_JOB_TICK_MS: "500"
+      PLATFORM_JOB_SETTLE_INTERVAL_SEC: "3"
+      PLATFORM_JOB_BACKOFF_CAP_SEC: "10"
+      PLATFORM_JOB_SUBMIT_BATCH: "1000"
+      PLATFORM_JOB_SUBMIT_CONCURRENCY: "16"
+
+  # ── module 1: no vendor ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  m1j:
+    environment:
+      TM_FALLBACK_MODE: "off"
+      TM_EXTERNAL_DPA_CONFIRMED: "false"
+      TM_EXTERNAL_DAILY_SPEND_CAP: "0"
+      TM_EXTERNAL_ZEROBOUNCE_BASE_URL: ""
+      JOBS_VENDOR_VAR: ""
+
+  # ── the sinks ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  smtp-ctl:
+    environment:
+      SINK_REPLY_DELAY_MS: "0"
+
+  load-sink-big:
+    profiles: [load]
+    build: { context: "${H_PLATFORM_DIR:?}/tests/harness/sink", dockerfile: Dockerfile }
+    user: "${H_HOST_UID:?}:${H_HOST_GID:?}"
+    environment:
+      SINK_SMTP_ADDR: ":1025"
+      SINK_HTTP_ADDR: ":8025"
+      SINK_CERT: /certs/sink.crt
+      SINK_KEY: /certs/sink.key
+      SINK_HOSTNAME: load-sink-big
+      SINK_REPLY_DELAY_MS: "0"
+    volumes:
+      - ${H_MODULES_ROOT:?}/coldmail-send-byo/secrets/dev/certs/sink.crt:/certs/sink.crt:ro
+      - ${H_MODULES_ROOT:?}/coldmail-send-byo/secrets/dev/certs/sink.key:/certs/sink.key:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8025/readyz || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [private]
+
+  # ── module 2's workers: eleven more (the e2e overlay's m2-worker is the first) ───────────────────────────────────────────────────────────────────────────────────────
+  load-m2-worker-2:
+    <<: *load-m2-worker
+    environment:
+      <<: *load-m2-worker-env
+      WORKER_ID: ${H_LOAD_M2_W2_ID:?}
+      WORKER_TOKEN: ${H_LOAD_M2_W2_TOKEN:?}
+  load-m2-worker-3:
+    <<: *load-m2-worker
+    environment:
+      <<: *load-m2-worker-env
+      WORKER_ID: ${H_LOAD_M2_W3_ID:?}
+      WORKER_TOKEN: ${H_LOAD_M2_W3_TOKEN:?}
+  load-m2-worker-4:
+    <<: *load-m2-worker
+    environment:
+      <<: *load-m2-worker-env
+      WORKER_ID: ${H_LOAD_M2_W4_ID:?}
+      WORKER_TOKEN: ${H_LOAD_M2_W4_TOKEN:?}
+  load-m2-worker-5:
+    <<: *load-m2-worker
+    environment:
+      <<: *load-m2-worker-env
+      WORKER_ID: ${H_LOAD_M2_W5_ID:?}
+      WORKER_TOKEN: ${H_LOAD_M2_W5_TOKEN:?}
+  load-m2-worker-6:
+    <<: *load-m2-worker
+    environment:
+      <<: *load-m2-worker-env
+      WORKER_ID: ${H_LOAD_M2_W6_ID:?}
+      WORKER_TOKEN: ${H_LOAD_M2_W6_TOKEN:?}
+  load-m2-worker-7:
+    <<: *load-m2-worker
+    environment:
+      <<: *load-m2-worker-env
+      WORKER_ID: ${H_LOAD_M2_W7_ID:?}
+      WORKER_TOKEN: ${H_LOAD_M2_W7_TOKEN:?}
+  load-m2-worker-8:
+    <<: *load-m2-worker
+    environment:
+      <<: *load-m2-worker-env
+      WORKER_ID: ${H_LOAD_M2_W8_ID:?}
+      WORKER_TOKEN: ${H_LOAD_M2_W8_TOKEN:?}
+  load-m2-worker-9:
+    <<: *load-m2-worker
+    environment:
+      <<: *load-m2-worker-env
+      WORKER_ID: ${H_LOAD_M2_W9_ID:?}
+      WORKER_TOKEN: ${H_LOAD_M2_W9_TOKEN:?}
+  load-m2-worker-10:
+    <<: *load-m2-worker
+    environment:
+      <<: *load-m2-worker-env
+      WORKER_ID: ${H_LOAD_M2_W10_ID:?}
+      WORKER_TOKEN: ${H_LOAD_M2_W10_TOKEN:?}
+  load-m2-worker-11:
+    <<: *load-m2-worker
+    environment:
+      <<: *load-m2-worker-env
+      WORKER_ID: ${H_LOAD_M2_W11_ID:?}
+      WORKER_TOKEN: ${H_LOAD_M2_W11_TOKEN:?}
+  load-m2-worker-12:
+    <<: *load-m2-worker
+    environment:
+      <<: *load-m2-worker-env
+      WORKER_ID: ${H_LOAD_M2_W12_ID:?}
+      WORKER_TOKEN: ${H_LOAD_M2_W12_TOKEN:?}
+
+  # ── the scenario program: the e2e stack's secrets, module 2's credentials, the sink's control API ──────────────────────────────────────────────────────────────────────
+  # JOBS_JWT_SECRET and JOBS_JWT_ISSUER are the login service's own (the e2e overlay's platform verifies tokens by them), not the jobs scope's. The unsubscribe link is the platform's business (the confirm of a
+  # send job needs it and the platform has it); this program renders and compares no message, so it needs neither the secret nor the public address.
+  jobscenario:
+    environment:
+      JOBS_JWT_SECRET: ${H_JWT_SECRET:?}
+      JOBS_JWT_ISSUER: "https://auth.harness.test/auth/v1"
+      SENDJOBS_M2_URL: http://m2:8080
+      SENDJOBS_M2_TOKEN: ${H_M2_TOKEN:?}
+      SENDJOBS_M2_ADMIN_KEY: ${H_M2_ADMIN_KEY:?}
+      SENDJOBS_CTL_URL: http://smtp-ctl:8025
+      SENDJOBS_SINK_PASSWORD: ${H_SINK_PASSWORD:?}
+
+  # ── the browser: the page-timing script, the fixtures file and the directory for its numbers ─────────────────────────────────────────────────────────────────────────────────
+  # The script lives in the repository (tests/harness/load) and is mounted read-only; it loads Playwright from web/node_modules (the image's own version, held equal to the lockfile by e2e_web). The fixtures
+  # file (the users' and the administrators' passwords, the administrators' one-time enrolment codes) is made by the stage, mode 600, owned by the run's user, and mounted read-only.
+  e2e-runner:
+    environment:
+      LOAD_FIXTURES: /load-fixtures/pages.json
+      LOAD_OUT: /load-artifacts
+    volumes:
+      - ${H_PLATFORM_DIR:?}/tests/harness/load:/loadkit:ro
+      - ${H_WORK:?}/load-fixtures:/load-fixtures:ro
+      - ${H_WORK:?}/load-artifacts:/load-artifacts

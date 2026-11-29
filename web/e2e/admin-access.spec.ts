@@ -4,70 +4,35 @@
 //   1  the sweep covers the whole table: how many routes, how many requests, and what it does NOT check (printed; a sweep of nothing is red)
 //   2  no token, and a token that is no token               every route 401 `unauthenticated`  (this is also the proof that each route EXISTS and stands behind the middleware: a typo would be a 404)
 //   3  a plain user (user s) at aal1                        every route 403 `forbidden`        (and never `mfa_required`: a user who is no administrator learns nothing about MFA)
-//   4  the disabled administrator, first at aal1, then at   every route 403 `forbidden`        ("whatever its token": a valid aal2 token of a disabled administrator is refused too)
-//      aal2 (it may enrol a factor like any user)
+//   4  the disabled administrator, first at aal1, then at   every route 403 `forbidden`        ("whatever its token": a valid aal2 token of a disabled administrator is refused too). Since Phase 8 the
+//      aal2 (a genuine token from the login service)                                     platform enrols nobody who is not an active administrator (`enrol_forbidden`, asserted), so the aal2 token is
+//                                                                                        the one a person who knows the password makes at the login service directly (support/enrolment.ts)
 //   5  the administrator with no factor, at aal1            every route 403 `mfa_required`
-//   6  the administrator at aal2 (admin a)                  every route reaches its handler (anything but 401, 403 forbidden / mfa_required, 405 and 500), and the sweep changed nothing
+//   6  the administrator at aal2 (admin a)                  every route reaches its handler (anything but 401, 403 forbidden / mfa_required, 405 and 500), and the sweep changed nothing (but for the one write
+//                                                           a body of {} is enough for, the test alert, which audits and sends a fresh alert)
 //
 // THE ROUTE TABLE IS A CONSTANT (support/admin-contract.ts) because the runner container mounts `web/` alone, so `Docs/admin-api.md` is not there; admin-contract.test.ts (vitest, the `web` workflow) reads the document
 // and fails when the constant differs from it in either direction, and internal/adminapi/docs_test.go holds the document to the Go route table. Code == document == constant == this sweep.
 //
-// WHY THE AAL2 PASS IS SAFE. Every POST and PUT carries `{}` and every `{id}` is a uuid nobody has. Each write handler validates before it changes anything: a missing reason is `400 reason_required`, a missing field is
-// `400 validation_failed`, a missing user, job, unit, account or dial is `404 not_found`; the break-glass checks the freshness of the second factor, then the reason, then the typed confirmation, and asks module 3
-// for nothing until its audit row is written (which an empty body never reaches). The test does not take that on trust: it reads the audit log before and after, and the ONLY rows the sweep may have written are
-// the `audit.export` row of `GET /v1/admin/audit.csv` (an export is an action) and an `impersonation.end` of a window another spec left to run out.
+// WHY THE AAL2 PASS IS SAFE. Every POST and PUT carries `{}` and every `{id}` is a uuid nobody has (every `{name}` of a switch is one that does not exist, so no switch can be thrown). Each write handler validates
+// before it changes anything: a missing reason is `400 reason_required`, a missing field is `400 validation_failed` or `invalid_value`, a missing user, job, unit, account, node, dial or switch is `404 not_found`; the
+// break-glass checks the freshness of the second factor, then the reason, then the typed confirmation, and asks module 3 for nothing until its audit row is written (which an empty body never reaches); the
+// administrator management and module 1's routes need a reason before they write a row. The test does not take that on trust: it reads the audit log before and after, and the ONLY rows the sweep may have written are
+// the `audit.export` row of `GET /v1/admin/audit.csv` (an export is an action), the `alert.test` row of `POST /v1/admin/alerts/test` (the one write that `{}` is a whole request for: no reason is asked, and the route
+// audits first and then sends an alert of kind test) and an `impersonation.end` of a window another spec left to run out.
 //
 // No assertion message here carries a token, an address or a body: a failure names the method and the route's row of the table, the status and the platform's error code (a word of the API).
-import { expect, test, type APIRequestContext } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { admin, adminToken, errorCode, login } from './support/admin.ts'
-import { ADMIN_ROUTES, expandRoutes, type SweepRequest } from './support/admin-contract.ts'
+import { ADMIN_ROUTES, expandRoutes } from './support/admin-contract.ts'
 import { claimsOf, rowsAfterExceptExpiry } from './support/admin-flows.ts'
+import { histogram, offenders, reachedHandler, refusedAs, sweep } from './support/admin-sweep.ts'
 import { auditMark } from './support/audit.ts'
+import { enrolAtTheLoginService, enrolWith, randomCode } from './support/enrolment.ts'
 import { ready } from './support/users.ts'
 
 /** The documented number of rows at the time of writing: the sweep's own floor (the contract file may grow, never shrink below it). */
-const MIN_ROUTES = 41
-
-interface Hit {
-  method: string
-  /** the row of the table (placeholders, never a filled value) */
-  template: string
-  status: number
-  code: string
-}
-
-/** Every request of the sweep, in order, with one credential (or none) and the answer's status and error code. */
-async function sweep(request: APIRequestContext, requests: readonly SweepRequest[], token: string | null): Promise<Hit[]> {
-  const hits: Hit[] = []
-  for (const r of requests) {
-    const headers: Record<string, string> = token === null ? {} : { Authorization: `Bearer ${token}` }
-    const res = await request.fetch(r.path, { method: r.method, headers, ...(r.hasBody ? { data: {} } : {}) })
-    hits.push({ method: r.method, template: r.template, status: res.status(), code: (await errorCode(res)) ?? '' })
-  }
-  return hits
-}
-
-/** The hits that are NOT what the judge says they should be, as short sentences (a route's row, the status, the code). */
-function offenders(hits: readonly Hit[], ok: (h: Hit) => boolean): string[] {
-  return hits.filter((h) => !ok(h)).map((h) => `${h.template} -> ${h.status}${h.code === '' ? '' : ` ${h.code}`}`)
-}
-
-const refusedAs = (status: number, code: string) => (h: Hit) => h.status === status && h.code === code
-
-/**
- * "The handler was reached": the middleware did not stop it (not 401, not 403 `forbidden` or `mfa_required`), the router did not (not 405), and it did not crash (not 500). Anything else is the handler's own
- * answer: 200, 400, 404, 409, 403 `mfa_stale` (the break-glass's own gate comes AFTER the authentication), 502 or 503 `module_unconfigured` / `module_failed` (a module is the handler's business).
- */
-const reachedHandler = (h: Hit): boolean => h.status !== 401 && h.status !== 405 && h.status !== 500 && !(h.status === 403 && (h.code === 'forbidden' || h.code === 'mfa_required'))
-
-function histogram(hits: readonly Hit[]): string {
-  const counts = new Map<string, number>()
-  for (const h of hits) {
-    const k = `${h.status}${h.code === '' ? '' : ` ${h.code}`}`
-    counts.set(k, (counts.get(k) ?? 0) + 1)
-  }
-  return [...counts.entries()].sort().map(([k, n]) => `${k} x${n}`).join(', ')
-}
+const MIN_ROUTES = 55
 
 const SWEEP = expandRoutes()
 
@@ -84,7 +49,7 @@ test.describe('the access sweep of the admin API', () => {
       'a route that is not in the table (the router\'s catch-all answers it, and the document is held to the Go route table by internal/adminapi/docs_test.go)',
       'HEAD and OPTIONS (the verbs the table does not list)',
       'any body but {} and any placeholder but one fixed id: what a handler DOES is the next spec\'s business (admin-actions-audit)',
-      'module 1 under {module} (its rows have their own routes in the table)',
+      'module 1 under {module} (its rows have their own routes in the table, and the sweep calls them with {} only: what module 1 DOES with a move is the console specs\' business), and a switch that exists (the sweep names one that does not, so that it can never throw one)',
       'a token near its end, a token of another issuer and a token whose user was deleted (the verifier\'s own tests)',
     ]
     console.log(`access sweep: ${ADMIN_ROUTES.length} routes of the table, ${SWEEP.length} requests per credential (${[...methods].sort().join(', ')}); NOT checked: ${notChecked.join('; ')}`)
@@ -122,8 +87,12 @@ test.describe('the access sweep of the admin API', () => {
     const first = await sweep(request, SWEEP, password.access_token)
     expect(offenders(first, refusedAs(403, 'forbidden')), 'routes that did not answer 403 forbidden to the disabled administrator at aal1').toEqual([])
 
-    // any signed-in user may enrol a factor (decision 9), so the disabled administrator reaches aal2: its token is valid, the platform still says no
-    const second = await adminToken(request, 'disabled')
+    // Phase 8: the platform enrols nobody who is not an ACTIVE administrator, so the platform's own routes give the disabled administrator no second step...
+    const refusedEnrolment = await enrolWith(request, password.access_token, { enrolment_code: randomCode() })
+    expect(refusedEnrolment.status(), 'the platform does not enrol a disabled administrator').toBe(403)
+    expect(await errorCode(refusedEnrolment), 'with the word of an enrolment the web does not do for this person').toBe('enrol_forbidden')
+    // ...but a person who knows the password can still make a GENUINE aal2 token, at the login service directly: the platform must refuse it whatever it says
+    const second = (await enrolAtTheLoginService(request, password.access_token, 'disabled')).accessToken
     expect(claimsOf(second).aal, 'the token of the disabled administrator really is aal2 (the control of what follows)').toBe('aal2')
     const hits = await sweep(request, SWEEP, second)
     expect(offenders(hits, refusedAs(403, 'forbidden')), 'routes that did not answer 403 forbidden to the disabled administrator at aal2').toEqual([])
@@ -135,7 +104,7 @@ test.describe('the access sweep of the admin API', () => {
     expect(n.active, 'the fixture says this administrator is an active one').toBe(true)
     const session = await login(request, 'nomfa')
     expect(claimsOf(session.access_token).aal, 'a password alone is aal1').toBe('aal1')
-    // VERIFIED factors only: the enrol screen of this administrator (admin-mfa.spec.ts) leaves an unverified one at GoTrue each time it is opened, and an unverified factor gives no second step
+    // VERIFIED factors only: an unverified factor gives no second step (since Phase 8 the enrol screen makes none before a code is accepted, and this administrator has no code)
     expect((session.factors ?? []).filter((f) => f.status === 'verified'), 'this administrator never has a verified second factor').toEqual([])
     const hits = await sweep(request, SWEEP, session.access_token)
     expect(offenders(hits, refusedAs(403, 'mfa_required')), 'routes that did not answer 403 mfa_required to an administrator at aal1').toEqual([])
@@ -158,12 +127,16 @@ test.describe('the access sweep of the admin API', () => {
     const me = hits.find((h) => h.template === 'GET /v1/admin/me')
     expect(me?.status, 'GET /v1/admin/me answers the administrator').toBe(200)
 
-    // the sweep changed nothing: the log holds the export's own row and nothing else (module health reads, accounts reads, and every `{}` write refused before it did anything)
+    // the sweep changed nothing: the log holds the export's own row, the test alert's (when the route answered 200: an alert engine is there) and nothing else (module health reads, accounts reads, and every other `{}`
+    // write refused before it did anything)
     const written = await rowsAfterExceptExpiry(request, mark)
     const exports = SWEEP.filter((r) => r.template === 'GET /v1/admin/audit.csv').length
-    expect(written.filter((r) => r.action !== 'audit.export').map((r) => r.action), 'audit rows the sweep wrote beyond the export\'s own: an empty body must write nothing').toEqual([])
+    const alerts = hits.filter((h) => h.template === 'POST /v1/admin/alerts/test' && h.status === 200).length
+    expect(SWEEP.filter((r) => r.template === 'POST /v1/admin/alerts/test'), 'the table has the test alert once').toHaveLength(1)
+    expect(written.filter((r) => r.action !== 'audit.export' && r.action !== 'alert.test').map((r) => r.action), 'audit rows the sweep wrote beyond the export\'s and the test alert\'s: an empty body must write nothing').toEqual([])
     expect(written.filter((r) => r.action === 'audit.export'), 'the export is an action: one row for the one export').toHaveLength(exports)
-    expect(written.every((r) => r.admin.id === a.id && r.admin.display_name === a.display_name), 'the export row names the administrator who called it').toBe(true)
+    expect(written.filter((r) => r.action === 'alert.test'), 'the test alert audits first: one row when it was accepted, none when the process has no alert engine').toHaveLength(alerts)
+    expect(written.every((r) => r.admin.id === a.id && r.admin.display_name === a.display_name), 'the rows name the administrator who called').toBe(true)
     console.log(`access sweep, administrator at aal2: ${histogram(hits)}; audit rows written by the sweep: ${written.length}`)
   })
 })

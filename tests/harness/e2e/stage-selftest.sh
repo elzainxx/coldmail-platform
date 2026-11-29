@@ -29,7 +29,8 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"; HARNESS="$(cd "$HERE/.." && pwd)"; ROOT="$(cd "$HARNESS/../.." && pwd)"
 T="$(mktemp -d)" || exit 2; trap 'rm -rf "$T"' EXIT
-MIN=501; cases=0; ok=0; bad=0
+unset H_E2E_REPEAT H_E2E_GREP E2E_RUN_ARGS   # the repeat mode's inputs are named per case below: the caller's environment must not leak into a case
+MIN=670; cases=0; ok=0; bad=0   # the cases a full run makes (670 at Phase 8 chunk A2): fewer is a selftest that lost its subject
 verdict() { # label want-rc want-substring out rc [forbidden-substring]
   local label="$1" want="$2" sub="$3" out="$4" rc="$5" forbid="${6:-}" n f=0
   cases=$((cases+1))
@@ -102,7 +103,8 @@ mint_run() { # mode: good | empty | short | nogotrue | noenv | mode644 | mode600
       mode600) e2e_enforces_modes() { return 0; }; e2e_mode_of() { echo 600; };;
       *)       e2e_enforces_modes() { return 1; };;
     esac
-    e2e_mint; for t in a b c s; do n="E2E_PW_$t"; printf '%s\n' "${!n}" >> "$WORK/pw.txt"; done; for t in a b nomfa disabled; do n="E2E_ADMIN_PW_$t"; printf '%s\n' "${!n}" >> "$WORK/pw.txt"; done
+    e2e_mint; for t in a b c s n; do n="E2E_PW_$t"; printf '%s\n' "${!n}" >> "$WORK/pw.txt"; done; for t in a b nomfa disabled c1 c2 late att; do n="E2E_ADMIN_PW_$t"; printf '%s\n' "${!n}" >> "$WORK/pw.txt"; done
+    for t in a b nomfa disabled c1 c2 late att; do n="E2E_ADMIN_CODE_$t"; [ -z "${!n:-}" ] || printf '%s=%s\n' "$t" "${!n}" >> "$WORK/codes.txt"; done
     echo "KEYS: ${#E2E_UNSUB} ${#E2E_ANON} ${#E2E_SERVICE}"; echo "SERVICE-KEY-HASH: $(printf '%s' "$E2E_SERVICE" | command openssl dgst -sha256 -r | cut -c1-16)" ) 2>&1
 }
 out="$(mint_run good)"; rc=$?
@@ -118,10 +120,12 @@ svckey="$(sed -n 's/^H_E2E_SERVICE_KEY=//p' "$env")"
 verdict "e2e_mint: the service-role key the platform is given verifies under GoTrue's secret (computed by openssl)" 0 "ok" "$(hs256_ok "$svckey" "$SEC")" 0
 verdict "e2e_mint: ... it has the role service_role (what GoTrue's admin routes, the invite among them, ask for) and is not the anon key" 0 "service_role" "$([ "$svckey" != "$anon" ] && claim "$svckey" role || echo same-as-anon)" 0
 verdict "e2e_mint: ... and it is the very key the stage keeps for its own calls to GoTrue (one key, two users of it)" 0 "same-key" "$([ "$(printf '%s' "$svckey" | openssl dgst -sha256 -r | cut -c1-16)" = "$(printf '%s\n' "$out" | sed -n 's/^SERVICE-KEY-HASH: //p')" ] && echo same-key || echo different)" 0
-verdict "e2e_mint: all eleven secrets (three keys, four users' passwords, four administrators' passwords) were masked BEFORE they were written or used" 0 "11 before, 0 after" "$(printf '%s before, %s after' "$(grep -c BEFORE_WRITE "$T/w-good/mask.log")" "$(grep -c AFTER_WRITE "$T/w-good/mask.log" || true)")" 0
+verdict "e2e_mint: all twenty-one secrets (three keys, five users' passwords, eight administrators' passwords, five enrolment codes) were masked BEFORE they were written or used" 0 "21 before, 0 after" "$(printf '%s before, %s after' "$(grep -c BEFORE_WRITE "$T/w-good/mask.log")" "$(grep -c AFTER_WRITE "$T/w-good/mask.log" || true)")" 0
 verdict "e2e_mint: the two keys and the unsubscribe secret are kept for the leak scans" 0 "KEYS: 64" "$out" "$rc"
-verdict "e2e_mint: eight distinct 24-character passwords (four users, four administrators)" 0 "eight-distinct" "$([ "$(sort -u "$T/w-good/pw.txt" | wc -l | tr -d ' ')" = 8 ] && [ "$(awk '{ if (length($0) != 24) bad=1 } END { print bad+0 }' "$T/w-good/pw.txt")" = 0 ] && echo eight-distinct || echo wrong)" 0
-leaked=no; for v in "$usec" "$anon" "$svckey" $(cat "$T/w-good/pw.txt"); do [ -z "$v" ] || case "$out" in *"$v"*) leaked=yes;; esac; done
+verdict "e2e_mint: thirteen distinct 24-character passwords (five users, eight administrators)" 0 "thirteen-distinct" "$([ "$(sort -u "$T/w-good/pw.txt" | wc -l | tr -d ' ')" = 13 ] && [ "$(awk '{ if (length($0) != 24) bad=1 } END { print bad+0 }' "$T/w-good/pw.txt")" = 0 ] && echo thirteen-distinct || echo wrong)" 0
+verdict "e2e_mint: an enrolment code for each administrator who has one (a, b, c1, c2 live and late expired) and for nobody else: five codes of 32 lower-case hexadecimal characters, all different, none a password" 0 "five-codes" "$(c="$T/w-good/codes.txt"; [ "$(wc -l < "$c" | tr -d ' ')" = 5 ] && [ "$(cut -d= -f1 "$c" | sort | tr '\n' ' ')" = "a b c1 c2 late " ] && [ "$(cut -d= -f2 "$c" | sort -u | wc -l | tr -d ' ')" = 5 ] && [ "$(cut -d= -f2 "$c" | grep -cE '^[0-9a-f]{32}$')" = 5 ] && ! grep -qxF -f <(cut -d= -f2 "$c") "$T/w-good/pw.txt" && echo five-codes || echo wrong)" 0
+verdict "e2e_mint: ... a code is never written to the env file (it is in no container's environment: only its hash reaches the database, at stage 7b)" 0 "none" "$(! grep -qF -f <(cut -d= -f2 "$T/w-good/codes.txt") "$env" && echo none || echo present)" 0
+leaked=no; for v in "$usec" "$anon" "$svckey" $(cat "$T/w-good/pw.txt") $(cut -d= -f2 "$T/w-good/codes.txt"); do [ -z "$v" ] || case "$out" in *"$v"*) leaked=yes;; esac; done
 verdict "e2e_mint: the output never shows a secret, a key or a password" 0 "no" "$leaked" 0
 out="$(mint_run empty)"; rc=$?
 verdict "e2e_mint: a tool that printed nothing is refused" 1 "could not mint the e2e scope's unsubscribe secret" "$out" "$rc"
@@ -207,10 +211,49 @@ verdict "check-report: a file that is not JSON" 1 "cannot be read as a report" "
 out="$(cr "$T/r-good.json" 0)"; rc=$?
 verdict "check-report: a floor of zero is refused" 2 "usage: check-report.mjs" "$out" "$rc"
 
+# the REPEAT MODE (Phase 8, chunk A1b): one test run n times with --retries=0; red unless n executions all passed at their FIRST attempt; a retry attempt is a failure even when it passed
+rreport() { # <passed at the first attempt> <failed> <passed only on a retry> [<said expected but holding a second attempt>] -> the report of ONE test run n times, with the per-attempt `results` the repeat mode reads (NORESULTS=1 leaves them out)
+  node -e 'const [p,f,r,h]=process.argv.slice(1).map(Number);const strip=process.env.NORESULTS==="1";const mk=(status,results)=>({title:"a verification job has no Pause",tests:[strip?{status}:{status,results}]});const specs=[];for(let i=0;i<p;i++)specs.push(mk("expected",[{retry:0,status:"passed"}]));for(let i=0;i<f;i++)specs.push(mk("unexpected",[{retry:0,status:"failed"}]));for(let i=0;i<r;i++)specs.push(mk("flaky",[{retry:0,status:"failed"},{retry:1,status:"passed"}]));for(let i=0;i<(h||0);i++)specs.push(mk("expected",[{retry:0,status:"failed"},{retry:1,status:"passed"}]));console.log(JSON.stringify({stats:{expected:p+(h||0),unexpected:f,flaky:r,skipped:0},suites:[{title:"job-controls.spec.ts",specs}]}))' "$@"
+}
+rreport 10 0 0 > "$T/rr-good.json"; out="$(cr "$T/rr-good.json" 10 10 --repeat=10)"; rc=$?
+verdict "check-report repeat: ten of ten passed at their first attempt" 0 "check-report: OK" "$out" "$rc"
+verdict "check-report repeat: ... and it says so in the one line the dispatch looks for" 0 "E2E-REPEAT: 10 of 10 executions passed (retries 0)" "$out" "$rc"
+rreport 9 1 0 > "$T/rr-fail.json"; out="$(cr "$T/rr-fail.json" 10 10 --repeat=10)"; rc=$?
+verdict "check-report repeat: nine of ten passed (one failed) is red" 1 "E2E-REPEAT: 9 of 10 executions passed (retries 0)" "$out" "$rc"
+verdict "check-report repeat: ... for the failed test, and for the count of passes" 1 "9 of 10 executions passed at the first attempt" "$out" "$rc"
+rreport 9 0 1 > "$T/rr-flaky.json"; out="$(cr "$T/rr-flaky.json" 10 10 --repeat=10)"; rc=$?
+verdict "check-report repeat: ten passed but one of them only on a retry is red, and the line counts the retry" 1 "E2E-REPEAT: 9 of 10 executions passed (retries 1)" "$out" "$rc"
+verdict "check-report repeat: ... a retry attempt is named as a failure of the mode" 1 "retry attempt(s) are in the report: a retry is a failure in the repeat mode" "$out" "$rc"
+verdict "check-report repeat: ... and Playwright's own word for it is still reported" 1 "passed only on a retry (flaky)" "$out" "$rc"
+rreport 9 0 0 1 > "$T/rr-hidden.json"; out="$(cr "$T/rr-hidden.json" 10 10 --repeat=10)"; rc=$?
+verdict "check-report repeat: a test that says expected but holds a SECOND attempt is red on the attempts alone (the check does not trust the status)" 1 "E2E-REPEAT: 9 of 10 executions passed (retries 1)" "$out" "$rc"
+verdict "check-report repeat: ... the control above: the same ten tests with no second attempt are green" 0 "check-report: OK" "$(cr "$T/rr-good.json" 10 10 --repeat=10)" 0
+rreport 9 0 0 > "$T/rr-few.json"; out="$(cr "$T/rr-few.json" 10 10 --repeat=10)"; rc=$?
+verdict "check-report repeat: only nine executions ran (n minus one) is red" 1 "E2E-REPEAT: 9 of 10 executions passed (retries 0)" "$out" "$rc"
+verdict "check-report repeat: ... the floor of the repeat is n" 1 "only 9 test(s) ran, the floor is 10" "$out" "$rc"
+out="$(NORESULTS=1 rreport 10 0 0 > "$T/rr-nores.json"; cr "$T/rr-nores.json" 10 10 --repeat=10)"; rc=$?
+verdict "check-report repeat: a report that carries no per-attempt results cannot show there was no retry, so it is red" 1 "carry no per-attempt results" "$out" "$rc"
+rreport 12 0 0 > "$T/rr-many.json"; out="$(cr "$T/rr-many.json" 10 10 --repeat=10)"; rc=$?
+verdict "check-report repeat: twelve executions when ten were asked for is red (the list promised ten)" 1 "10 test(s) were listed and 12 ran" "$out" "$rc"
+out="$(cr "$T/r-missing.json" 10 10 --repeat=10)"; rc=$?
+verdict "check-report repeat: a missing report is red and the line says it does not know the retries" 1 "E2E-REPEAT: 0 of 10 executions passed (retries unknown)" "$out" "$rc"
+out="$(cr "$T/rr-good.json" 10 10 --repeat=0)"; rc=$?
+verdict "check-report repeat: zero executions is a usage error" 2 "usage: check-report.mjs" "$out" "$rc"
+out="$(cr "$T/rr-good.json" 10 10 --repeat=ten)"; rc=$?
+verdict "check-report repeat: a number that is not a number is a usage error" 2 "usage: check-report.mjs" "$out" "$rc"
+out="$(cr "$T/rr-good.json" 9 10 --repeat=10)"; rc=$?
+verdict "check-report repeat: a minimum that is not n is a usage error (the floor of the repeat is n)" 2 "the repeat mode needs the listed count and a minimum equal to the number of executions" "$out" "$rc"
+out="$(cr "$T/rr-good.json" 10 --repeat=10)"; rc=$?
+verdict "check-report repeat: no listed count is a usage error" 2 "the repeat mode needs the listed count" "$out" "$rc"
+out="$(cr "$T/r-good.json" 10 10)"; rc=$?
+verdict "check-report repeat: CONTROL: a report with no per-attempt results is still green WITHOUT the flag (the normal mode is unchanged)" 0 "check-report: OK" "$out" "$rc" "E2E-REPEAT"
+
 # ── fixtures.mjs ──
 FX="$HERE/fixtures.mjs"
 UUID_A="11111111-1111-4111-8111-111111111111"; UUID_B="22222222-2222-4222-8222-222222222222"; UUID_S="33333333-3333-4333-8333-333333333333"
 UUID_ADA="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"; UUID_ADB="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"; UUID_ADN="cccccccc-cccc-4ccc-8ccc-cccccccccccc"; UUID_ADD="dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+UUID_ADC1="eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"; UUID_ADC2="ffffffff-ffff-4fff-8fff-ffffffffffff"; UUID_ADL="99999999-9999-4999-8999-999999999999"; UUID_ADT="88888888-8888-4888-8888-888888888888"
+CODE_A="a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"; CODE_B="b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"; CODE_C1="c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"; CODE_C2="d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"; CODE_L="e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5"
 BGC="bgcanary-$(rnd 16)"   # the break-glass canary of the fixtures set: built here, never stored
 LINK="https://auth.harness.test/auth/v1/verify?token=a1b2c3&type=invite&redirect_to=https%3A%2F%2Fapp.harness.test"
 fx_env() { # prints the variables of a good fixture set, one per line, for a subshell to export
@@ -240,7 +283,47 @@ E2E_PW_s=ssssssssssssssssssssssss
 E2E_LINK_s=$LINK
 E2E_FUNDED_s=0
 E2E_M2ACCOUNT_s=
-E2E_ADMINS=a b nomfa disabled
+E2E_ADMINS=a b nomfa disabled c1 c2 late att
+E2E_ADMIN_CODESTATE_a=live
+E2E_ADMIN_CODE_a=$CODE_A
+E2E_ADMIN_CODESTATE_b=live
+E2E_ADMIN_CODE_b=$CODE_B
+E2E_ADMIN_CODESTATE_nomfa=none
+E2E_ADMIN_CODE_nomfa=
+E2E_ADMIN_CODESTATE_disabled=none
+E2E_ADMIN_CODE_disabled=
+E2E_ADMIN_ID_c1=$UUID_ADC1
+E2E_ADMIN_EMAIL_c1=e2e-admin-c1@example.test
+E2E_ADMIN_PW_c1=1eeeeeeeeeeeeeeeeeeeeeee
+E2E_ADMIN_NAME_c1=E2E Admin C1
+E2E_ADMIN_STATE_c1=active
+E2E_ADMIN_MFA_c1=enrol
+E2E_ADMIN_CODESTATE_c1=live
+E2E_ADMIN_CODE_c1=$CODE_C1
+E2E_ADMIN_ID_c2=$UUID_ADC2
+E2E_ADMIN_EMAIL_c2=e2e-admin-c2@example.test
+E2E_ADMIN_PW_c2=1ffffffffffffffffffffff
+E2E_ADMIN_NAME_c2=E2E Admin C2
+E2E_ADMIN_STATE_c2=active
+E2E_ADMIN_MFA_c2=enrol
+E2E_ADMIN_CODESTATE_c2=live
+E2E_ADMIN_CODE_c2=$CODE_C2
+E2E_ADMIN_ID_late=$UUID_ADL
+E2E_ADMIN_EMAIL_late=e2e-admin-late@example.test
+E2E_ADMIN_PW_late=1999999999999999999999
+E2E_ADMIN_NAME_late=E2E Admin Late
+E2E_ADMIN_STATE_late=active
+E2E_ADMIN_MFA_late=never
+E2E_ADMIN_CODESTATE_late=expired
+E2E_ADMIN_CODE_late=$CODE_L
+E2E_ADMIN_ID_att=$UUID_ADT
+E2E_ADMIN_EMAIL_att=e2e-admin-att@example.test
+E2E_ADMIN_PW_att=1888888888888888888888
+E2E_ADMIN_NAME_att=E2E Admin Attacker
+E2E_ADMIN_STATE_att=active
+E2E_ADMIN_MFA_att=never
+E2E_ADMIN_CODESTATE_att=none
+E2E_ADMIN_CODE_att=
 E2E_ADMIN_ID_a=$UUID_ADA
 E2E_ADMIN_EMAIL_a=e2e-admin-a@example.test
 E2E_ADMIN_PW_a=1aaaaaaaaaaaaaaaaaaaaaaa
@@ -273,7 +356,7 @@ fx_run() { # <sed expression applied to the variable lines, or empty> -> output 
 }
 out="$(fx_run)"; rc=$?
 verdict "fixtures.mjs: a good set writes the document" 0 '"version": 1' "$out" "$rc"
-verdict "fixtures.mjs: ... valid JSON with the three users, the four administrators, the urls, the break-glass canary and no stray member" 0 "shape-ok" "$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const u=Object.keys(j.users).join(",");console.log(Object.keys(j).join(",")==="version,urls,users,admins,breakglassCanary"&&/^bgcanary-[0-9a-f]{32}$/.test(j.breakglassCanary)&&Object.keys(j.admins).join(",")==="a,b,nomfa,disabled"&&j.admins.a.active===true&&j.admins.a.mfa==="enrol"&&j.admins.nomfa.mfa==="never"&&j.admins.disabled.active===false&&j.admins.a.display_name==="E2E Admin A"&&j.admins.a.password.length>=16&&u==="a,b,s"&&j.users.a.funded===true&&j.users.s.funded===false&&j.users.s.m2_account_id===null&&j.users.a.m2_account_id==="acct-a"&&j.urls.sink_smtp_port===1025?"shape-ok":s)})')" 0
+verdict "fixtures.mjs: ... valid JSON with the three users, the eight administrators (each with its code state and its code), the urls, the break-glass canary and no stray member" 0 "shape-ok" "$(printf '%s' "$out" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);const u=Object.keys(j.users).join(",");console.log(Object.keys(j).join(",")==="version,urls,users,admins,breakglassCanary"&&/^bgcanary-[0-9a-f]{32}$/.test(j.breakglassCanary)&&Object.keys(j.admins).join(",")==="a,b,nomfa,disabled,c1,c2,late,att"&&j.admins.a.active===true&&j.admins.a.mfa==="enrol"&&j.admins.nomfa.mfa==="never"&&j.admins.disabled.active===false&&j.admins.a.display_name==="E2E Admin A"&&j.admins.a.code==="live"&&/^[0-9a-f]{32}$/.test(j.admins.a.enrolment_code)&&j.admins.late.code==="expired"&&j.admins.att.code==="none"&&j.admins.att.enrolment_code===""&&j.admins.disabled.code==="none"&&j.admins.a.password.length>=16&&u==="a,b,s"&&j.users.a.funded===true&&j.users.s.funded===false&&j.users.s.m2_account_id===null&&j.users.a.m2_account_id==="acct-a"&&j.urls.sink_smtp_port===1025?"shape-ok":s)})')" 0
 out="$(fx_run 's/^E2E_ID_a=.*/E2E_ID_a=not-a-uuid/')"; rc=$?
 verdict "fixtures.mjs: an id that is not a uuid" 1 "E2E_ID_a: must be a lower-case uuid" "$out" "$rc"
 out="$(fx_run '/^E2E_PW_b=/d')"; rc=$?
@@ -328,9 +411,9 @@ out="$(fx_run 's/^E2E_ADMIN_MFA_a=.*/E2E_ADMIN_MFA_a=maybe/')"; rc=$?
 verdict "fixtures.mjs: a second-step setting that is neither enrol nor never" 1 "E2E_ADMIN_MFA_a: must be enrol or never" "$out" "$rc"
 out="$(fx_run 's/^E2E_ADMIN_STATE_disabled=.*/E2E_ADMIN_STATE_disabled=active/')"; rc=$?
 verdict "fixtures.mjs: no disabled administrator (nobody to prove a disabled admin is refused)" 1 "the fixtures need a disabled administrator" "$out" "$rc"
-out="$(fx_run 's/^E2E_ADMIN_MFA_nomfa=.*/E2E_ADMIN_MFA_nomfa=enrol/')"; rc=$?
+out="$(fx_run 's/^E2E_ADMIN_MFA_\(nomfa\|late\|att\)=.*/E2E_ADMIN_MFA_\1=enrol/')"; rc=$?
 verdict "fixtures.mjs: no administrator who never enrols (nobody to prove an aal1 session is refused)" 1 "the fixtures need an active administrator who never enrols a second step" "$out" "$rc"
-out="$(fx_run 's/^E2E_ADMIN_MFA_b=.*/E2E_ADMIN_MFA_b=never/')"; rc=$?
+out="$(fx_run 's/^E2E_ADMIN_MFA_\(b\|c1\|c2\)=.*/E2E_ADMIN_MFA_\1=never/')"; rc=$?
 verdict "fixtures.mjs: only one administrator who may enrol (the audit log needs a second name)" 1 "at least two active administrators who may enrol a second step" "$out" "$rc"
 out="$(fx_run 's/^E2E_ADMINS=.*/E2E_ADMINS=/')"; rc=$?
 verdict "fixtures.mjs: no administrator at all" 1 "E2E_ADMINS: names no administrator" "$out" "$rc"
@@ -338,6 +421,33 @@ out="$(fx_run 's/^E2E_ADMINS=.*/E2E_ADMINS=a B nomfa disabled/')"; rc=$?
 verdict "fixtures.mjs: an administrator tag that is not lower case" 1 "the tag 'B' must be lower case letters and digits" "$out" "$rc"
 out="$(fx_run 's/^E2E_ADMINS=.*/E2E_ADMINS=a b b nomfa disabled/')"; rc=$?
 verdict "fixtures.mjs: an administrator tag named twice" 1 "the tag 'b' is named twice" "$out" "$rc"
+# the enrolment codes (Phase 8, chunk A2)
+out="$(fx_run 's/^E2E_ADMIN_CODESTATE_a=.*/E2E_ADMIN_CODESTATE_a=maybe/')"; rc=$?
+verdict "fixtures.mjs: a code state that is not live, expired or none" 1 "E2E_ADMIN_CODESTATE_a: must be live, expired or none" "$out" "$rc"
+out="$(fx_run '/^E2E_ADMIN_CODESTATE_b=/d')"; rc=$?
+verdict "fixtures.mjs: a missing code state names the variable" 1 "E2E_ADMIN_CODESTATE_b: is not set" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_CODE_a=.*/E2E_ADMIN_CODE_a=short/')"; rc=$?
+verdict "fixtures.mjs: a code that is not 32 lower-case hexadecimal characters" 1 "E2E_ADMIN_CODE_a: must be 32 lower-case hexadecimal characters" "$out" "$rc"
+case "$out" in *short*) leaked=yes;; *) leaked=no;; esac
+verdict "fixtures.mjs: ... and a refusal never shows the value" 0 "no" "$leaked" 0
+out="$(fx_run "s/^E2E_ADMIN_CODE_a=.*/E2E_ADMIN_CODE_a=A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1/")"; rc=$?
+verdict "fixtures.mjs: a code in upper case is not the platform's canonical form" 1 "E2E_ADMIN_CODE_a: must be 32 lower-case hexadecimal characters" "$out" "$rc"
+out="$(fx_run "s/^E2E_ADMIN_CODE_nomfa=.*/E2E_ADMIN_CODE_nomfa=$CODE_A/")"; rc=$?
+verdict "fixtures.mjs: a code for an administrator who has none" 1 "E2E_ADMIN_CODE_nomfa: is set for an administrator who has no code" "$out" "$rc"
+out="$(fx_run "s/^E2E_ADMIN_CODE_b=.*/E2E_ADMIN_CODE_b=$CODE_A/")"; rc=$?
+verdict "fixtures.mjs: two administrators with one code (a code is for one administrator)" 1 "E2E_ADMIN_CODE_b: equals another administrator's code" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_CODESTATE_disabled=.*/E2E_ADMIN_CODESTATE_disabled=live/; s/^E2E_ADMIN_CODE_disabled=.*/E2E_ADMIN_CODE_disabled=0123456789abcdef0123456789abcdef/')"; rc=$?
+verdict "fixtures.mjs: a disabled administrator with a code (the table refuses it)" 1 "E2E_ADMIN_CODESTATE_disabled: a disabled administrator cannot have a code" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_CODESTATE_b=.*/E2E_ADMIN_CODESTATE_b=expired/')"; rc=$?
+verdict "fixtures.mjs: an administrator who may enrol with a code that is not live" 1 "E2E_ADMIN_CODESTATE_b: an administrator who may enrol needs a live code" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_CODESTATE_\(c1\|c2\)=.*/E2E_ADMIN_CODESTATE_\1=none/; s/^E2E_ADMIN_CODE_\(c1\|c2\)=.*/E2E_ADMIN_CODE_\1=/; s/^E2E_ADMIN_MFA_\(c1\|c2\)=.*/E2E_ADMIN_MFA_\1=never/')"; rc=$?
+verdict "fixtures.mjs: fewer than four administrators with a live code (two for the helpers, two for the proofs)" 1 "at least four active administrators with a live enrolment code" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_CODESTATE_late=.*/E2E_ADMIN_CODESTATE_late=none/; s/^E2E_ADMIN_CODE_late=.*/E2E_ADMIN_CODE_late=/')"; rc=$?
+verdict "fixtures.mjs: no administrator whose code has expired" 1 "the fixtures need an active administrator whose enrolment code has expired" "$out" "$rc"
+out="$(fx_run 's/^E2E_ADMIN_CODESTATE_att=.*/E2E_ADMIN_CODESTATE_att=live/; s/^E2E_ADMIN_CODE_att=.*/E2E_ADMIN_CODE_att=0123456789abcdef0123456789abcdef/; s/^E2E_ADMIN_MFA_att=.*/E2E_ADMIN_MFA_att=enrol/')"; rc=$?
+verdict "fixtures.mjs: fewer than two active administrators with a password and no code" 1 "at least two active administrators with a password and no enrolment code" "$out" "$rc"
+out="$(fx_run "s/^E2E_ADMIN_PW_nomfa=.*/E2E_ADMIN_PW_nomfa=$CODE_A/")"; rc=$?
+verdict "fixtures.mjs: a code that is also a login's password" 1 "E2E_ADMIN_CODE_a: equals a login's password" "$out" "$rc"
 # the break-glass canary (Phase 7, chunk C13, specs part 4)
 verdict "fixtures.mjs: the canary is written under the member breakglassCanary, exactly as it was given" 0 "canary-kept" "$([ "$(fx_run | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).breakglassCanary))')" = "$BGC" ] && echo canary-kept || echo wrong)" 0
 out="$(fx_run '/^E2E_BREAKGLASS_CANARY=/d')"; rc=$?
@@ -354,8 +464,12 @@ out="$(fx_run "s/^E2E_ADMIN_PW_b=.*/E2E_ADMIN_PW_b=$BGC/")"; rc=$?
 verdict "fixtures.mjs: ... an administrator's password as well" 1 "E2E_BREAKGLASS_CANARY: equals a login's password" "$out" "$rc"
 
 # ── the stand-ins of the secrets of a run, and of the services ──
-SECRETVARS="GT_JWT_SECRET GT_DB_PASS E2E_UNSUB E2E_SERVICE M2_TOKEN M3_TOKEN M3_ADMIN_KEY M2_ADMIN_KEY M2_WORKER_TOKEN M3_WORKER_TOKEN M3_WORKER2_TOKEN M3_WORKER3_TOKEN SINK_PASS JOBS_M1K JOBS_VENDOR PG_PASS PL_PASS E2E_BG_CANARY"
-USERVARS="E2E_PW_a E2E_PW_b E2E_PW_c E2E_PW_s E2E_LINK_a E2E_LINK_b E2E_LINK_c E2E_LINK_s E2E_ADMIN_PW_a E2E_ADMIN_PW_b E2E_ADMIN_PW_nomfa E2E_ADMIN_PW_disabled"
+SECRETVARS="GT_JWT_SECRET GT_DB_PASS E2E_UNSUB E2E_SERVICE M2_TOKEN M3_TOKEN M3_ADMIN_KEY M2_ADMIN_KEY M2_WORKER_TOKEN M3_WORKER_TOKEN M3_WORKER2_TOKEN M3_WORKER3_TOKEN SINK_PASS JOBS_M1K JOBS_M1OP JOBS_VENDOR PG_PASS PL_PASS E2E_BG_CANARY"
+USERPWVARS="E2E_PW_a E2E_PW_b E2E_PW_c E2E_PW_s E2E_PW_n E2E_LINK_a E2E_LINK_b E2E_LINK_c E2E_LINK_s E2E_LINK_n"
+ADMINPWVARS="E2E_ADMIN_PW_a E2E_ADMIN_PW_b E2E_ADMIN_PW_nomfa E2E_ADMIN_PW_disabled E2E_ADMIN_PW_c1 E2E_ADMIN_PW_c2 E2E_ADMIN_PW_late E2E_ADMIN_PW_att"
+CODEVARS="E2E_ADMIN_CODE_a E2E_ADMIN_CODE_b E2E_ADMIN_CODE_c1 E2E_ADMIN_CODE_c2 E2E_ADMIN_CODE_late"
+ADMINVARS="$ADMINPWVARS $CODEVARS"
+USERVARS="$USERPWVARS $ADMINVARS"
 setsecrets() { local v; for v in $SECRETVARS; do printf -v "$v" '%s' "$(rnd 20)"; done; for v in $USERVARS; do printf -v "$v" '%s' "$(rnd 16)"; done; }
 
 # ── e2e_scan_log: one case per secret ──
@@ -384,10 +498,12 @@ out="$(scan_run 'a header eyJhbGci on its own, and a.b.c, and eyJ.x.y')"; rc=$?
 verdict "e2e_scan_log: strings that only start like a token are not a token (the pattern is not absurdly broad)" 0 "" "$out" "$rc"
 out="$(scan_run 'fine' all)"; rc=$?
 verdict "e2e_scan_log: with no secret known the scan refuses to run (it would look for nothing)" 1 "of this run are known to the scan of the log of x: it would look for almost nothing" "$out" "$rc"
-out="$(scan_run 'fine' "$SECRETVARS E2E_ADMIN_PW_a E2E_ADMIN_PW_b E2E_ADMIN_PW_nomfa E2E_ADMIN_PW_disabled")"; rc=$?
+out="$(scan_run 'fine' "$SECRETVARS $ADMINVARS E2E_PW_n E2E_LINK_n")"; rc=$?
 verdict "e2e_scan_log: with only the four users' passwords and their four invite links known it still refuses (eight is under the floor of ten)" 1 "are known to the scan" "$out" "$rc"
 out="$(scan_run 'fine' "$SECRETVARS")"; rc=$?
-verdict "e2e_scan_log: the administrators' four passwords count among the secrets it looks for (twelve user-side secrets are over the floor, so the scan runs: the control of the case above)" 0 "" "$out" "$rc" "are known to the scan"
+verdict "e2e_scan_log: the administrators' passwords and enrolment codes count among the secrets it looks for (the user-side secrets are over the floor, so the scan runs: the control of the case above)" 0 "" "$out" "$rc" "are known to the scan"
+out="$(scan_run 'fine' "$SECRETVARS $USERPWVARS $CODEVARS")"; rc=$?
+verdict "e2e_scan_log: with only the administrators' eight passwords known (no user, no code) it refuses too: eight is under the floor of ten" 1 "are known to the scan" "$out" "$rc"
 
 # the values themselves never appear in the output of a red scan (checked for a real value, not a marker)
 leak_val() { ( set -u; W="$T/sl2"; rm -rf "$W"; mkdir -p "$W"; WORK="$W"; export WORK; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets; printf '%s' "$GT_JWT_SECRET" > "$W/secret.txt"; printf 'x %s y\n' "$GT_JWT_SECRET" > "$W/log.txt"; e2e_scan_log "$W/log.txt" "the log of x" ) 2>&1; }
@@ -580,6 +696,8 @@ psql_su() {
     *"select converged_version"*) echo "${SC_M3:-t}";;
     *"WITH i AS"*) echo "${SC_LEDGER:-1}";;
     *"WITH u AS"*) echo "${SC_DIAL:-1}";;
+    *"INSERT INTO platform.admin_enrolment_codes"*) [ "${SC_ADMIN_SQL_FAIL:-}" = code ] && return 1;;
+    *"FROM platform.admin_enrolment_codes"*) echo "${SC_CODE_ROWS:-1}";;
     *"INSERT INTO platform.admins"*) [ "${SC_ADMIN_SQL_FAIL:-}" = insert ] && return 1;;
     *"UPDATE platform.admins SET disabled_at"*) [ "${SC_ADMIN_SQL_FAIL:-}" = disable ] && return 1;;
     *"FROM platform.admins a JOIN public.users u"*) echo "${SC_ADMIN_ROWS:-1}";;
@@ -589,8 +707,8 @@ psql_su() {
   return 0
 }
 POOL_DEFAULT='{"id":"55555555-5555-4555-8555-555555555555"}'; ACCT_DEFAULT='{"id":"acct-1"}'
-admin_uuid_of() { case "$1" in *e2e-admin-a@*) echo aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa;; *e2e-admin-b@*) echo bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb;; *e2e-admin-nomfa@*) echo cccccccc-cccc-4ccc-8ccc-cccccccccccc;; *e2e-admin-disabled@*) echo dddddddd-dddd-4ddd-8ddd-dddddddddddd;; esac; }
-uuid_of() { case "$1" in *e2e-a@*) echo 11111111-1111-4111-8111-111111111111;; *e2e-b@*) echo 22222222-2222-4222-8222-222222222222;; *e2e-c@*) echo 33333333-3333-4333-8333-333333333333;; *e2e-s@*) echo 44444444-4444-4444-8444-444444444444;; esac; }
+admin_uuid_of() { case "$1" in *e2e-admin-a@*) echo aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa;; *e2e-admin-b@*) echo bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb;; *e2e-admin-nomfa@*) echo cccccccc-cccc-4ccc-8ccc-cccccccccccc;; *e2e-admin-disabled@*) echo dddddddd-dddd-4ddd-8ddd-dddddddddddd;; *e2e-admin-c1@*) echo eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee;; *e2e-admin-c2@*) echo ffffffff-ffff-4fff-8fff-ffffffffffff;; *e2e-admin-late@*) echo 99999999-9999-4999-8999-999999999999;; *e2e-admin-att@*) echo 88888888-8888-4888-8888-888888888888;; esac; }
+uuid_of() { case "$1" in *e2e-a@*) echo 11111111-1111-4111-8111-111111111111;; *e2e-b@*) echo 22222222-2222-4222-8222-222222222222;; *e2e-c@*) echo 33333333-3333-4333-8333-333333333333;; *e2e-s@*) echo 44444444-4444-4444-8444-444444444444;; *e2e-n@*) echo 77777777-7777-4777-8777-777777777777;; esac; }
 DC() {
   printf '%s\n' "$*" >> "$WORK/dc.log"
   case "$*" in
@@ -787,7 +905,7 @@ verdict "e2e_describe_body: a truncated JSON document (what a cut body looks lik
 # ── e2e_admin, e2e_admins (Phase 7): the administrators ──
 ADMIN_ID_A="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"; ADMIN_ID_D="dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 out="$(us_run e2e_admin a)"; rc=$?
-verdict "e2e_admin: an active administrator" 0 "administrator a: a GoTrue login with a password, a platform user, a platform.admins row (E2E Admin A, active), no second step (enrol)" "$out" "$rc"
+verdict "e2e_admin: an active administrator" 0 "administrator a: a GoTrue login with a password, a platform user, a platform.admins row (E2E Admin A, active), no second step (enrol), enrolment code: live" "$out" "$rc"
 verdict "e2e_admin: ... GoTrue's admin route makes the login with the address, a minted password and a confirmed address (no invite, no mail)" 0 "created" "$(grep -q 'exec -T gotrue wget .*--post-data {"email":"e2e-admin-a@example.test","password":"[0-9a-f]\{32\}","email_confirm":true} http://127.0.0.1:9999/admin/users$' "$T/us/dc.log" && echo created || echo missing)" 0
 verdict "e2e_admin: ... the platform user has GoTrue's id as id and as auth_user_id, in public.users" 0 "row" "$(grep -q "INSERT INTO public.users (id, auth_user_id, email) VALUES ('$ADMIN_ID_A', '$ADMIN_ID_A', 'e2e-admin-a@example.test')" "$T/us/sql.log" && echo row || echo missing)" 0
 verdict "e2e_admin: ... the platform.admins row has the same id and a display name" 0 "admin-row" "$(grep -q "INSERT INTO platform.admins (id, display_name) VALUES ('$ADMIN_ID_A', 'E2E Admin A')" "$T/us/sql.log" && echo admin-row || echo missing)" 0
@@ -818,10 +936,38 @@ out="$(SC_ADMIN_ROWS=0 us_run e2e_admin a)"; rc=$?
 verdict "e2e_admin: a read-back that finds no such row" 1 "the administrator a was not stored as made (read back 0 row(s), want 1" "$out" "$rc"
 out="$( W="$T/us"; rm -rf "$W"; mkdir -p "$W"; ( set -u; WORK="$W"; export WORK; . "$T/user-env.sh"; . "$HERE/stage.sh"; setsecrets; E2E_SERVICE=x; E2E_ADMIN_PW_a=""; e2e_admin a ) 2>&1 )"; rc=$?
 verdict "e2e_admin: no password minted (e2e_mint did not run)" 1 "the administrator a has no password: e2e_mint did not run" "$out" "$rc"
+# THE ENROLMENT CODE ROW (Phase 8, chunk A2): made after the administrator, only for the ones who have a code, only its hash, never the code
+ac_run() { # <tag>: e2e_admin <tag>, then the code the stage minted for it (to compare the hash with)
+  W="$T/us"; rm -rf "$W"; mkdir -p "$W"
+  ( set -u; WORK="$W"; export WORK; . "$T/user-env.sh"; . "$HERE/stage.sh"; setsecrets; E2E_SERVICE="$(rnd 30)"; e2e_enforces_modes() { return 1; }
+    e2e_admin "$1"; echo "RC: $?"; n="E2E_ADMIN_CODE_$1"; echo "CODE=${!n:-}" ) 2>&1
+}
+out="$(ac_run a)"; rc=$?; ACODE="$(printf '%s\n' "$out" | sed -n 's/^CODE=//p')"; AHASH="$(printf '%s' "$ACODE" | sha256sum | cut -d' ' -f1)"
+verdict "e2e_admin: an administrator with a live code says so" 0 "no second step (enrol), enrolment code: live" "$out" "$rc"
+verdict "e2e_admin: ... CONTROL: the code the stage minted for it is 32 hexadecimal characters (so the hash below is of something)" 0 "minted" "$([ "${#ACODE}" = 32 ] && printf '%s' "$ACODE" | grep -qE '^[0-9a-f]{32}$' && echo minted || echo "${#ACODE}")" 0
+verdict "e2e_admin: ... its row holds the SHA-256 of the canonical code (computed by the stage, by sha256sum), for this administrator, valid from now for eight hours" 0 "live-row" "$(grep -qF "INSERT INTO platform.admin_enrolment_codes (admin_id, code_hash, created_at, expires_at) VALUES ('$ADMIN_ID_A', '$AHASH', now(), now() + interval '8 hours')" "$T/us/sql.log" && echo live-row || echo missing)" 0
+verdict "e2e_admin: ... the row is made AFTER the administrator's row (the table refuses a code for nobody)" 0 "ordered" "$(i="$(grep -n 'INSERT INTO platform.admins' "$T/us/sql.log" | head -1 | cut -d: -f1)"; c="$(grep -n 'INSERT INTO platform.admin_enrolment_codes' "$T/us/sql.log" | head -1 | cut -d: -f1)"; [ -n "$i" ] && [ -n "$c" ] && [ "$i" -lt "$c" ] && echo ordered || echo "admin $i code $c")" 0
+verdict "e2e_admin: ... it is read back as unused, not superseded, and live (the database's own clock)" 0 "readback" "$(grep -qF "AND code_hash = '$AHASH' AND used_at IS NULL AND superseded_at IS NULL AND (expires_at > now()) = true" "$T/us/sql.log" && echo readback || echo missing)" 0
+verdict "e2e_admin: ... the code itself is on no command line, in no SQL and in none of the output (only its hash reaches the database)" 0 "nowhere" "$([ -n "$ACODE" ] && ! grep -qF "$ACODE" "$T/us/dc.log" && ! grep -qF "$ACODE" "$T/us/sql.log" && ! printf '%s' "$out" | grep -v '^CODE=' | grep -qF "$ACODE" && echo nowhere || echo present)" 0
+out="$(ac_run late)"; rc=$?; LCODE="$(printf '%s\n' "$out" | sed -n 's/^CODE=//p')"; LHASH="$(printf '%s' "$LCODE" | sha256sum | cut -d' ' -f1)"
+verdict "e2e_admin: an administrator whose code has already expired" 0 "no second step (never), enrolment code: expired" "$out" "$rc"
+verdict "e2e_admin: ... its row is made in the past: written two hours ago, ended an hour ago (the table refuses a later change of the end), and is read back as not live" 0 "expired-row" "$(grep -qF "VALUES ('99999999-9999-4999-8999-999999999999', '$LHASH', now() - interval '2 hours', now() - interval '1 hour')" "$T/us/sql.log" && grep -qF "AND (expires_at > now()) = false" "$T/us/sql.log" && echo expired-row || echo missing)" 0
+for t in nomfa disabled att; do
+  out="$(ac_run $t)"; rc=$?
+  verdict "e2e_admin: the administrator $t has no code and no code row is made" 0 "enrolment code: none" "$out" "$rc"
+  verdict "e2e_admin: ... $t: nothing is written to platform.admin_enrolment_codes" 0 "none" "$(! grep -q 'admin_enrolment_codes' "$T/us/sql.log" && echo none || echo written)" 0
+done
+out="$(SC_ADMIN_SQL_FAIL=code us_run e2e_admin a)"; rc=$?
+verdict "e2e_admin: a code row that cannot be made" 1 "could not make the enrolment code of the administrator a" "$out" "$rc"
+out="$(SC_CODE_ROWS=0 us_run e2e_admin a)"; rc=$?
+verdict "e2e_admin: a code row that is not read back as made" 1 "the enrolment code of the administrator a was not stored as made (read back 0 row(s), want 1" "$out" "$rc"
+out="$( W="$T/us"; rm -rf "$W"; mkdir -p "$W"; ( set -u; WORK="$W"; export WORK; . "$T/user-env.sh"; . "$HERE/stage.sh"; setsecrets; E2E_SERVICE=x; E2E_ADMIN_CODE_a=""; e2e_admin a ) 2>&1 )"; rc=$?
+verdict "e2e_admin: no code minted (e2e_mint did not run)" 1 "the administrator a has no enrolment code: e2e_mint did not run" "$out" "$rc"
 out="$(us_run e2e_admins)"; rc=$?
-verdict "e2e_admins: the four administrators" 0 "4 administrators made (a b nomfa disabled); none has a TOTP factor" "$out" "$rc"
-verdict "e2e_admins: ... four platform.admins rows, ONE disabling" 0 "four-one" "$([ "$(grep -c 'INSERT INTO platform.admins' "$T/us/sql.log")" = 4 ] && [ "$(grep -c 'UPDATE platform.admins' "$T/us/sql.log")" = 1 ] && echo four-one || echo wrong)" 0
-verdict "e2e_admins: ... four distinct addresses of the shape e2e-admin-<tag>@example.test, none a user's" 0 "addresses" "$([ "$(grep -o "INSERT INTO public.users (id, auth_user_id, email) VALUES ('[0-9a-f-]*', '[0-9a-f-]*', 'e2e-admin-[a-z]*@example.test')" "$T/us/sql.log" | sort -u | wc -l | tr -d ' ')" = 4 ] && echo addresses || echo wrong)" 0
+verdict "e2e_admins: the eight administrators" 0 "8 administrators made (a b nomfa disabled c1 c2 late att); none has a TOTP factor" "$out" "$rc"
+verdict "e2e_admins: ... eight platform.admins rows, ONE disabling" 0 "eight-one" "$([ "$(grep -c 'INSERT INTO platform.admins' "$T/us/sql.log")" = 8 ] && [ "$(grep -c 'UPDATE platform.admins' "$T/us/sql.log")" = 1 ] && echo eight-one || echo wrong)" 0
+verdict "e2e_admins: ... five code rows: a, b, c1 and c2 live, late expired, and none for the other three" 0 "five-rows" "$([ "$(grep -c 'INSERT INTO platform.admin_enrolment_codes' "$T/us/sql.log")" = 5 ] && [ "$(grep -c "now() + interval '8 hours'" "$T/us/sql.log")" = 4 ] && [ "$(grep -c "now() - interval '1 hour'" "$T/us/sql.log")" = 1 ] && echo five-rows || echo wrong)" 0
+verdict "e2e_admins: ... eight distinct addresses of the shape e2e-admin-<tag>@example.test, none a user's" 0 "addresses" "$([ "$(grep -o "INSERT INTO public.users (id, auth_user_id, email) VALUES ('[0-9a-f-]*', '[0-9a-f-]*', 'e2e-admin-[a-z0-9]*@example.test')" "$T/us/sql.log" | sort -u | wc -l | tr -d ' ')" = 8 ] && echo addresses || echo wrong)" 0
 
 # ── e2e_mailpit_read: the two readers of Mailpit's answers, run for real ──
 rd() { ( set -u; . "$HERE/stage.sh"; e2e_mailpit_read "$@" ); }
@@ -893,19 +1039,26 @@ verdict "e2e_m1_nodes: the function returns one of the two" 1 "platform.m1_nodes
 # ── what the stage reads every log and artifact for ──
 out="$( ( set -u; WORK="$T"; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets; e2e_infra_secrets | grep -cxF -e "$M2_ADMIN_KEY" -e "$E2E_SERVICE" ) 2>&1 )"; rc=$?
 verdict "e2e_infra_secrets: module 2's operator key and the service-role key (both are in the platform's container now) are among the secrets every log and artifact is read for" 0 "2" "$out" "$rc"
-out="$( ( set -u; WORK="$T"; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets; e2e_user_secrets | grep -cxF -e "$E2E_ADMIN_PW_a" -e "$E2E_ADMIN_PW_b" -e "$E2E_ADMIN_PW_nomfa" -e "$E2E_ADMIN_PW_disabled" ) 2>&1 )"; rc=$?
-verdict "e2e_user_secrets: the four administrators' passwords are among the user-side secrets the logs are read for" 0 "4" "$out" "$rc"
+out="$( ( set -u; WORK="$T"; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets; e2e_infra_secrets | grep -cxF -e "$JOBS_M1OP" ) 2>&1 )"; rc=$?
+verdict "e2e_infra_secrets: module 1's operator key (the platform's container holds it) is among the secrets every log and artifact is read for" 0 "1" "$out" "$rc"
+out="$( ( set -u; WORK="$T"; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets; e2e_user_secrets | grep -cxF -e "$E2E_ADMIN_PW_a" -e "$E2E_ADMIN_PW_b" -e "$E2E_ADMIN_PW_nomfa" -e "$E2E_ADMIN_PW_disabled" -e "$E2E_ADMIN_PW_c1" -e "$E2E_ADMIN_PW_c2" -e "$E2E_ADMIN_PW_late" -e "$E2E_ADMIN_PW_att" ) 2>&1 )"; rc=$?
+verdict "e2e_user_secrets: the eight administrators' passwords are among the user-side secrets the logs are read for" 0 "8" "$out" "$rc"
+out="$( ( set -u; WORK="$T"; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets; for t in a b c1 c2 late; do n="E2E_ADMIN_CODE_$t"; c="${!n}"; shown="$(printf '%s' "$c" | tr 'a-f' 'A-F' | sed 's/..../&-/g; s/-$//')"; e2e_user_secrets | grep -cxF -e "$c"; e2e_user_secrets | grep -cxF -e "$shown"; done | tr '\n' ' ' ) 2>&1 )"; rc=$?
+verdict "e2e_user_secrets: each of the five enrolment codes is read for in BOTH forms: the canonical one (32 lower-case hexadecimal characters) and the one the platform shows (upper case, eight groups of four set off by hyphens)" 0 "1 1 1 1 1 1 1 1 1 1 " "$out" "$rc"
+out="$( ( set -u; W="$T/sl3"; rm -rf "$W"; mkdir -p "$W"; WORK="$W"; export WORK; . "$T/scan-env.sh"; . "$HERE/stage.sh"; setsecrets; shown="$(printf '%s' "$E2E_ADMIN_CODE_c1" | tr 'a-f' 'A-F' | sed 's/..../&-/g; s/-$//')"; printf '%s' "$shown" > "$W/shown.txt"; printf 'enrolled with %s\n' "$shown" > "$W/log.txt"; e2e_scan_log "$W/log.txt" "the log of x" ) 2>&1 )"; rc=$?
+verdict "e2e_scan_log: an enrolment code in the form the platform shows (upper case, in groups) in a log is red, names the log and never shows it" 1 "a secret of this run appears in the log of x (the text is not shown: it is public)" "$out" "$rc" "$(cat "$T/sl3/shown.txt")"
+verdict "e2e_scan_log: ... CONTROL: the form that was searched for is a real code in groups (so the case above looked for something)" 0 "groups" "$(grep -qE '^[0-9A-F]{4}(-[0-9A-F]{4}){7}$' "$T/sl3/shown.txt" && echo groups || echo wrong)" 0
 
 # ── e2e_users: the users, the administrators and the fixtures file ──
 out="$(us_run e2e_users)"; rc=$?
-verdict "e2e_users: four users and four administrators, the entitlements delivered, the fixtures written" 0 "fixtures written: 4 users (a b c s) and 4 administrators (a b nomfa disabled), mode 600" "$out" "$rc"
+verdict "e2e_users: five users and eight administrators, the entitlements delivered, the fixtures written" 0 "fixtures written: 5 users (a b c s n) and 8 administrators (a b nomfa disabled c1 c2 late att), mode 600" "$out" "$rc"
 verdict "e2e_users: ... the administrators are made AFTER the users and the module 3 delivery (the acting admin of the grants stays the one stage 4b made), before the fixtures are written" 0 "ordered" "$(u="$(printf '%s\n' "$out" | grep -n 'user s: invited' | cut -d: -f1)"; m="$(printf '%s\n' "$out" | grep -n "module 3's entitlement is delivered" | cut -d: -f1)"; a="$(printf '%s\n' "$out" | grep -n 'administrator a: a GoTrue login' | cut -d: -f1)"; f="$(printf '%s\n' "$out" | grep -n 'fixtures written' | cut -d: -f1)"; [ -n "$u" ] && [ "$u" -lt "$m" ] && [ "$m" -lt "$a" ] && [ "$a" -lt "$f" ] && echo ordered || echo "user $u m3 $m admin $a fixtures $f")" 0
 verdict "e2e_users: ... module 3's entitlement is awaited for the three funded users" 0 "module 3's entitlement is delivered and observed active for every funded user" "$out" "$rc"
 verdict "e2e_users: ... the ledger holds three module 3 enables and none for the user without credits" 0 "three" "$([ "$(grep -c "'m3', 'm3_enable'" "$T/us/sql.log")" = 3 ] && ! grep -q "'m3_enable'.*44444444-4444-4444-8444-444444444444" "$T/us/sql.log" && echo three || echo wrong)" 0
 fxj="$T/us/e2e-fixtures/fixtures.json"
-verdict "e2e_users: ... the document has four users, three funded with a sending account, one without" 0 "doc-ok" "$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const u=j.users;console.log(Object.keys(u).join()==="a,b,c,s"&&u.a.funded&&u.b.funded&&u.c.funded&&!u.s.funded&&u.s.m2_account_id===null&&u.a.m2_account_id==="acct-1"&&j.urls.app==="https://app.harness.test"&&j.urls.auth==="https://auth.harness.test/auth/v1"&&j.urls.sink==="http://smtp-ctl:8025"&&j.urls.m3_sink_host==="10.smtp-ctl.example.test"?"doc-ok":"wrong")' "$fxj")" 0
-verdict "e2e_users: ... the document names the four administrators, each with its own id, display name, state and second-step rule, and a password no user has" 0 "admins-ok" "$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const a=j.admins,u=j.users;const ids=new Set([...Object.values(a),...Object.values(u)].map(x=>x.id));const pw=new Set([...Object.values(a),...Object.values(u)].map(x=>x.password));console.log(Object.keys(a).join()==="a,b,nomfa,disabled"&&a.a.id==="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"&&a.a.email==="e2e-admin-a@example.test"&&a.a.display_name==="E2E Admin A"&&a.a.active&&a.a.mfa==="enrol"&&a.b.active&&a.b.mfa==="enrol"&&a.nomfa.active&&a.nomfa.mfa==="never"&&!a.disabled.active&&a.disabled.display_name==="E2E Admin Disabled"&&ids.size===8&&pw.size===8?"admins-ok":"wrong")' "$fxj")" 0
-verdict "e2e_users: ... every user has its own id, its own password and the invite link GoTrue gave" 0 "distinct" "$(node -e 'const u=Object.values(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).users);const d=(k)=>new Set(u.map(x=>x[k])).size===4;console.log(d("id")&&d("password")&&d("email")&&u.every(x=>x.invite_link.startsWith("https://auth.harness.test/auth/v1/verify?"))?"distinct":"wrong")' "$fxj")" 0
+verdict "e2e_users: ... the document has five users, three funded with a sending account, two without (s, and n whom the administrator specs make an administrator)" 0 "doc-ok" "$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const u=j.users;console.log(Object.keys(u).join()==="a,b,c,s,n"&&u.a.funded&&u.b.funded&&u.c.funded&&!u.s.funded&&!u.n.funded&&u.n.m2_account_id===null&&u.s.m2_account_id===null&&u.a.m2_account_id==="acct-1"&&j.urls.app==="https://app.harness.test"&&j.urls.auth==="https://auth.harness.test/auth/v1"&&j.urls.sink==="http://smtp-ctl:8025"&&j.urls.m3_sink_host==="10.smtp-ctl.example.test"?"doc-ok":"wrong")' "$fxj")" 0
+verdict "e2e_users: ... the document names the eight administrators, each with its own id, display name, state, second-step rule and code, and a password no user has" 0 "admins-ok" "$(node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const a=j.admins,u=j.users;const ids=new Set([...Object.values(a),...Object.values(u)].map(x=>x.id));const pw=new Set([...Object.values(a),...Object.values(u)].map(x=>x.password));const codes=Object.values(a).map(x=>x.enrolment_code).filter(Boolean);console.log(codes.length===5&&new Set(codes).size===5&&a.a.code==="live"&&a.late.code==="expired"&&a.nomfa.code==="none"&&a.att.code==="none"&&a.disabled.code==="none"&&a.att.mfa==="never"&&a.c1.mfa==="enrol"&&Object.keys(a).join()==="a,b,nomfa,disabled,c1,c2,late,att"&&a.a.id==="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"&&a.a.email==="e2e-admin-a@example.test"&&a.a.display_name==="E2E Admin A"&&a.a.active&&a.a.mfa==="enrol"&&a.b.active&&a.b.mfa==="enrol"&&a.nomfa.active&&a.nomfa.mfa==="never"&&!a.disabled.active&&a.disabled.display_name==="E2E Admin Disabled"&&ids.size===13&&pw.size===13?"admins-ok":"wrong")' "$fxj")" 0
+verdict "e2e_users: ... every user has its own id, its own password and the invite link GoTrue gave" 0 "distinct" "$(node -e 'const u=Object.values(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).users);const d=(k)=>new Set(u.map(x=>x[k])).size===5;console.log(d("id")&&d("password")&&d("email")&&u.every(x=>x.invite_link.startsWith("https://auth.harness.test/auth/v1/verify?"))?"distinct":"wrong")' "$fxj")" 0
 canary_doc="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).breakglassCanary||"")' "$fxj")"
 verdict "e2e_users: ... the document holds the break-glass canary the stage minted ('bgcanary-' and 32 hexadecimal digits), which was masked before it was written" 0 "canary-doc" "$(printf '%s\n' "$canary_doc" | grep -qE '^bgcanary-[0-9a-f]{32}$' && grep -qxF "$canary_doc" "$T/us/masked.log" && echo canary-doc || echo wrong)" 0
 verdict "e2e_users: ... the canary is on no command line (no docker call, no SQL), in none of the output, and is no login's password" 0 "nowhere" "$([ -n "$canary_doc" ] && ! grep -qF "$canary_doc" "$T/us/dc.log" && ! grep -qF "$canary_doc" "$T/us/sql.log" && ! printf '%s' "$out" | grep -qF "$canary_doc" && node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const pw=[...Object.values(j.users),...Object.values(j.admins)].map(x=>x.password);process.stdout.write(pw.includes(j.breakglassCanary)?"is-a-password":"nowhere")' "$fxj" || echo present)" 0
@@ -935,7 +1088,7 @@ DC() {
     *"playwright test"*)
       if [ "${SC_NOARTIFACTS:-0}" != 1 ]; then
         mkdir -p "$WORK/e2e-artifacts/shots" "$WORK/e2e-artifacts/report"
-        report ${SC_REPORT:-10 0 0 0} > "$WORK/e2e-artifacts/results.json"
+        if [ -n "${SC_RREPORT:-}" ]; then rreport $SC_RREPORT > "$WORK/e2e-artifacts/results.json"; else report ${SC_REPORT:-10 0 0 0} > "$WORK/e2e-artifacts/results.json"; fi
         [ "${SC_NOSHOTS:-0}" = 1 ] || head -c 700 /dev/zero > "$WORK/e2e-artifacts/shots/smoke-root.png"
         [ -z "${SC_ARTIFACT_LEAK:-}" ] || printf '%s' "${!SC_ARTIFACT_LEAK}" > "$WORK/e2e-artifacts/report/index.html"
       fi
@@ -948,7 +1101,7 @@ DC() {
 EOF
 rt_run() { # runs e2e_run_tests with the caller's SC_* variables
   W="$T/rt"; rm -rf "$W"; mkdir -p "$W"
-  ( set -u; WORK="$W"; export WORK; . "$T/run-env.sh"; . "$HERE/stage.sh"; setsecrets; E2E_MIN_TESTS=10; E2E_MIN_SHOTS=1
+  ( set -u; WORK="$W"; export WORK; . "$T/run-env.sh"; . "$HERE/stage.sh"; setsecrets; E2E_MIN_TESTS=10; E2E_MIN_SHOTS="${SC_MIN_SHOTS:-1}"
     e2e_run_tests; echo "RC: $?" ) 2>&1
 }
 out="$(rt_run)"; rc=$?
@@ -986,6 +1139,52 @@ verdict "e2e_run_tests: twelve listed and ten ran" 1 "12 test(s) were listed and
 verdict "e2e_run_tests: ... and the stage says the report does not prove the run" 1 "the browser run's own report does not prove the run" "$out" "$rc"
 out="$(SC_NOSHOTS=1 rt_run)"; rc=$?
 verdict "e2e_run_tests: no picture" 1 "0 screenshot(s)" "$out" "$rc"
+
+# the REPEAT MODE of the stage (Phase 8, chunk A1b): H_E2E_REPEAT and H_E2E_GREP (the dispatch inputs e2e_repeat and e2e_grep) narrow the run to ONE test run n times with --retries=0 --workers=1
+REPEAT_PAT='a verification job has no Pause'
+rr_run() { H_E2E_REPEAT="${RR_N:-10}" H_E2E_GREP="${RR_GREP-$REPEAT_PAT}" SC_TOTAL="${SC_TOTAL:-1}" SC_RREPORT="${SC_RREPORT-10 0 0}" rt_run; }
+out="$(rr_run)"; rc=$?
+verdict "e2e_run_tests repeat: ten executions of the one test, every one at its first attempt, is green" 0 "check-report: OK" "$out" "$rc"
+verdict "e2e_run_tests repeat: ... and prints the line the dispatch looks for" 0 "E2E-REPEAT: 10 of 10 executions passed (retries 0)" "$out" "$rc"
+verdict "e2e_run_tests repeat: ... says it is the repeat mode, which test and how many times" 0 "REPEAT MODE: the one test that matches 'a verification job has no Pause', 10 executions" "$out" "$rc"
+verdict "e2e_run_tests repeat: ... one listed test is below the suite's floor (10) and is green: the floor of the repeat is its own, n executions" 0 "1 test is listed for the pattern; the floor of the repeat is 10 executions" "$out" "$rc"
+verdict "e2e_run_tests repeat: ... Playwright is asked for n executions, no retry, one worker and the pattern as ONE argument (the suite does not run)" 0 "asked" "$(grep -qxF "run --rm -T --no-deps e2e-runner node_modules/.bin/playwright test --repeat-each=10 --retries=0 --workers=1 --grep $REPEAT_PAT" "$T/rt/dc.log" && echo asked || echo "not asked: $(grep 'playwright test' "$T/rt/dc.log" | tail -1)")" 0
+verdict "e2e_run_tests repeat: ... the LIST is narrowed by the same pattern (and carries no repeat: a count of the matching tests, not of the executions)" 0 "listed" "$(grep -qxF "run --rm -T --no-deps e2e-runner node_modules/.bin/playwright test --list --grep $REPEAT_PAT" "$T/rt/dc.log" && echo listed || echo "not listed: $(grep 'test --list' "$T/rt/dc.log" | tail -1)")" 0
+out="$(SC_MIN_SHOTS=160 rr_run)"; rc=$?
+verdict "e2e_run_tests repeat: the gallery floor of the whole suite (160) does not apply to one test" 0 "1 screenshot(s) in the gallery (floor 1)" "$out" "$rc"
+out="$(SC_MIN_SHOTS=160 rt_run)"; rc=$?
+verdict "e2e_run_tests repeat: CONTROL: the same gallery floor does apply when the repeat is not asked for" 1 "the floor is 160" "$out" "$rc"
+out="$(SC_NOSHOTS=1 rr_run)"; rc=$?
+verdict "e2e_run_tests repeat: a repeat that took no picture is red (the gallery of zero is not a gallery)" 1 "0 screenshot(s)" "$out" "$rc"
+out="$(SC_RUN_RC=1 SC_RREPORT='9 1 0' rr_run)"; rc=$?
+verdict "e2e_run_tests repeat: nine of ten passed (one failed): red, and the line says how many passed" 1 "E2E-REPEAT: 9 of 10 executions passed (retries 0)" "$out" "$rc"
+verdict "e2e_run_tests repeat: ... for the failed execution" 1 "the browser specs failed (exit 1)" "$out" "$rc"
+out="$(SC_RREPORT='9 0 1' rr_run)"; rc=$?
+verdict "e2e_run_tests repeat: ten executions of which one passed only on a retry is red although the exit status was 0" 1 "E2E-REPEAT: 9 of 10 executions passed (retries 1)" "$out" "$rc"
+verdict "e2e_run_tests repeat: ... and the stage says the report does not prove the repeat" 1 "the repeat run's own report does not prove it" "$out" "$rc"
+out="$(SC_RREPORT='9 0 0' rr_run)"; rc=$?
+verdict "e2e_run_tests repeat: only nine executions ran (n minus one) is red" 1 "only 9 test(s) ran, the floor is 10" "$out" "$rc"
+out="$(SC_TOTAL=2 rr_run)"; rc=$?
+verdict "e2e_run_tests repeat: a pattern that lists two tests is red (the repeat runs exactly one)" 1 "the pattern 'a verification job has no Pause' lists 2 test(s): the repeat mode runs exactly ONE test" "$out" "$rc"
+out="$(SC_TOTAL=0 rr_run)"; rc=$?
+verdict "e2e_run_tests repeat: a pattern that lists no test is red" 1 "lists 0 test(s)" "$out" "$rc"
+out="$(RR_GREP= rr_run)"; rc=$?
+verdict "e2e_run_tests repeat: a repeat with no pattern is refused (it would run the whole suite n times)" 1 "H_E2E_REPEAT is set and H_E2E_GREP is empty" "$out" "$rc"
+for rn in 0 abc 51 010 1.5; do
+  out="$(RR_N=$rn rr_run)"; rc=$?
+  verdict "e2e_run_tests repeat: $rn executions is refused" 1 "H_E2E_REPEAT must be a whole number of executions from 1 to 50 (got '$rn')" "$out" "$rc"
+done
+out="$(RR_N=50 rr_run)"; rc=$?
+verdict "e2e_run_tests repeat: CONTROL: fifty executions is the largest number that is not refused (the check is on the number, it got past it and failed at the report: ten were in the report)" 1 "E2E-REPEAT: 10 of 50 executions passed" "$out" "$rc"
+for rg in 'smoke; touch x' '$(id)' 'a|b' 'it`s'; do
+  out="$(RR_GREP="$rg" rr_run)"; rc=$?
+  verdict "e2e_run_tests repeat: a pattern with characters a title never needs is refused: $rg" 1 "H_E2E_GREP may hold only letters, digits, spaces" "$out" "$rc"
+done
+out="$(E2E_RUN_ARGS='--retries=2' rr_run)"; rc=$?
+verdict "e2e_run_tests repeat: extra Playwright arguments are refused (they could undo --retries=0)" 1 "E2E_RUN_ARGS must be empty in the repeat mode" "$out" "$rc"
+out="$(H_E2E_GREP=smoke rt_run)"; rc=$?
+verdict "e2e_run_tests repeat: a pattern with no repeat is ignored: the whole suite runs as before" 0 "10 test(s) are listed (floor 10)" "$out" "$rc" "REPEAT MODE"
+verdict "e2e_run_tests repeat: ... Playwright is given neither --grep nor --repeat-each" 0 "whole-suite" "$(grep -qE -- '--grep|--repeat-each' "$T/rt/dc.log" && echo narrowed || echo whole-suite)" 0
 
 # ── e2e_web ──
 cat > "$T/web-env.sh" <<'EOF'
@@ -1036,7 +1235,8 @@ e2e_tls() { echo "tls-made"; }
 docker() {
   case "${@: -1}" in
     cid-e2e-platform)
-      printf 'PATH=/bin\nPLATFORM_GOTRUE_URL=http://gotrue:9999\nPLATFORM_IMPERSONATION_MINUTES=%s\nPLATFORM_ADMIN_MFA_FRESH_SECONDS=30\nPLATFORM_PUBLIC_BASE_URL=https://app.harness.test\nPLATFORM_GOTRUE_SERVICE_KEY=%s\nPLATFORM_M3_ADMIN_TOKEN=m3admin\nPLATFORM_PUBLIC_SUPABASE_ANON_KEY=anon\n' "${SC_IMP:-2}" "${SC_SVC-svckey}"
+      printf 'PATH=/bin\nPLATFORM_GOTRUE_URL=http://gotrue:9999\nPLATFORM_IMPERSONATION_MINUTES=%s\nPLATFORM_ADMIN_MFA_FRESH_SECONDS=30\nPLATFORM_PUBLIC_BASE_URL=https://app.harness.test\nPLATFORM_GOTRUE_SERVICE_KEY=%s\nPLATFORM_ADMIN_ENROL_ATTEMPTS=%s\nPLATFORM_M3_ADMIN_TOKEN=m3admin\nPLATFORM_PUBLIC_SUPABASE_ANON_KEY=anon\n' "${SC_IMP:-2}" "${SC_SVC-svckey}" "${SC_ATT:-100}"
+      [ "${SC_PL_NOM1:-0}" = 1 ] || printf 'PLATFORM_M1_OPERATOR_KEY=m1operator\n'
       [ "${SC_PL_NOM2:-0}" = 1 ] || printf 'PLATFORM_M2_ADMIN_TOKEN=m2admin\n'
       [ "${SC_PL_OLDDIAL:-0}" != 1 ] || printf 'PLATFORM_PUBLIC_SUPABASE''_URL=https://auth.harness.test/auth/v1\n'
       ;;
@@ -1091,6 +1291,11 @@ out="$(SC_NOMFA=1 pl_run)"; rc=$?
 verdict "e2e_platform: a GoTrue whose TOTP factor is not named on" 1 "GoTrue's container does not have GOTRUE_MFA_TOTP_ENROLL_ENABLED=true" "$out" "$rc"
 out="$(SC_IMP=30 pl_run)"; rc=$?
 verdict "e2e_platform: a platform whose impersonation window is the default 30 minutes (a spec could not wait for the expiry)" 1 "the platform's container does not have PLATFORM_IMPERSONATION_MINUTES=2" "$out" "$rc"
+out="$(SC_ATT=5 pl_run)"; rc=$?
+verdict "e2e_platform: a platform whose enrolment lock is the default five refused codes (the specs refuse many on purpose from one address, and the first five would shut the correct codes out)" 1 "the platform's container does not have PLATFORM_ADMIN_ENROL_ATTEMPTS=100" "$out" "$rc"
+out="$(SC_PL_NOM1=1 pl_run)"; rc=$?
+verdict "e2e_platform: a platform without module 1's operator key (the console's module 1 routes would answer 'not configured')" 1 "the platform's container has no value for PLATFORM_M1_OPERATOR_KEY" "$out" "$rc"
+verdict "e2e_platform: ... and its refusal does not show the value" 1 "(the value is a secret of this run and is not shown)" "$out" "$rc" "m1operator"
 out="$(SC_PL_NOM2=1 pl_run)"; rc=$?
 verdict "e2e_platform: a platform without module 2's operator key" 1 "the platform's container has no value for PLATFORM_M2_ADMIN_TOKEN" "$out" "$rc"
 out="$(SC_SVC= pl_run)"; rc=$?
@@ -1193,7 +1398,7 @@ sr="$(sed -n '/^e2e_scope_run() {/,/^}/p' "$STG" | grep -E '^  (e2e_[a-z_0-9]+|g
 verdict "phase 7 stage: the scope runs the web build, GoTrue, its mail sink, module 1, module 1's nodes, modules 2 and 3, the platform, the users (the administrators with them), the browser, the leak scan and the exposure check, in that order" 0 "order" "$([ "$sr" = "e2e_web gotrue_stage e2e_mail e2e_m1 e2e_m1_nodes e2e_m2 e2e_m3 e2e_platform e2e_users e2e_run_tests e2e_secret_leak e2e_exposure e2e_not_checked " ] && echo order || echo "$sr")" 0
 verdict "phase 7 stage: e2e_users makes the administrators after the module 3 delivery and before it writes the fixtures" 0 "between" "$(b="$(sed -n '/^e2e_users() {/,/^}/p' "$STG")"; m="$(printf '%s\n' "$b" | grep -n "delivered and observed active" | cut -d: -f1)"; a="$(printf '%s\n' "$b" | grep -n '^  e2e_admins$' | cut -d: -f1)"; f="$(printf '%s\n' "$b" | grep -n 'fixtures.mjs' | head -1 | cut -d: -f1)"; [ -n "$m" ] && [ "$m" -lt "$a" ] && [ "$a" -lt "$f" ] && echo between || echo "m3 $m admins $a fixtures $f")" 0
 verdict "phase 7 stage: the mail sink is among the services whose logs are read for secrets and whose ports are checked, and its image is pulled with the other two" 0 "listed" "$( . "$STG"; printf ' %s ' "${E2E_SERVICES[@]}" | grep -q ' e2e-mail ' && sed -n '/^e2e_pull() {/,/^}/p' "$STG" | grep -q 'DC pull e2e-edge e2e-runner e2e-mail' && echo listed || echo missing)" 0
-verdict "phase 7 stage: the four administrators, their names, states and second-step rules (one disabled, one that never enrols, three distinct display names)" 0 "cast" "$( . "$STG"; names=""; dis=0; nev=0; for t in "${E2E_ADMIN_TAGS[@]}"; do names="$names|$(e2e_admin_name "$t")"; [ "$(e2e_admin_state "$t")" = disabled ] && dis=$((dis+1)); [ "$(e2e_admin_mfa "$t")" = never ] && nev=$((nev+1)); done; [ "${E2E_ADMIN_TAGS[*]}" = "a b nomfa disabled" ] && [ "$dis" = 1 ] && [ "$nev" = 1 ] && [ "$(printf '%s' "$names" | tr '|' '\n' | grep -c .)" = 4 ] && [ "$(printf '%s' "$names" | tr '|' '\n' | sort -u | grep -c .)" = 4 ] && [ "$(e2e_admin_state disabled)" = disabled ] && [ "$(e2e_admin_mfa nomfa)" = never ] && echo cast || echo "dis $dis never $nev $names")" 0
+verdict "phase 8 stage: the eight administrators, their names, states, second-step rules and code rows (one disabled, three that never enrol, eight distinct display names, four live codes, one expired, three with none)" 0 "cast" "$( . "$STG"; names=""; dis=0; nev=0; for t in "${E2E_ADMIN_TAGS[@]}"; do names="$names|$(e2e_admin_name "$t")"; [ "$(e2e_admin_state "$t")" = disabled ] && dis=$((dis+1)); [ "$(e2e_admin_mfa "$t")" = never ] && nev=$((nev+1)); done; [ "${E2E_ADMIN_TAGS[*]}" = "a b nomfa disabled c1 c2 late att" ] && [ "$dis" = 1 ] && [ "$nev" = 3 ] && [ "$(printf '%s' "$names" | tr '|' '\n' | grep -c .)" = 8 ] && [ "$(printf '%s' "$names" | tr '|' '\n' | sort -u | grep -c .)" = 8 ] && [ "$(e2e_admin_state disabled)" = disabled ] && [ "$(e2e_admin_mfa nomfa)" = never ] && [ "$(e2e_admin_mfa late)" = never ] && [ "$(e2e_admin_mfa att)" = never ] && [ "$(e2e_admin_mfa c1)" = enrol ] && [ "$(e2e_admin_code a)$(e2e_admin_code b)$(e2e_admin_code c1)$(e2e_admin_code c2)" = livelivelivelive ] && [ "$(e2e_admin_code late)" = expired ] && [ "$(e2e_admin_code nomfa)$(e2e_admin_code disabled)$(e2e_admin_code att)" = nonenonenone ] && echo cast || echo "dis $dis never $nev $names")" 0
 verdict "phase 7 stage: no helper of the stage creates a TOTP factor or writes the factor table (the specs enrol through the screens)" 0 "none" "$(sed -n '/^e2e_admin() {/,/^}/p;/^e2e_admins() {/,/^}/p' "$STG" | grep -v '^[[:space:]]*#' | grep -qiE '/factors|mfa_factors|mfa_challenges' && echo present || echo none)" 0
 pf="$( . "$STG"; printf '%s\n' "$E2E_PREFLIGHT" )"
 verdict "phase 7 preflight: it proves the platform's own sign-in route reaches GoTrue (a wrong password answered 401 invalid_credentials), that /config.json hands the browser no key and that the policy is exactly connect-src 'self'" 0 "hops" "$(printf '%s\n' "$pf" | grep -q '/session/login' && printf '%s\n' "$pf" | grep -q 'invalid_credentials' && printf '%s\n' "$pf" | grep -q 'cfg.includes(anon)' && printf '%s\n' "$pf" | grep -q 'connect !== "connect-src \\x27self\\x27"' && echo hops || echo wrong)" 0
@@ -1305,6 +1510,12 @@ verdict "dormancy: the scope e2e switches on itself and the three stages it need
 # ── the workflows ──
 HW="$ROOT/.github/workflows/harness.yml"
 verdict "workflows: the harness workflow offers the scope e2e" 0 "offered" "$(grep -qE '^          - e2e$' "$HW" && echo offered || echo missing)" 0
+# the repeat mode (Phase 8, chunk A1b): two dispatch inputs of type string whose default is empty, handed to the stage as ENVIRONMENT values (never spliced into a script), and read by the stage under those two names
+ri="$(sed -n '/^      e2e_repeat:$/,/^  schedule:$/p' "$HW")"
+verdict "workflows: the dispatch has the inputs e2e_repeat and e2e_grep, both strings and both empty by default (a push, the weekly schedule and an ordinary dispatch run the whole suite)" 0 "inputs" "$([ "$(printf '%s\n' "$ri" | grep -c '^      e2e_[a-z]*:$')" = 2 ] && [ "$(printf '%s\n' "$ri" | grep -c '^        type: string$')" = 2 ] && [ "$(printf '%s\n' "$ri" | grep -c "^        default: ''$")" = 2 ] && echo inputs || echo wrong)" 0
+verdict "workflows: the harness step hands them over as H_E2E_REPEAT and H_E2E_GREP, the names the stage reads" 0 "env" "$(grep -qE '^          H_E2E_REPEAT: \$\{\{ inputs\.e2e_repeat \}\}' "$HW" && grep -qE '^          H_E2E_GREP: \$\{\{ inputs\.e2e_grep \}\}' "$HW" && echo env || echo missing)" 0
+verdict "workflows: the two inputs are referenced on those two environment lines and nowhere else (never spliced into a script)" 0 "only-env" "$([ "$(grep -c 'inputs\.e2e_' "$HW")" = 2 ] && [ "$(grep 'inputs\.e2e_' "$HW" | grep -cE '^          H_E2E_(REPEAT|GREP): ')" = 2 ] && echo only-env || echo wrong)" 0
+verdict "workflows: the stage reads the repeat from H_E2E_REPEAT and the pattern from H_E2E_GREP" 0 "read" "$(grep -qxF 'E2E_REPEAT="${H_E2E_REPEAT:-}"; E2E_GREP="${H_E2E_GREP:-}"' "$ROOT/tests/harness/e2e/stage.sh" && echo read || echo missing)" 0
 up="$(sed -n '/- name: The browser run.s artifacts/,/if-no-files-found/p' "$HW")"
 want_if="        if: \${{ always() && inputs.scope == 'e2e' }}"
 verdict "workflows: the artifact step runs whatever the harness step ended with, for the scope e2e only" 0 "always" "$(printf '%s\n' "$up" | grep -qxF "$want_if" && echo always || echo wrong)" 0

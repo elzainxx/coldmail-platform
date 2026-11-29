@@ -7,8 +7,9 @@
 //   POST /session/forgot        { email }                                          -> 202 always (nothing is said about the address)
 //   POST /session/set-password  { access_token, refresh_token, password }          -> the session body (the tokens are the invite or reset link's)
 //   POST /session/password      { password }    (Bearer)                           -> 204
-//   POST /session/mfa/enroll    (Bearer)                                           -> { factor_id, secret, uri, qr_svg }
+//   POST /session/mfa/enroll    { enrolment_code }    (Bearer)                     -> { factor_id, secret, uri, qr_svg }   (administrators only, with a one-time code: Phase 8)
 //   POST /session/mfa/verify    { factor_id, code }   (Bearer)                     -> the session body, aal2, and a new cookie
+//   GET  /session/me            (Bearer)                                           -> { admin, admin_mfa, admin_factor_id, aal }   (which screen the second step shows: Phase 8)
 //
 // The session body is { access_token, expires_in, aal, factors:[{id,type,status}] }. The REFRESH token is never in a body: it is the httpOnly cookie, which this page
 // cannot read, write or send by hand (credentials: 'same-origin' lets the browser attach it to the two routes that take it). The access token is returned to the caller and
@@ -16,7 +17,9 @@
 // (decision 3); the Bearer routes are not cookie routes and carry the access token instead.
 //
 // The platform's own error envelope is read for its CODE only and then dropped: a failure becomes an AuthError whose `kind` the pages turn into a line of the copy
-// catalogue (auth/errors.ts). The sign-in service's words never reach this page (decision 5), and neither do the platform's sentences.
+// catalogue (auth/errors.ts). The sign-in service's words never reach this page (decision 5), and neither do the platform's sentences. The one other thing read from an answer is the `Retry-After` of a
+// `429` (every rate limit of the platform sends it: Docs/security-review.md), so that the page can say how long to wait.
+import { parseRetryAfter } from '../api/errors.ts'
 
 export type Aal = 'aal1' | 'aal2'
 
@@ -43,6 +46,18 @@ export interface LinkTokens {
   expiresIn: number
 }
 
+/** What `admin_mfa` of `GET /session/me` says: the second step an ADMINISTRATOR is at, and '' for anybody else. */
+export type AdminMfaWord = 'enrol' | 'verify' | 'ok' | ''
+
+/** `GET /session/me`: who the caller is as an administrator and which screen of the second step they are at. The platform is the judge; the app only shows what it says. */
+export interface SessionMe {
+  admin: boolean
+  adminMfa: AdminMfaWord
+  /** the factor to give POST /session/mfa/verify ('' in the `enrol` state and for anybody who is not an administrator) */
+  adminFactorId: string
+  aal: Aal
+}
+
 /** A TOTP factor just created, to be shown once: the QR picture, the same secret as text, and the factor's id for the verify call. */
 export interface MfaEnrollment {
   factorId: string
@@ -59,6 +74,8 @@ export type AuthErrorKind =
   | 'weak_password'
   | 'link_invalid'
   | 'mfa_invalid_code'
+  | 'enrol_forbidden'
+  | 'enrol_code_invalid'
   | 'rate_limited'
   | 'auth_unavailable'
   | 'network'
@@ -71,6 +88,8 @@ export const AUTH_ERROR_KINDS: readonly AuthErrorKind[] = [
   'weak_password',
   'link_invalid',
   'mfa_invalid_code',
+  'enrol_forbidden',
+  'enrol_code_invalid',
   'rate_limited',
   'auth_unavailable',
   'network',
@@ -80,12 +99,15 @@ export const AUTH_ERROR_KINDS: readonly AuthErrorKind[] = [
 export class AuthError extends Error {
   readonly kind: AuthErrorKind
   readonly status: number
+  /** the seconds the platform asked the caller to wait (the `Retry-After` of a `429`: every rate limit of the platform sends one); undefined when it sent none */
+  readonly retryAfterSeconds: number | undefined
 
-  constructor(kind: AuthErrorKind, status: number) {
+  constructor(kind: AuthErrorKind, status: number, retryAfterSeconds?: number) {
     super(kind) // the kind, never a sentence from the server
     this.name = 'AuthError'
     this.kind = kind
     this.status = status
+    this.retryAfterSeconds = retryAfterSeconds
   }
 }
 
@@ -97,14 +119,19 @@ export interface SessionClient {
   login(email: string, password: string): Promise<Grant>
   /** The cookie and the CSRF header. Rejects with kind `no_session` when nobody is signed in (the cookie is gone, expired or refused). */
   refresh(): Promise<Grant>
-  /** The cookie and the CSRF header. The platform revokes the session at the sign-in service and clears the cookie. */
-  logout(): Promise<void>
+  /**
+   * The cookie and the CSRF header. The platform revokes the session at the sign-in service and clears the cookie. With the access token the page holds, the platform also ends an
+   * administrator's own record of the session FIRST, even when the sign-in service cannot be reached (Docs/session-api.md, `/session/logout`).
+   */
+  logout(accessToken?: string): Promise<void>
   /** Resolves for every answer that is about the address (the platform says 202 whoever it is); rejects only when the request could not be made or the service failed. */
   forgot(email: string): Promise<void>
   setPassword(link: Pick<LinkTokens, 'accessToken' | 'refreshToken'>, password: string): Promise<Grant>
   changePassword(accessToken: string, password: string): Promise<void>
-  mfaEnroll(accessToken: string): Promise<MfaEnrollment>
+  /** Administrators only, with the one-time enrolment code (the platform ignores case, hyphens and spaces). Anybody else is `enrol_forbidden`; a refused code is `enrol_code_invalid`. */
+  mfaEnroll(accessToken: string, enrolmentCode: string): Promise<MfaEnrollment>
   mfaVerify(accessToken: string, factorId: string, code: string): Promise<Grant>
+  me(accessToken: string): Promise<SessionMe>
 }
 
 function asRecord(v: unknown): Record<string, unknown> {
@@ -123,6 +150,8 @@ export function classifyAuthFailure(status: number, body: unknown): AuthErrorKin
     case 'weak_password':
     case 'link_invalid':
     case 'mfa_invalid_code':
+    case 'enrol_forbidden':
+    case 'enrol_code_invalid':
     case 'rate_limited':
     case 'auth_unavailable':
     case 'no_session':
@@ -161,6 +190,17 @@ export function readGrant(body: unknown): Grant | null {
   }
 }
 
+/** `GET /session/me`, or null when the answer is not the documented one. A word it does not know is "no step": nothing is granted by guessing. */
+export function readMe(body: unknown): SessionMe | null {
+  const b = asRecord(body)
+  const admin = b['admin']
+  if (typeof admin !== 'boolean') return null
+  const word = b['admin_mfa']
+  const adminMfa: AdminMfaWord = admin && (word === 'enrol' || word === 'verify' || word === 'ok') ? word : ''
+  const factor = b['admin_factor_id']
+  return { admin, adminMfa, adminFactorId: admin && typeof factor === 'string' ? factor : '', aal: b['aal'] === 'aal2' ? 'aal2' : 'aal1' }
+}
+
 function readEnrollment(body: unknown): MfaEnrollment | null {
   const b = asRecord(body)
   const { factor_id: factorId, secret, uri, qr_svg: qrSvg } = b
@@ -172,7 +212,7 @@ export function createSessionClient(fetchImpl?: typeof fetch): SessionClient {
   // The fetch is looked up at the moment of the call, so a test that stubs the global one after this module loaded is heard.
   const doFetch = (input: string, init: RequestInit) => (fetchImpl ?? globalThis.fetch)(input, init)
 
-  async function call(path: string, opts: { body?: unknown; bearer?: string; csrf?: boolean; keepalive?: boolean } = {}): Promise<{ status: number; body: unknown }> {
+  async function call(path: string, opts: { method?: 'GET' | 'POST'; body?: unknown; bearer?: string; csrf?: boolean; keepalive?: boolean } = {}): Promise<{ status: number; body: unknown }> {
     const headers: Record<string, string> = { Accept: 'application/json' }
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
     if (opts.bearer !== undefined) headers['Authorization'] = `Bearer ${opts.bearer}`
@@ -180,7 +220,7 @@ export function createSessionClient(fetchImpl?: typeof fetch): SessionClient {
     let res: Response
     try {
       res = await doFetch(path, {
-        method: 'POST',
+        method: opts.method ?? 'POST',
         headers,
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
         cache: 'no-store',
@@ -200,7 +240,7 @@ export function createSessionClient(fetchImpl?: typeof fetch): SessionClient {
     } catch {
       body = undefined
     }
-    if (!res.ok) throw new AuthError(classifyAuthFailure(res.status, body), res.status)
+    if (!res.ok) throw new AuthError(classifyAuthFailure(res.status, body), res.status, parseRetryAfter(res.headers?.get('Retry-After') ?? null))
     return { status: res.status, body }
   }
 
@@ -223,8 +263,8 @@ export function createSessionClient(fetchImpl?: typeof fetch): SessionClient {
     async refresh() {
       return grantFrom(await call('/session/refresh', { csrf: true }))
     },
-    async logout() {
-      await call('/session/logout', { csrf: true, keepalive: true })
+    async logout(accessToken) {
+      await call('/session/logout', { csrf: true, keepalive: true, ...(accessToken === undefined ? {} : { bearer: accessToken }) })
     },
     async forgot(email) {
       try {
@@ -242,14 +282,20 @@ export function createSessionClient(fetchImpl?: typeof fetch): SessionClient {
     async changePassword(accessToken, password) {
       await call('/session/password', { body: { password }, bearer: accessToken })
     },
-    async mfaEnroll(accessToken) {
-      const res = await call('/session/mfa/enroll', { bearer: accessToken })
+    async mfaEnroll(accessToken, enrolmentCode) {
+      const res = await call('/session/mfa/enroll', { body: { enrolment_code: enrolmentCode }, bearer: accessToken })
       const enrollment = readEnrollment(res.body)
       if (enrollment === null) throw new AuthError('unknown', res.status)
       return enrollment
     },
     async mfaVerify(accessToken, factorId, code) {
       return grantFrom(await call('/session/mfa/verify', { body: { factor_id: factorId, code }, bearer: accessToken }))
+    },
+    async me(accessToken) {
+      const res = await call('/session/me', { method: 'GET', bearer: accessToken })
+      const me = readMe(res.body)
+      if (me === null) throw new AuthError('unknown', res.status)
+      return me
     },
   }
 }

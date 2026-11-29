@@ -27,6 +27,7 @@ import {
   type LinkTokens,
   type MfaEnrollment,
   type SessionClient,
+  type SessionMe,
 } from './sessionClient.ts'
 
 export type SessionStatus = 'signed-out' | 'password-required' | 'signed-in'
@@ -73,6 +74,8 @@ export interface Session {
   configure(client: SessionClient | null): void
   /** Has the question "is anybody signed in?" been answered (by `boot`, by a sign in or by a test)? */
   isBooted(): boolean
+  /** When the last `boot` was "unavailable" because the platform asked the app to slow down: the seconds it said to wait (a `Retry-After`), else undefined. */
+  bootWaitSeconds(): number | undefined
   /** The first call of the app (once; two callers share it): POST /session/refresh. A 200 signs the user in, `no_session` says nobody is, anything else is "unavailable" and can be asked again. */
   boot(): Promise<BootOutcome>
   getAccessToken(): string | null
@@ -85,10 +88,15 @@ export interface Session {
   setPassword(password: string): Promise<void>
   /** Change the password of the signed-in user (Bearer). */
   changePassword(password: string): Promise<void>
-  /** Create a TOTP factor to be shown once (Bearer). The factor is verified by `verifyMfa`. */
-  enrollMfa(): Promise<MfaEnrollment>
+  /**
+   * Create a TOTP factor to be shown once (Bearer), for an ADMINISTRATOR with the one-time enrolment code (Phase 8: nobody else is enrolled by the web). The factor is verified by `verifyMfa`.
+   * The code is passed through and kept nowhere here.
+   */
+  enrollMfa(enrolmentCode: string): Promise<MfaEnrollment>
   /** Check a code of the authenticator app (Bearer). The answer is a new token set, aal2, which REPLACES the one in memory. A wrong code changes nothing. */
   verifyMfa(factorId: string, code: string): Promise<void>
+  /** `GET /session/me` (Bearer): which screen of the second step the signed-in person is at (auth/adminMfa.ts reads it). */
+  me(): Promise<SessionMe>
   refresh(): Promise<RefreshOutcome>
   /**
    * Wipe the memory at once, then tell the platform (POST /session/logout). A logout that did not get there (no network, a 5xx) is asked ONCE more after a short delay; if it is still not
@@ -144,6 +152,7 @@ export function createSession(options: SessionOptions = {}): Session {
 
   let client: SessionClient = realClient
   let booted = false
+  let bootWait: number | undefined // the seconds the platform asked the first call to wait (a rate limit), while the last boot says "unavailable" for that reason
   let booting: Promise<BootOutcome> | null = null
   let held: Held | null = null
   let link: LinkTokens | null = null
@@ -236,6 +245,7 @@ export function createSession(options: SessionOptions = {}): Session {
   function boot(): Promise<BootOutcome> {
     if (booting !== null) return booting
     const run = (async (): Promise<BootOutcome> => {
+      bootWait = undefined
       try {
         const grant = await client.refresh()
         booted = true
@@ -247,6 +257,7 @@ export function createSession(options: SessionOptions = {}): Session {
           setSnapshot(SIGNED_OUT)
           return 'signed-out'
         }
+        if (isAuthError(e) && e.kind === 'rate_limited') bootWait = e.retryAfterSeconds
         return 'unavailable' // not booted: the app shows its "cannot reach the service" screen and asks again on request
       }
     })()
@@ -262,9 +273,9 @@ export function createSession(options: SessionOptions = {}): Session {
    * 'again': it did not get there, for a reason that may pass (no network, a 5xx, asked too often). 'failed': it answered and did not do it (csrf_refused leaves the cookie; any
    * other refusal too).
    */
-  async function askLogout(c: SessionClient): Promise<'confirmed' | 'again' | 'failed'> {
+  async function askLogout(c: SessionClient, accessToken?: string): Promise<'confirmed' | 'again' | 'failed'> {
     try {
-      await c.logout()
+      await (accessToken === undefined ? c.logout() : c.logout(accessToken))
       return 'confirmed'
     } catch (e) {
       if (!isAuthError(e)) return 'failed'
@@ -276,15 +287,18 @@ export function createSession(options: SessionOptions = {}): Session {
 
   async function signOut(opts?: { because?: 'expired' }): Promise<void> {
     const wasSignedIn = held !== null
+    // The access token goes along with the sign out (read BEFORE the wipe, used for this request and its one retry, then dropped): the platform ends an administrator's own record of the session
+    // from it FIRST, so the token is refused at once even when the sign-in service cannot be reached.
+    const access = held?.access
     wipe(opts?.because ?? null) // the memory first: no token stays, whatever the platform says next
     if (!wasSignedIn) return
     const c = client
-    let answer = await askLogout(c)
+    let answer = await askLogout(c, access)
     if (answer === 'again') {
       await new Promise<void>((resolve) => setTimeout(resolve, signOutRetryMs))
       // Someone signed in during the wait: the cookie is THEIR session's now, and asking again would end it. The old one is gone from this browser either way.
       if (held !== null) return
-      answer = await askLogout(c)
+      answer = await askLogout(c, access)
     }
     if (answer === 'confirmed') return
     // The platform never confirmed: the cookie may be alive, and a reload would sign the user straight back in. Say so (unless somebody signed in, or a link took the page, meanwhile).
@@ -345,6 +359,7 @@ export function createSession(options: SessionOptions = {}): Session {
     },
     isBooted: () => booted,
     boot,
+    bootWaitSeconds: () => bootWait,
     getAccessToken: () => held?.access ?? null,
 
     async signIn(email, password) {
@@ -389,7 +404,9 @@ export function createSession(options: SessionOptions = {}): Session {
       await client.forgot(email)
     },
 
-    enrollMfa: () => withToken((token) => client.mfaEnroll(token)),
+    enrollMfa: (enrolmentCode) => withToken((token) => client.mfaEnroll(token, enrolmentCode)),
+
+    me: () => withToken((token) => client.me(token)),
 
     async verifyMfa(factorId, code) {
       const before = epoch

@@ -132,6 +132,11 @@ services:
   #   PLATFORM_IMPERSONATION_MINUTES       2 (default 30; the dial is whole minutes, 1 to 240): the window of an admin's read-only view as a user, short so that a spec can WAIT for it to end (the end is the database's clock)
   #   PLATFORM_ADMIN_MFA_FRESH_SECONDS     30 (default 120, the dial's own minimum is 30): how old the latest TOTP verification of an admin's token may be for the module 3 break-glass, so that a spec waits 35 seconds to prove
   #                                        "stale" and is refused, and a spec that types a fresh code and acts at once is inside the window with seconds to spare
+  #   PLATFORM_ADMIN_ENROL_ATTEMPTS        100 (default 5, the dial's own maximum): how many REFUSED enrolment codes lock an administrator and the client address for 15 minutes (Docs/session-api.md). Every request of this scope comes from the one
+  #                                        address of the TLS edge and web/e2e/admin-enrolment.spec.ts refuses well over five codes on purpose (a wrong one, an expired one, another administrator's), so at the default the first five
+  #                                        would shut the correct codes out for everybody. The lock itself is proved by the platform's own unit and harness tests, not by this scope
+  #   PLATFORM_M1_OPERATOR_KEY             module 1's operator key IN PLAIN (H_JOBS_M1_OPERATOR_KEY, minted by jobs_mint, which this scope merges; module 1 holds only its SHA-256 as TM_OPERATOR_KEY_HASHES in docker-compose.jobs.yml): the console's
+  #                                        module 1 routes (nodes, dials, its own audit) call module 1's operator API with it. Only this container is given it, never the browser's
   #   PLATFORM_M2_ADMIN_TOKEN              module 2's operator key IN PLAIN (H_M2_ADMIN_KEY: the m2worker overlay, which this scope merges, mounts module 2's admin API with the key's bcrypt hash): the console's module operations call
   #                                        /v1/admin/* with it. Only this container is given it, never the browser's (the selftest holds both)
   #   PLATFORM_SESSION_MAX_DAYS, PLATFORM_STUCK_JOB_MINUTES   left at their defaults (30 days; the stuck-job age of the monitoring screen)
@@ -158,6 +163,7 @@ services:
       PLATFORM_M1_URL: http://m1j:8080
       PLATFORM_M1_KEY_SECRET: ${H_JOBS_M1_KEY_SECRET:?}
       PLATFORM_M1_KEY_VERSION: "1"
+      PLATFORM_M1_OPERATOR_KEY: ${H_JOBS_M1_OPERATOR_KEY:?}   # module 1's operator key (Phase 8 A5): minted per run by jobs_mint (JOBS_ON is 1 under this scope), held here by the platform alone; m1j (docker-compose.jobs.yml) holds only its SHA-256, TM_OPERATOR_KEY_HASHES. The console's module 1 specs and the access sweep need module 1's operator API mounted and the platform able to call it
       PLATFORM_M2_URL: http://m2:8080
       PLATFORM_M2_SERVICE_TOKEN: ${H_M2_TOKEN:?}
       PLATFORM_M3_URL: http://m3:8080
@@ -181,6 +187,7 @@ services:
       PLATFORM_PUBLIC_SUPABASE_ANON_KEY: ${H_E2E_ANON_KEY:?}
       PLATFORM_IMPERSONATION_MINUTES: "2"
       PLATFORM_ADMIN_MFA_FRESH_SECONDS: "30"
+      PLATFORM_ADMIN_ENROL_ATTEMPTS: "100"   # Phase 8 A2: the lock of refused enrolment codes (default 5 within 15 minutes, per administrator AND per address) is proved by its own tests; every request of this scope comes from ONE address, and the specs refuse many codes on purpose, so the lock would shut the correct codes out
     volumes:
       - ${H_PLATFORM_DIR:?}/web/dist:/web:ro
     healthcheck:

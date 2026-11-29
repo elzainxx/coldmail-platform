@@ -64,6 +64,15 @@ export interface ApiDeps {
 
 let impersonation: string | null = null
 
+/** The two refusals of an ADMIN call that say the platform no longer holds the admin's session (`mfa_required`) or no longer holds the person as an administrator (`forbidden`). */
+export type AdminRefusal = 'mfa_required' | 'forbidden'
+let adminRefused: ((code: AdminRefusal) => void) | null = null
+
+/** auth/adminMfa.ts registers here, so that an admin call refused for those reasons sends the shell back to the right screen (the sign-in page when the session is gone) instead of leaving a page that cannot load. */
+export function setAdminRefusedHandler(handler: ((code: AdminRefusal) => void) | null): void {
+  adminRefused = handler
+}
+
 /** Start (an id) or end (null) sending the header X-Impersonation on every call of the client. Memory only: a reload ends it, and so does anything that wipes the session. */
 export function setImpersonation(id: string | null): void {
   impersonation = id === null || id === '' ? null : id
@@ -193,6 +202,9 @@ export function createApi(deps: ApiDeps): ApiClient {
           }
           throw err // 'rejected': session.refresh() has ended the session, and the router guard sends the user to the sign-in page
         }
+
+        // An admin call the platform refused because it holds no live record of this session, or no longer holds the person as an administrator: the shell asks where the second step stands.
+        if (authed && err.status === 403 && path.startsWith('/v1/admin/') && (err.code === 'mfa_required' || err.code === 'forbidden')) adminRefused?.(err.code)
 
         if (err.code === 'busy' && busyRetries < MAX_BUSY_RETRIES) {
           busyRetries++

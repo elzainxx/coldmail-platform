@@ -101,11 +101,13 @@ describe('the route registry', () => {
     expect(routesByArea.auth.every((r) => !r.protected)).toBe(true)
     expect(Object.keys(routesByArea).sort()).toEqual([
       'accounts',
+      'adminAdmins',
       'adminAudit',
       'adminBreakglass',
       'adminCosts',
       'adminModules',
       'adminMonitor',
+      'adminSwitches',
       'adminUsers',
       'auth',
       'dashboard',
@@ -118,7 +120,7 @@ describe('the route registry', () => {
 
   it('every page of an admin area is protected, marked admin and under /admin; no other page is marked admin (Phase 7: the shell gates on the mark)', () => {
     const adminAreas = Object.entries(routesByArea).filter(([area]) => area.startsWith('admin'))
-    expect(adminAreas.length).toBe(6)
+    expect(adminAreas.length).toBe(8)
     for (const [area, list] of adminAreas) {
       for (const r of list) {
         expect(r.protected, `${area}: ${r.path} is not protected`).toBe(true)

@@ -68,7 +68,7 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: 'What to run. full = every stage (the default, and what every other trigger runs); m1node = module 1 real verifier node; m2worker = Postgres + migrations + module 2 + its real worker + the controllable sink + only the TestM2Worker tests; gotrue = Postgres + migrations + a real, digest-pinned GoTrue + only the TestGoTrue tests (the platform''s token verification against tokens GoTrue issued); jobs = Postgres + migrations + module 1 with a fixture DNS + TWO platform instances with the job engine on: the platform''s own process killed at five injected points, the leader killed, module 1 stopped mid-job, every job verified (tests/harness/jobs/stage.sh); sendjobs = Postgres + migrations + modules 2 and 3 with their workers and the controllable sink + the platform instance with the job engine on: the platform''s own process killed at seven points of a send job, each sender stopped mid-job, nothing lost, nothing sent twice at the sink (tests/harness/jobs/send-stage.sh); sendjobs-m2 and sendjobs-m3 = the same for one sender; e2e = Postgres + migrations + a real GoTrue + modules 1, 2 and 3 with their workers and the sink + ONE platform instance serving the built web app and the API from one origin behind a TLS edge, and Playwright''s Chromium (a digest-pinned image) inside the private network running web/e2e/*.spec.ts: screenshots, traces and reports are uploaded as the e2e-artifacts artifact (tests/harness/e2e/stage.sh); restore = the RESTORE DRILL (Phase 8 B3): the stack gets a life (settled jobs of the three modules, a stored module 3 credential, an unsubscribe, a job still running), deploy/backup/dump.sh and export-keys.sh back it up, EVERYTHING is destroyed (containers, volumes, network, secrets directory), and a fresh database and a fresh secrets directory are restored from the backup set and the key bundle alone with restore.sh and import-keys.sh; the restored database must equal the record the tests wrote outside the stack, the running job must resume and end with its books closed, the OLD stored credentials must send, and a wrong master key and a wrong pepper must be detected (tests/harness/restore/stage.sh)'
+        description: 'What to run. full = every stage (the default, and what every other trigger runs); m1node = module 1 real verifier node; m2worker = Postgres + migrations + module 2 + its real worker + the controllable sink + only the TestM2Worker tests; gotrue = Postgres + migrations + a real, digest-pinned GoTrue + only the TestGoTrue tests (the platform''s token verification against tokens GoTrue issued); jobs = Postgres + migrations + module 1 with a fixture DNS + TWO platform instances with the job engine on: the platform''s own process killed at five injected points, the leader killed, module 1 stopped mid-job, every job verified (tests/harness/jobs/stage.sh); sendjobs = Postgres + migrations + modules 2 and 3 with their workers and the controllable sink + the platform instance with the job engine on: the platform''s own process killed at seven points of a send job, each sender stopped mid-job, nothing lost, nothing sent twice at the sink (tests/harness/jobs/send-stage.sh); sendjobs-m2 and sendjobs-m3 = the same for one sender; e2e = Postgres + migrations + a real GoTrue + modules 1, 2 and 3 with their workers and the sink + ONE platform instance serving the built web app and the API from one origin behind a TLS edge, and Playwright''s Chromium (a digest-pinned image) inside the private network running web/e2e/*.spec.ts: screenshots, traces and reports are uploaded as the e2e-artifacts artifact (tests/harness/e2e/stage.sh); restore = the RESTORE DRILL (Phase 8 B3): the stack gets a life (settled jobs of the three modules, a stored module 3 credential, an unsubscribe, a job still running), deploy/backup/dump.sh and export-keys.sh back it up, EVERYTHING is destroyed (containers, volumes, network, secrets directory), and a fresh database and a fresh secrets directory are restored from the backup set and the key bundle alone with restore.sh and import-keys.sh; the restored database must equal the record the tests wrote outside the stack, the running job must resume and end with its books closed, the OLD stored credentials must send, and a wrong master key and a wrong pepper must be detected (tests/harness/restore/stage.sh); load = the LOAD TEST (Phase 8 B5, about an hour): the e2e stack plus twelve module 2 workers and two sinks; a 100000-row verification job, a send job to the sink (100000 recipients when the pilot''s rate fits, else the largest size that does, never fewer than 20000), twenty users'' jobs, a cancel of a second 100000-row job and the page loads of twenty users, all at once; books closed, the sink exact, no secret in a log, the figures printed as LOAD RESULT and uploaded as the load-artifacts artifact (tests/harness/load/stage.sh, Docs/load-test.md)'
         type: choice
         options:
           - full
@@ -81,11 +81,20 @@ on:
           - sendjobs-m3
           - e2e
           - restore
+          - load
         default: full
       contract_record:
         description: 'Record mode of the contract drift gate: the sessions PRINT the real responses as CONTRACT-FIXTURE blocks (the lead commits them as the fixtures) instead of failing on a difference. Leave off for every normal run.'
         type: boolean
         default: false
+      e2e_repeat:
+        description: 'Scope e2e only (Phase 8, chunk A1b): a whole number from 1 to 50. When set, the stage runs ONLY the one browser test that e2e_grep names, that many times, with --repeat-each --retries=0 --workers=1, instead of the suite; it is green only if every execution passed at its first attempt (a retry is a failure) and prints E2E-REPEAT: k of n executions passed. Empty (the default) runs the whole suite.'
+        type: string
+        default: ''
+      e2e_grep:
+        description: 'Scope e2e only: with e2e_repeat, the part of ONE test''s title that picks it (letters, digits, spaces and . _ , : - only; a pattern that matches no test or more than one is red). Ignored when e2e_repeat is empty.'
+        type: string
+        default: ''
   schedule:
     - cron: '41 5 * * 1'
 
@@ -152,7 +161,7 @@ jobs:
       # Scope e2e only: the web app is built ON THE RUNNER (npm ci, npm run build) and the platform serves it; web/package.json asks for Node 24 (the web workflow sets it up the same way). No other scope needs Node beyond the
       # exposure check's own, which the runner's default Node serves, so no other scope is given this step. `npm ci` downloads no browser: Playwright's Chromium is in the digest-pinned image the stage runs in.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: inputs.scope == 'e2e'
+        if: inputs.scope == 'e2e' || inputs.scope == 'load'
         with:
           node-version-file: coldmail-platform/web/.node-version
 
@@ -162,6 +171,8 @@ jobs:
           H_WORK: ${{ runner.temp }}/harness
           H_SCOPE: ${{ inputs.scope || 'full' }}      # only a dispatch carries the input; every other trigger runs the full harness
           H_CONTRACT_RECORD: ${{ inputs.contract_record && '1' || '' }}      # record mode of the contract drift gate (a dispatch with contract_record); empty on every other trigger
+          H_E2E_REPEAT: ${{ inputs.e2e_repeat }}      # the e2e scope's repeat mode (tests/harness/e2e/stage.sh): empty on every trigger but a dispatch that sets it; handed over as an environment value, never spliced into a script
+          H_E2E_GREP: ${{ inputs.e2e_grep }}      # the pattern that picks the one test of the repeat mode
         run: bash coldmail-platform/tests/harness/run.sh
 
       # Scope e2e only, and whatever the harness step ended with (a red run is the one whose screenshots and traces matter): everything the browser run wrote under $H_WORK/e2e-artifacts, which the stage has already read for
@@ -173,5 +184,16 @@ jobs:
         with:
           name: e2e-artifacts
           path: ${{ runner.temp }}/harness/e2e-artifacts
+          retention-days: 14
+          if-no-files-found: warn
+
+      # Scope load only, and whatever the harness step ended with: the load test's own numbers, as the page-timing script wrote them (every sample of every page load and the per-page summary: no secret, no user's password: the script prints
+      # and writes tags, pages and milliseconds) under $H_WORK/load-artifacts. The table `LOAD RESULT` is in the step's log; these are the raw figures behind its page rows. 14 days.
+      - name: The load test's page timings (pages.json, pages-summary.json)
+        if: ${{ always() && inputs.scope == 'load' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: load-artifacts
+          path: ${{ runner.temp }}/harness/load-artifacts
           retention-days: 14
           if-no-files-found: warn

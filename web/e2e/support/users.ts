@@ -4,6 +4,7 @@
 //   b  funded     the same: the OTHER user of the cross-user specs (A must never see B's jobs, accounts, suppressions or results, in the UI and in the API)
 //   c  funded     the same: reserved for the one spec that opens an invite link IN THE BROWSER and sets a password through the screen (nothing in these helpers ever opens c's invite)
 //   s  unfunded   a platform user with no credits, no entitlement and no sending account: the user the error-state specs sign in as (a low balance, module 3 not enabled, no sending account)
+//   n  unfunded   the same kind of user as s (Phase 8): the person web/e2e/admin-enrolment.spec.ts makes an administrator through the console, enrols, re-codes and deactivates (a plain user again at the end)
 //
 // Every user has an INVITE (GoTrue's admin route minted it: `invite_link` opens at GoTrue, which verifies it and sends the browser to the app with the session in the URL fragment: what the invite screen
 // consumes) and a PASSWORD minted for the run. `ready(request, user)` is how a spec that is not about the invite gets a signed-in user without a screen: it signs in with the password, and when the user has
@@ -49,7 +50,7 @@ export function fixtures(): Fixtures {
   return cached
 }
 
-export type UserTag = 'a' | 'b' | 'c' | 's'
+export type UserTag = 'a' | 'b' | 'c' | 's' | 'n'
 
 export function user(tag: UserTag): FixtureUser {
   const u = fixtures().users[tag]

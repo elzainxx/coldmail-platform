@@ -11,6 +11,8 @@ export interface TokenClaims {
   sub?: string
   /** the authentication methods used, each with the time it happened (a TOTP entry is a verified second step) */
   amr?: Array<{ method: string; timestamp: number }>
+  /** when the token ends, in seconds since the epoch */
+  exp?: number
 }
 
 export function claimsOf(token: string): TokenClaims {

@@ -41,6 +41,11 @@
 // and switches (the platform's admin API: POST /v1/admin/switches/{name}/engage|release and GET /v1/admin/switches), switch-wait (until a module is halted or released AND converged), module-dial (the module's OWN dial,
 // read or set by hand at the module), halt-state, halt-quiet, halt-hold and halt-grow (what the module has finished, constant for a window, or rising).
 //
+// and the nine of the load test (load.go, load_report.go, load_sink.go, load_lib.go; Phase 8 chunk B5, scope `load`, tests/harness/load/stage.sh and Docs/load-test.md): load-ready (credits through the ledger and a
+// pool and accounts at module 2 for users that exist), load-job (one job through the API as one of them), load-wait, load-cancel (the user's cancel of a running job and its seconds against the target and a margin),
+// load-books (the books of every job and every user, the drift views, the stale events, the leader lock, no user's result another's), load-sink and load-sink-reset (a sink against the platform's results and module 2's own table),
+// load-report (every job's clock and rate, each module's aggregate and the fairness bound of each small job) and load-dial (a module's live dials, read before and after, with the module's own default).
+//
 // Environment (a missing one fails the command naming it): HARNESS_ADMIN_DATABASE_URL (the harness's superuser connection), JOBS_JWT_SECRET and JOBS_JWT_ISSUER (the platform's PLATFORM_JWT_* of the
 // instances: HS256, minted per run), JOBS_M1_KEY_SECRET (the platform's PLATFORM_M1_KEY_SECRET), and, optional, JOBS_JWT_AUDIENCE (authenticated), JOBS_M1_KEY_VERSION (1), JOBS_M1_URL (http://m1:8080).
 package main
@@ -103,7 +108,7 @@ func mustJSON(v any) []byte {
 	return out
 }
 
-const usageText = `usage: jobscenario <create|confirm|confirm-retry|setup|wait|state|verify|leader|vendor|flag|preview|reserve|cancel|policy|stub|bigcancel|send-prepare|move|admin-new|switch|switches|switch-wait|module-dial|halt-state|halt-quiet|halt-hold|halt-grow> [flags]   (see the header of tests/harness/jobscenario/main.go)`
+const usageText = `usage: jobscenario <create|confirm|confirm-retry|setup|wait|state|verify|leader|vendor|flag|preview|reserve|cancel|policy|stub|bigcancel|send-prepare|move|admin-new|switch|switches|switch-wait|module-dial|halt-state|halt-quiet|halt-hold|halt-grow|load-ready|load-job|load-wait|load-cancel|load-books|load-sink|load-sink-reset|load-report|load-dial> [flags]   (see the header of tests/harness/jobscenario/main.go)`
 
 func main() { os.Exit(run(os.Args[1:])) }
 
@@ -169,6 +174,8 @@ func run(args []string) int {
 		err = cmdHaltHold(rest)
 	case "halt-grow":
 		err = cmdHaltGrow(rest)
+	case "load-ready", "load-job", "load-wait", "load-cancel", "load-books", "load-sink", "load-sink-reset", "load-report", "load-dial": // the load test (load.go; scope load, tests/harness/load/stage.sh)
+		err = runLoad(cmd, rest)
 	case "-h", "--help", "help":
 		fmt.Fprintln(os.Stderr, usageText)
 		return exitUsage

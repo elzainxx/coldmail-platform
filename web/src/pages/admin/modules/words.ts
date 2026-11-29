@@ -91,27 +91,6 @@ export function eventNoteText(actor: string, reason: string | undefined): string
 
 export const eventFlagKeys = ['paused', 'quarantined', 'disabled'] as const
 
-export function nodeStatusText(status: string): string {
-  return maybeT(`admin.modules.nodes.status.${status}`) ?? t('admin.modules.nodes.status.other')
-}
-
-export function nodeStatusToken(status: string): StatusToken {
-  switch (status) {
-    case 'active':
-      return 'valid'
-    case 'quarantined':
-      return 'invalid'
-    case 'recovering':
-      return 'risky'
-    default:
-      return 'unknown'
-  }
-}
-
-export function nodeCheckText(check: string): string {
-  return maybeT(`admin.modules.nodes.check.${check}`) ?? t('admin.modules.nodes.check.other')
-}
-
 /** The settings that the doc says a module reads only when it starts (Docs/admin-api.md, "Dials"): module 2 and 3's `brain_singleton_*`, module 3's `from_dns_*`. */
 export function isRestartOnly(module: string, key: string): boolean {
   return key.startsWith('brain_singleton_') || (module === 'm3' && key.startsWith('from_dns_'))

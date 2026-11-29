@@ -53,7 +53,13 @@ export const auth = {
   'auth.error.weak_password': 'That password is too easy to guess. Choose a longer one that you do not use anywhere else.',
   'auth.error.link_invalid': 'This link has expired or was already used. Ask for a new one with Forgot your password.',
   'auth.error.mfa_invalid_code': 'That code is not right. Enter the 6 digits your authenticator app shows now.',
+  // The two refusals of the enrolment of an administrator's second step (Docs/session-api.md). The code refusal is ONE sentence for every cause (a wrong, used, replaced, expired or foreign code, and an
+  // administrator who already has an authenticator): it never says which part was wrong, because the platform does not say either.
+  'auth.error.enrol_forbidden': 'Setting up a second step is not available for this account. If you should be an administrator, ask another administrator.',
+  'auth.error.enrol_code_invalid': 'That enrolment code did not work. Check it and enter it again, or ask another administrator for a new one.',
   'auth.error.rate_limited': 'Too many attempts. Wait a few minutes and try again.',
+  // the same, when the platform said how long (Retry-After): the wait is in words ("2 minutes")
+  'auth.error.rate_limited.wait': 'Too many attempts. Wait {wait} and try again.',
   'auth.error.auth_unavailable': 'The sign-in service is not answering. Try again in a minute.',
   'auth.error.network': 'We could not reach the sign-in service. Check your connection and try again.',
   'auth.error.unknown': 'We could not sign you in. Try again in a moment.',
@@ -62,6 +68,14 @@ export const auth = {
   'auth.mfa.reason.admin': 'The admin area asks for a second step. Use the code of your authenticator app, in addition to your password.',
   'auth.mfa.reason.fresh': 'This action asks for a fresh code, even if you entered one earlier. Use the code your authenticator app shows now.',
   'auth.mfa.enroll.title': 'Set up the second step',
+  // Step 1: the one-time enrolment code. Only an administrator is ever shown this screen (the platform decides: GET /session/me).
+  'auth.mfa.enroll.code.intro': 'Enter the enrolment code to set up the second step of your administrator account.',
+  'auth.mfa.enroll.code.label': 'Enrolment code',
+  'auth.mfa.enroll.code.hint':
+    'The code was printed once by the person who set the system up, or was given to you by another administrator. It can be used once and it expires soon after it is made. Enter it with or without the dashes.',
+  'auth.mfa.enroll.code.missing': 'Enter the enrolment code: eight groups of four letters and digits.',
+  'auth.mfa.enroll.code.submit': 'Continue',
+  'auth.mfa.enroll.code.working': 'Checking the code',
   'auth.mfa.enroll.intro':
     'Scan the picture with an authenticator app on your phone, then enter the 6 digits it shows. You will need the app each time you sign in to do this.',
   'auth.mfa.enroll.preparing': 'Preparing the second step',

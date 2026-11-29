@@ -1,30 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthError } from './sessionClient.ts'
-import { qrImageSrc, verifiedTotpFactor, verifyFreshMfa } from './mfa.ts'
+import { qrImageSrc, verifyFreshMfa } from './mfa.ts'
 import { session } from './session.ts'
 import { fakeClient, fakeGrant, resetForTest, signInForTest } from '../test/helpers.tsx'
 
 afterEach(() => {
   resetForTest()
-})
-
-describe('verifiedTotpFactor', () => {
-  it('is the first TOTP factor that is verified', () => {
-    expect(
-      verifiedTotpFactor([
-        { id: 'a', type: 'totp', status: 'unverified' },
-        { id: 'b', type: 'phone', status: 'verified' },
-        { id: 'c', type: 'totp', status: 'verified' },
-        { id: 'd', type: 'totp', status: 'verified' },
-      ]),
-    ).toEqual({ id: 'c', type: 'totp', status: 'verified' })
-  })
-
-  it('paired control: none when there is no factor, or only unverified ones, or only another type', () => {
-    expect(verifiedTotpFactor([])).toBeNull()
-    expect(verifiedTotpFactor([{ id: 'a', type: 'totp', status: 'unverified' }])).toBeNull()
-    expect(verifiedTotpFactor([{ id: 'b', type: 'phone', status: 'verified' }])).toBeNull()
-  })
 })
 
 describe('qrImageSrc: what may go in <img src>', () => {

@@ -15,6 +15,8 @@ import type { ConfirmRequest, ConfirmResult, Job, Preview, UnknownChoice } from 
 import { errorReference, errorText, t } from '../../copy/index.ts'
 import { Link } from '../../router.tsx'
 import { Button, Card, FormField, TextInput } from '../../ui/index.ts'
+import { HaltedNotice } from '../jobs/HaltedNotice.tsx'
+import { useHalted } from '../jobs/useHalted.ts'
 import { Choice, ChoiceGroup } from './Choice.tsx'
 import { nextAttempt, type Attempt } from './confirmAttempt.ts'
 import { isAbort, outcomeUnknown, toApiError } from './errors.ts'
@@ -72,12 +74,15 @@ export function ConfirmPanel({ job, preview, rePreview, onConfirmed, onRestart, 
   const [error, setError] = useState<ApiError | null>(null)
   const [changes, setChanges] = useState<string[] | null>(null)
   const attempt = useRef<Attempt | null>(null)
+  // new work is paused for this kind of job (the panic switch or its kill switch): Start is off and a banner says so; drafts, previews and Start over still work
+  const paused = useHalted(job.module)
+  const haltedId = useId()
 
   const chained = job.source_job_id !== null
   const choiceOpen = chained && preview.unknown_choice_required && preview.unknown_choice === null
   const outOfCredits = preview.metered && preview.shortfall > 0
   const nothing = preview.units === 0
-  const blocked = nothing || outOfCredits || choiceOpen
+  const blocked = nothing || outOfCredits || choiceOpen || paused.halted
 
   const zone = zoneInfo()
   const picked = mode === 'later' ? scheduleFromLocal(when) : null
@@ -144,6 +149,7 @@ export function ConfirmPanel({ job, preview, rePreview, onConfirmed, onRestart, 
         setChanges(next?.preview ? describeChanges(previewChanges(preview, next.preview)) : [])
       } else {
         setError(err)
+        if (err.code === 'platform_halted') paused.refresh() // the platform says it is paused: show the banner and switch Start off at once
       }
     } finally {
       setBusy(false)
@@ -193,6 +199,7 @@ export function ConfirmPanel({ job, preview, rePreview, onConfirmed, onRestart, 
           </div>
         )}
 
+        {paused.halted && <HaltedNotice kind="prepare" id={haltedId} />}
         {nothing && <p className="text-sm text-fg">{t('newjob.confirm.blockedNothing')}</p>}
         {outOfCredits && <p className="text-sm text-fg">{t('newjob.confirm.blockedCredits')}</p>}
         {choiceOpen && <p className="text-sm text-fg">{t('newjob.confirm.blockedChoice')}</p>}
@@ -226,7 +233,7 @@ export function ConfirmPanel({ job, preview, rePreview, onConfirmed, onRestart, 
         )}
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" busy={busy} disabled={blocked} onClick={() => void confirm()}>
+          <Button variant="primary" busy={busy} disabled={blocked} aria-describedby={paused.halted ? haltedId : undefined} onClick={() => void confirm()}>
             {mode === 'later' ? t('newjob.confirm.submitLater') : t('newjob.confirm.submitNow')}
           </Button>
           {(outOfCredits || error?.code === 'insufficient_credits') && (

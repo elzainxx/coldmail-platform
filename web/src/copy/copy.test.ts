@@ -18,6 +18,9 @@ import {
   apiErrorFromResponse,
 } from '../api/errors.ts'
 import { accounts } from './accounts.ts'
+import { adminAdmins } from './adminAdmins.ts'
+import { adminM1 } from './adminM1.ts'
+import { adminSwitches } from './adminSwitches.ts'
 import { adminAudit } from './adminAudit.ts'
 import { adminBreakglass } from './adminBreakglass.ts'
 import { adminCosts } from './adminCosts.ts'
@@ -29,9 +32,10 @@ import { auth } from './auth.ts'
 import { common } from './common.ts'
 import { dashboard } from './dashboard.ts'
 import { errors } from './errors.ts'
-import { catalogue, errorReference, errorText, fill, maybeT, t, templateProblem } from './index.ts'
-import { authErrorKey } from '../auth/errors.ts'
-import { AUTH_ERROR_KINDS, classifyAuthFailure } from '../auth/sessionClient.ts'
+import { catalogue, errorReference, errorText, fill, maybeT, t, templateProblem, waitPhrase } from './index.ts'
+import { authErrorKey, authErrorText } from '../auth/errors.ts'
+import { AUDIT_ACTIONS } from '../pages/admin/audit/filters.ts'
+import { AUTH_ERROR_KINDS, AuthError, classifyAuthFailure } from '../auth/sessionClient.ts'
 import { jobs } from './jobs.ts'
 import { newjob } from './newjob.ts'
 import { settings } from './settings.ts'
@@ -153,7 +157,7 @@ function docErrorTable(md: string): { codes: string[]; notAllowedReasons: string
 // ---------- the catalogue ----------
 
 describe('the catalogue', () => {
-  const files = { common, auth, errors, dashboard, jobs, newjob, accounts, suppressions, settings, adminShell, adminUsers, adminCosts, adminMonitor, adminAudit, adminModules, adminBreakglass }
+  const files = { common, auth, errors, dashboard, jobs, newjob, accounts, suppressions, settings, adminShell, adminUsers, adminCosts, adminMonitor, adminAudit, adminModules, adminBreakglass, adminAdmins, adminSwitches, adminM1 }
 
   it('merges every file without losing a key to a duplicate', () => {
     const total = Object.values(files).reduce<number>((n, f) => n + Object.keys(f).length, 0)
@@ -172,6 +176,9 @@ describe('the catalogue', () => {
       adminAudit: 'admin',
       adminModules: 'admin',
       adminBreakglass: 'admin',
+      adminAdmins: 'admin',
+      adminSwitches: 'admin',
+      adminM1: 'admin',
     }
     const outsideItsPrefix: Record<string, readonly string[]> = { adminShell: ['common.nav.admin'] }
     for (const [name, file] of Object.entries(files)) {
@@ -374,9 +381,15 @@ describe('the error catalogue matches the API', () => {
       'plain',
       'template',
       'account',
+      'wait', // the line of a rate limit that says how long to wait (error.rate_limited.wait, Phase 8)
     ])
+    const waitUnits = ['second', 'seconds', 'minute', 'minutes', 'hour', 'hours'] // error.wait.<unit>: the words of a wait (waitPhrase)
     for (const key of Object.keys(errors)) {
       const [, code, suffix] = key.split('.')
+      if (code === 'wait') {
+        expect(waitUnits, `${key}: not a unit of a wait`).toContain(suffix)
+        continue
+      }
       expect(codes.has(code ?? ''), `${key}: the code`).toBe(true)
       if (suffix !== undefined) expect(reasons.has(suffix), `${key}: the suffix`).toBe(true)
     }
@@ -414,6 +427,8 @@ const sources = import.meta.glob(['/src/**/*.{ts,tsx}', '!/src/**/*.test.{ts,tsx
   eager: true,
 }) as Record<string, string>
 
+const isAuditActionWord = (word: string): boolean => (AUDIT_ACTIONS as readonly string[]).includes(word)
+
 describe('the keys src/** uses', () => {
   it('are all in the catalogue', () => {
     const files = Object.keys(sources)
@@ -421,8 +436,17 @@ describe('the keys src/** uses', () => {
     // a gate whose subject is empty is red
     expect(files.length).toBeGreaterThanOrEqual(25)
     expect(used.size).toBeGreaterThanOrEqual(25)
-    const missing = [...used].filter((k) => !(k in catalogue))
+    const missing = [...used].filter((k) => !(k in catalogue) && !isAuditActionWord(k))
     expect(missing, 'a key used in src/** that no src/copy file defines').toEqual([])
+  })
+
+  it('excuses only the names of audit actions (`admin.create` is an action of the log, not a key), and an invented name under the same prefix is still found', () => {
+    // the audit screen's closed list writes each action as a string, and some actions begin with a word that is also the prefix of a catalogue area (`admin.`)
+    expect(isAuditActionWord('admin.create')).toBe(true)
+    expect(isAuditActionWord('admin.nothing')).toBe(false)
+    expect(isAuditActionWord('admin.audit.title')).toBe(false)
+    // the label of every action is a key (audit.test.tsx holds that), so excusing the NAME never hides a missing sentence
+    for (const action of AUDIT_ACTIONS) expect(maybeT(`admin.audit.action.${action}`), action).not.toBeNull()
   })
 
   it('does not count a key that is only written in a comment', () => {
@@ -489,7 +513,7 @@ describe('words', () => {
 // The error table of Docs/session-api.md (written with the routes) has the same shape as the one of Docs/jobs-api.md, so the same reader (docErrorTable) reads it. The gate: every code of
 // that table has a line a user can read (the sign-in area's own `auth.error.<code>`, or the API's `error.<code>` for the codes both share), and the codes this app turns into a kind of its own
 // (the list below: what a sign-in page can say something specific about) are all in the document, so neither side can drift from the other.
-const SESSION_KIND_CODES = ['invalid_credentials', 'no_session', 'csrf_refused', 'weak_password', 'link_invalid', 'mfa_invalid_code', 'rate_limited', 'auth_unavailable'] as const
+const SESSION_KIND_CODES = ['invalid_credentials', 'no_session', 'csrf_refused', 'weak_password', 'link_invalid', 'mfa_invalid_code', 'enrol_forbidden', 'enrol_code_invalid', 'rate_limited', 'auth_unavailable'] as const
 
 const sessionDoc = () => readFileSync('../Docs/session-api.md', 'utf8').replace(/\r/g, '')
 const sessionLine = (code: string): string | null => maybeT(`auth.error.${code}`) ?? maybeT(`error.${code}`) ?? maybeT(`error.${code}.plain`)
@@ -524,11 +548,25 @@ describe('the session codes have wording', () => {
       const line = maybeT(`auth.error.${code}`)
       expect(line, code).not.toBeNull()
       expect(line, code).not.toBe('')
-      const status = code === 'csrf_refused' ? 403 : code === 'rate_limited' ? 429 : code === 'auth_unavailable' ? 503 : code === 'no_session' || code === 'invalid_credentials' ? 401 : 400
+      const status = code === 'csrf_refused' || code === 'enrol_forbidden' || code === 'enrol_code_invalid' ? 403 : code === 'rate_limited' ? 429 : code === 'auth_unavailable' ? 503 : code === 'no_session' || code === 'invalid_credentials' ? 401 : 400
       const kind = classifyAuthFailure(status, { error: { code, message: 'x', request_id: 'r' } })
       expect(kind, code).toBe(code)
       expect(t(authErrorKey(kind)), code).toBe(line)
     }
+  })
+
+  it('the refusal of an enrolment code is ONE neutral sentence: it names no part of the code and no reason, and it is not the line of a non-administrator or of too many attempts (Phase 8)', () => {
+    const line = t(authErrorKey('enrol_code_invalid'))
+    for (const word of ['expired', 'used', 'replaced', 'wrong', 'incorrect', 'foreign', 'already', "another administrator's", 'attempt']) expect(line.toLowerCase(), word).not.toContain(word)
+    expect(line).not.toBe(t(authErrorKey('enrol_forbidden')))
+    expect(line).not.toBe(t(authErrorKey('rate_limited')))
+    // paired control: the check can fail: a sentence that says which part was wrong is caught by it
+    expect('That code has expired.'.toLowerCase()).toContain('expired')
+    // the help text of the code field says where the code comes from, that it is used once and that it expires
+    const hint = t('auth.mfa.enroll.code.hint')
+    expect(hint).toMatch(/printed once/)
+    expect(hint).toMatch(/another administrator/)
+    expect(hint).toMatch(/expires/)
   })
 
   it('every kind the client can raise has its own line, and no two kinds share one (each says its own thing)', () => {
@@ -771,6 +809,53 @@ describe('errorText for the admin API', () => {
       const text = errorText(apiError(code, { reason: 'LEAK' }))
       expect(text, code).not.toBe(t('error.unknown'))
       expect(text, code).not.toContain('LEAK')
+    }
+  })
+})
+
+// ---------- the wait of a rate limit (Phase 8) ----------
+
+describe('the wait of a rate limit', () => {
+  it('is said in words, rounded up, never a number of milliseconds or a code', () => {
+    expect(waitPhrase(1)).toBe('1 second')
+    expect(waitPhrase(0)).toBe('1 second')
+    expect(waitPhrase(Number.NaN)).toBe('1 second')
+    expect(waitPhrase(2)).toBe('2 seconds')
+    expect(waitPhrase(59)).toBe('59 seconds')
+    expect(waitPhrase(60)).toBe('1 minute')
+    expect(waitPhrase(61)).toBe('2 minutes') // up, so nobody tries a moment too early
+    expect(waitPhrase(900)).toBe('15 minutes')
+    expect(waitPhrase(5400)).toBe('90 minutes')
+    expect(waitPhrase(5401)).toBe('2 hours')
+    expect(waitPhrase(3600 * 3)).toBe('3 hours')
+  })
+
+  it('errorText says the wait of an ApiError that carries one, for the user API and the admin API alike, and has a general line for one that does not', () => {
+    const limited = (retryAfterSeconds?: number) => new ApiError({ status: 429, code: 'rate_limited', retryAfterSeconds })
+    expect(errorText(limited(30))).toBe(t('error.rate_limited.wait', { wait: '30 seconds' }))
+    expect(errorText(limited(30))).toContain('30 seconds')
+    expect(errorText(limited(600))).toContain('10 minutes')
+    // control: no wait (or none above zero) is the general line, and a wait is never put on another code
+    expect(errorText(limited())).toBe(t('error.rate_limited'))
+    expect(errorText(limited(0))).toBe(t('error.rate_limited'))
+    expect(errorText(new ApiError({ status: 503, code: 'auth_unavailable', retryAfterSeconds: 30 }))).not.toContain('30 seconds')
+  })
+
+  it('authErrorText says the wait of a sign-in refusal that carries one, and the line of its kind for every other', () => {
+    expect(authErrorText(new AuthError('rate_limited', 429, 120))).toBe(t('auth.error.rate_limited.wait', { wait: '2 minutes' }))
+    expect(authErrorText(new AuthError('rate_limited', 429, 120))).toContain('2 minutes')
+    expect(authErrorText(new AuthError('rate_limited', 429))).toBe(t('auth.error.rate_limited'))
+    expect(authErrorText(new AuthError('rate_limited', 429, 0))).toBe(t('auth.error.rate_limited'))
+    expect(authErrorText(new AuthError('invalid_credentials', 401, 120))).toBe(t('auth.error.invalid_credentials'))
+    expect(authErrorText(new Error('x'))).toBe(t('auth.error.unknown'))
+  })
+
+  it('the lines of a wait stay calm: no code, no exclamation, and the same rules as every other line', () => {
+    for (const key of ['error.rate_limited.wait', 'auth.error.rate_limited.wait', 'common.boot.waiting'] as const) {
+      const line = t(key, { wait: '2 minutes' })
+      expect(line, key).toContain('2 minutes')
+      expect(line, key).not.toContain('!')
+      expect(copyViolations(key, catalogue[key], codeWords), key).toEqual([])
     }
   })
 })

@@ -1,15 +1,16 @@
-// Section 5: the settings (config dials) of a module. Module 2 and 3 are read and edited through the module's own operator API; module 1 has none (its settings are environment variables
-// read at boot), so it shows its note and nothing else. An edit is typed by the setting's `value_type`, needs a reason and is checked by reading the value back from the module, which is
-// what this screen then shows. A setting whose name says it holds a credential is shown only as "[set]" or "[unset]". No value is ever logged.
+// Section 5: the settings (config dials) of a module. Modules 2 and 3 are read and edited through the module's own operator API; module 1's settings are its own console (m1/M1Dials.tsx: the ones it can change while it runs are
+// editable, the rest are read only with the reason). An edit is typed by the setting's `value_type`, needs a reason and is checked by reading the value back from the module, which is what this screen then shows. A setting whose
+// name says it holds a credential is shown only as "[set]" or "[unset]". No value is ever logged.
 import { useMemo, useState } from 'react'
 import { adminModulesApi } from '../../../api/adminModules.ts'
 import type { ConfigDial, ModuleId, OperatedModule } from '../../../api/adminTypesModules.ts'
 import type { ApiError } from '../../../api/errors.ts'
 import { t } from '../../../copy/index.ts'
-import { Button, Checkbox, EmptyState, FormField, Spinner, StatusBadge, Table, TextArea, TextInput, type Column } from '../../../ui/index.ts'
+import { Button, Checkbox, EmptyState, FormField, StatusBadge, Table, TextArea, TextInput, type Column } from '../../../ui/index.ts'
 import { ErrorNotice } from '../../jobs/ErrorNotice.tsx'
 import { useRemote } from '../../jobs/useRemote.ts'
 import { changedFromDefault, displayValue, editorKind, initialDraft, parseDraft, type Draft } from './dialValue.ts'
+import { M1Dials } from './m1/M1Dials.tsx'
 import { ModuleSwitch } from './ModuleSwitch.tsx'
 import { ReasonDialog } from './ReasonDialog.tsx'
 import { ResultNote, type Result } from './ResultNote.tsx'
@@ -26,24 +27,8 @@ export function DialsSection() {
         <p className="mt-1 max-w-prose text-base text-fg-muted">{t('admin.modules.dials.intro')}</p>
       </div>
       <ModuleSwitch label={t('admin.modules.dials.module.label')} value={module} onChange={setModule} modules={['m1', 'm2', 'm3'] as const} />
-      {module === 'm1' ? <ModuleOneNote /> : <OperatedDials key={module} module={module} />}
+      {module === 'm1' ? <M1Dials /> : <OperatedDials key={module} module={module} />}
     </section>
-  )
-}
-
-/** Module 1 has no settings to list: the platform says so (the route reads nothing), and so does this screen. */
-function ModuleOneNote() {
-  const view = useRemote((signal) => adminModulesApi.m1.config({ signal }), [])
-  return (
-    <div className="flex flex-col gap-2">
-      {view.error !== null && <ErrorNotice error={view.error} onRetry={view.retry} />}
-      {view.data === undefined && view.error === null && <Spinner label={t('common.loading')} />}
-      {view.data !== undefined && (
-        <p data-testid="admin-config-m1-note" className="max-w-prose rounded-lg border border-border bg-raised p-4 text-base text-fg">
-          {t('admin.modules.dials.m1.note')}
-        </p>
-      )}
-    </div>
   )
 }
 

@@ -56,7 +56,6 @@ export const adminBreakglass = {
   'admin.breakglass.mfa.working': 'Checking the code',
   'admin.breakglass.mfa.verified': 'The code was accepted. It counts for about a minute: reveal now.',
   'admin.breakglass.mfa.expired': 'The code is no longer fresh. Enter a new one.',
-  'admin.breakglass.mfa.noFactor': 'You have no verified authenticator, so a fresh code cannot be asked for.',
 
   // ---- step 5: the reveal ----
   'admin.breakglass.reveal.title': 'Step 5. Reveal',

@@ -14,7 +14,13 @@
 export const ADMIN_ROUTES: readonly string[] = [
   'GET /v1/admin/me',
   'GET /v1/admin/modules/m1/nodes',
+  'GET /v1/admin/modules/m1/nodes/{id}',
+  'POST /v1/admin/modules/m1/nodes/{id}/{verb}',
+  'PUT /v1/admin/modules/m1/nodes/{id}/warmup-cap',
   'GET /v1/admin/modules/m1/config',
+  'PUT /v1/admin/modules/m1/config/{key}',
+  'POST /v1/admin/modules/m1/config/{key}/clear',
+  'GET /v1/admin/modules/m1/audit',
   'GET /v1/admin/modules/health',
   'GET /v1/admin/ops/stuck-jobs',
   'GET /v1/admin/modules/{module}/accounts',
@@ -53,12 +59,21 @@ export const ADMIN_ROUTES: readonly string[] = [
   'GET /v1/admin/impersonations/current',
   'POST /v1/admin/impersonations/{id}/end',
   'POST /v1/admin/m3/break-glass',
+  'POST /v1/admin/alerts/test',
+  'GET /v1/admin/admins',
+  'POST /v1/admin/admins',
+  'POST /v1/admin/admins/{id}/enrolment-code',
+  'POST /v1/admin/admins/{id}/deactivate',
+  'GET /v1/admin/switches',
+  'POST /v1/admin/switches/{name}/engage',
+  'POST /v1/admin/switches/{name}/release',
 ]
 
 /**
- * The closed list of audit actions: the seventeen of Docs/phase-7-spec.md ("Audit actions"), `content.impersonated_view` (a look at a user's content under a read-only view, Docs/admin-api.md "Read-only impersonation") and `m3.break_glass.reveal`, and the module operations of Docs/admin-api.md ("The audit order, and why":
- * `module.account.<verb>` for each verb, `module.pool.update`, `module.config.update`). A new action in either document fails admin-contract.test.ts until it is here, and TypeScript then asks
- * `AUDIT_ACTION_DRIVEN_BY` who drives it.
+ * The closed list of audit actions: the seventeen of Docs/phase-7-spec.md ("Audit actions"), `content.impersonated_view` (a look at a user's content under a read-only view, Docs/admin-api.md "Read-only impersonation") and `m3.break_glass.reveal`, the module operations of Docs/admin-api.md ("The audit order, and why":
+ * `module.account.<verb>` for each verb, `module.pool.update`, `module.config.update`) and, since Phase 8, the ones that Docs/admin-api.md names with its words "audit row" in the route table (`admin.create`, `admin.enrolment_code.issue`,
+ * `admin.deactivate`, `alert.test`, `switch.engage`, `switch.release`) and the nine of module 1 (the sentence "The audit actions of module 1 are ..."). A new action in either document fails admin-contract.test.ts until it is here,
+ * and TypeScript then asks `AUDIT_ACTION_DRIVEN_BY` who drives it.
  */
 export const AUDIT_ACTIONS = [
   'user.invite',
@@ -88,6 +103,21 @@ export const AUDIT_ACTIONS = [
   'module.account.enable',
   'module.pool.update',
   'module.config.update',
+  'admin.create',
+  'admin.enrolment_code.issue',
+  'admin.deactivate',
+  'alert.test',
+  'switch.engage',
+  'switch.release',
+  'module.m1.node.drain',
+  'module.m1.node.undrain',
+  'module.m1.node.quarantine',
+  'module.m1.node.unquarantine',
+  'module.m1.node.reaudit',
+  'module.m1.node.warmup_cap.set',
+  'module.m1.node.warmup_cap.clear',
+  'module.m1.config.update',
+  'module.m1.config.clear',
 ] as const
 
 export type AuditActionName = (typeof AUDIT_ACTIONS)[number]
@@ -99,7 +129,7 @@ export const MODULE_ACCOUNT_VERBS = ['quarantine', 'unquarantine', 'pause', 'unp
  * Which spec file drives each action once and reads its row. `admin-actions-audit` is this chunk's file; `break-glass` is the break-glass spec (its own agent), which runs after it in file order, so the closing
  * test of admin-actions-audit.spec.ts judges only the actions it drives itself and prints the others.
  */
-export const AUDIT_ACTION_DRIVEN_BY: Record<AuditActionName, 'admin-actions-audit' | 'break-glass'> = {
+export const AUDIT_ACTION_DRIVEN_BY: Record<AuditActionName, 'admin-actions-audit' | 'break-glass' | 'admin-enrolment' | 'admin-breakglass-banner' | 'admin-m1-console' | 'admin-switches'> = {
   'user.invite': 'admin-actions-audit',
   'user.disable': 'admin-actions-audit',
   'user.enable': 'admin-actions-audit',
@@ -127,6 +157,23 @@ export const AUDIT_ACTION_DRIVEN_BY: Record<AuditActionName, 'admin-actions-audi
   'module.account.enable': 'admin-actions-audit',
   'module.pool.update': 'admin-actions-audit',
   'module.config.update': 'admin-actions-audit',
+  // Phase 8: the administrator management is admin-enrolment.spec.ts's (the screens and the rows under the acting administrator); the test alert is admin-breakglass-banner.spec.ts's (the health screen's button)
+  'admin.create': 'admin-enrolment',
+  'admin.enrolment_code.issue': 'admin-enrolment',
+  'admin.deactivate': 'admin-enrolment',
+  'alert.test': 'admin-breakglass-banner',
+  // Phase 8, module 1's console and the panic switch: the specs of the screens that drive them (admin-m1-console.spec.ts, admin-switches.spec.ts) read their rows
+  'switch.engage': 'admin-switches',
+  'switch.release': 'admin-switches',
+  'module.m1.node.drain': 'admin-m1-console',
+  'module.m1.node.undrain': 'admin-m1-console',
+  'module.m1.node.quarantine': 'admin-m1-console',
+  'module.m1.node.unquarantine': 'admin-m1-console',
+  'module.m1.node.reaudit': 'admin-m1-console',
+  'module.m1.node.warmup_cap.set': 'admin-m1-console',
+  'module.m1.node.warmup_cap.clear': 'admin-m1-console',
+  'module.m1.config.update': 'admin-m1-console',
+  'module.m1.config.clear': 'admin-m1-console',
 }
 
 /** The kind of row an action writes: the views of a user's content (`content.items`, `content.template`, `content.message`, `content.impersonated_view`) are `content_view`, every other action is an `action`. */
@@ -152,8 +199,10 @@ export interface SweepRequest {
 }
 
 const FILL: Record<string, readonly string[]> = {
-  // module 2 and module 3 both have accounts and dials; module 1's own routes are rows of the table (no operator API), and any other word is a 404 the handler gives
+  // module 2 and module 3 both have accounts and dials; module 1's own routes are rows of the table (its operator API), and any other word is a 404 the handler gives
   module: ['m2', 'm3'],
+  // a switch that does not exist: the handler answers 404 before it reads the body, so the sweep can never throw the panic switch or a kill switch by accident (the real names are driven by admin-switches.spec.ts)
+  name: ['nosuchswitch'],
   id: [NOBODY],
   verb: ['quarantine'],
   unit: ['m2_bounced'],
@@ -229,10 +278,20 @@ export function sectionOf(md: string, heading: string): string {
 
 /**
  * The closed list of audit actions as the two documents state it: the backticked action names of the section "Audit actions" of Docs/phase-7-spec.md (the seventeen and `m3.break_glass.reveal`), and from
- * Docs/admin-api.md the module operations: `module.account.<verb>` expanded with the verbs the same sentence lists, `module.pool.update` and `module.config.update`. Empty parts are returned empty so the
- * test names which reading found nothing.
+ * Docs/admin-api.md the module operations: `module.account.<verb>` expanded with the verbs the same sentence lists, `module.pool.update` and `module.config.update`; the actions the rows of the route table name
+ * with the words "audit row" (Phase 8) and the nine of module 1 (the sentence "The audit actions of module 1 are ..."). Empty parts are returned empty so the test names which reading found nothing.
  */
-export function docActions(phase7Spec: string, adminApi: string): { fromSpec: string[]; fromModuleRows: string[]; fromUsersSentence: string[]; fromImpersonation: string[] } {
+export function docActions(
+  phase7Spec: string,
+  adminApi: string,
+): {
+  fromSpec: string[]
+  fromModuleRows: string[]
+  fromUsersSentence: string[]
+  fromImpersonation: string[]
+  fromRouteRows: string[]
+  fromM1Sentence: string[]
+} {
   const fromSpec = actionTokens(sectionOf(phase7Spec, '### Audit actions'))
   const api = adminApi.replace(/\r/g, '')
   // "... `action` `module.account.<verb>` (`quarantine`, `unquarantine`, ...), `module.pool.update` or `module.config.update`; ..."
@@ -247,7 +306,14 @@ export function docActions(phase7Spec: string, adminApi: string): { fromSpec: st
   const fromUsersSentence = sentence?.[1] === undefined ? [] : actionTokens(sentence[1])
   // the section "Read-only impersonation" names the action of a look at a user's content under a window (`content.impersonated_view`): the content actions it names
   const fromImpersonation = actionTokens(sectionOf(api, '## Read-only impersonation')).filter((a) => a.startsWith('content.'))
-  return { fromSpec, fromModuleRows, fromUsersSentence, fromImpersonation }
+  // Phase 8: a ROW OF THE ROUTE TABLE names the action it writes in the words "`action` audit row" (`admin.create` audit row, the `alert.test` audit row is written first, `switch.engage` audit row ...): a third statement
+  // of the closed list, and the only one most Phase 8 actions have besides module 1's sentence below (the phase 7 spec's list is closed and is not reopened)
+  const routeRows = api.split('\n').filter((l) => /^\| `(?:GET|POST|PUT) \/v1\/admin\//.test(l))
+  const fromRouteRows = [...new Set(routeRows.flatMap((l) => [...l.matchAll(/`([a-z0-9_]+(?:\.[a-z0-9_]+)+)` audit rows?\b/g)].map((m) => m[1] ?? '')))]
+  // "The audit actions of module 1 are `module.m1.node.drain`, ... and `module.m1.config.clear`; `target_type` is ...": the nine of module 1 in one sentence
+  const m1 = /The audit actions of module 1 are ([^;]*);/.exec(api)
+  const fromM1Sentence = m1?.[1] === undefined ? [] : actionTokens(m1[1])
+  return { fromSpec, fromModuleRows, fromUsersSentence, fromImpersonation, fromRouteRows, fromM1Sentence }
 }
 
 /** The action constants the Go store declares (`Action... = "x.y"`, `BreakGlassAction = "x.y.z"`) in the text of one non-test file of internal/admin. */

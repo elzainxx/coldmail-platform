@@ -1,13 +1,12 @@
-// The module operations page: the gate, the sections, health (the modules and the platform loops, the 15 second refresh), stuck jobs and module 1's nodes. The accounts and the settings have
+// The module operations page: the gate, the sections, health (the modules and the platform loops, the 15 second refresh), stuck jobs and the sections. Module 1's console is m1/m1.test.tsx. The accounts and the settings have
 // their own files. The app is real (router, shell, session); the API is a fake.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '../../../api/errors.ts'
-import { errorText, t } from '../../../copy/index.ts'
+import { t } from '../../../copy/index.ts'
 import { jobStatusText } from '../../../copy/words.ts'
 import { mockApi, renderApp, resetForTest, signInForTest } from '../../../test/helpers.tsx'
 import { HEALTH_POLL_MS } from './HealthSection.tsx'
-import { makeHealth, makeLoops, makeNode, makeRow, makeStuck } from './fixtures.ts'
+import { makeHealth, makeLoops, makeRow, makeStuck } from './fixtures.ts'
 import { LEAK, apiError, openAdmin, requests, seen, type Fetch } from './testkit.ts'
 
 beforeEach(() => {
@@ -94,10 +93,10 @@ describe('health', () => {
     expect(m2.getByText('Database')).toBeInTheDocument()
     expect(m2.getByText('Singleton lock')).toBeInTheDocument()
     expect(m2.getAllByText(t('admin.modules.health.check.ok'))).toHaveLength(2)
-    // configured, and whether the platform holds an operator key: module 2 has one, module 1 has no operator interface
+    // configured, and whether the platform holds an operator key: module 2 has one, module 1 has none in this fixture (the console of module 1 is its own screen: m1/m1.test.tsx)
     expect(m2.getAllByText(t('common.yes'))).toHaveLength(1)
     expect(m2.getByText(t('admin.modules.health.operatorKey.set'))).toBeInTheDocument()
-    expect(card('m1').getByText(t('admin.modules.health.operatorKey.none'))).toBeInTheDocument()
+    expect(card('m1').getByText(t('admin.modules.health.operatorKey.notSet'))).toBeInTheDocument()
     // module 1 has a summary of none: the card says why
     expect(card('m1').getByText(t('admin.modules.health.noSummary.m1'))).toBeInTheDocument()
     expect(card('m1').getByText('Pepper')).toBeInTheDocument()
@@ -344,93 +343,7 @@ describe('stuck jobs', () => {
   })
 })
 
-describe('module 1 nodes', () => {
-  const NODES = 'GET /v1/admin/modules/m1/nodes'
-
-  async function openNodes(answer: unknown): Promise<Fetch> {
-    const { fn } = await openAdmin('/admin/modules?section=nodes', { [NODES]: answer })
-    await screen.findByRole('heading', { level: 2, name: t('admin.modules.nodes.title') })
-    return fn
-  }
-
-  const view = (nodes: unknown[], quarantined: string[] = []) => ({ nodes, quarantined, editable: false, note: 'the platform note' })
-
-  it('says module 1 has no operator controls, and offers no control at all', async () => {
-    await openNodes(view([makeNode()]))
-    await screen.findByTestId('admin-node-row-node-1')
-    expect(screen.getByText(t('admin.modules.nodes.note'))).toBeInTheDocument()
-    const main = screen.getByRole('main')
-    // nothing in the section can change a node: the only button is Refresh and the tabs
-    const buttons = within(main).getAllByRole('button').map((b) => b.textContent)
-    expect(buttons).toEqual([t('admin.modules.refresh')])
-  })
-
-  it('shows a healthy node in words: status, enabled, port 25, the last audit, the warm-up and the promotion', async () => {
-    await openNodes(view([makeNode()]))
-    const row = within(await screen.findByTestId('admin-node-row-node-1'))
-    expect(row.getByText('First node')).toBeInTheDocument()
-    expect(row.getByText(t('admin.modules.nodes.status.active'))).toBeInTheDocument()
-    expect(row.getByText(t('common.yes'))).toBeInTheDocument()
-    expect(row.getByText(t('admin.modules.nodes.port.open'))).toBeInTheDocument()
-    expect(row.getByText(t('admin.modules.nodes.audit.ok'))).toBeInTheDocument()
-    expect(row.getByText(t('admin.modules.nodes.warmup.line', { used: 30, cap: 100 }))).toBeInTheDocument()
-    expect(row.getByText(t('admin.modules.nodes.warmup.today'))).toBeInTheDocument()
-    expect(row.getByText(t('admin.modules.nodes.promotion.promoted'))).toBeInTheDocument()
-    expect(screen.getByText(t('admin.modules.nodes.quarantined.none'))).toBeInTheDocument()
-  })
-
-  it('shows a quarantined node in the quarantine list and in the table, with its failing checks in words and its audit as the evidence', async () => {
-    const bad = makeNode({
-      id: 'node-2',
-      label: null,
-      status: 'quarantined',
-      port25_open: null,
-      promoted: false,
-      last_audit: { at: '2026-12-01T08:00:00Z', ok: false, failed_checks: ['dns', 'ptr', 'weird'] },
-      warmup: { window_start: '2026-11-30T00:00:00Z', used: 5, cap: 50, updated_at: '2026-11-30T20:00:00Z', current: false },
-    })
-    await openNodes(view([makeNode(), bad], ['node-2']))
-    const held = within(await screen.findByTestId('admin-node-quarantined-node-2'))
-    expect(held.getByText(t('admin.modules.nodes.quarantined.item', { id: 'node-2' }))).toBeInTheDocument()
-    expect(held.getByText(t('admin.modules.nodes.status.quarantined'))).toBeInTheDocument()
-    expect(held.getByText(t('admin.modules.nodes.audit.failing'))).toBeInTheDocument()
-    const checks = `${t('admin.modules.nodes.check.dns')}, ${t('admin.modules.nodes.check.ptr')}, ${t('admin.modules.nodes.check.other')}`
-    expect(held.getByText(t('admin.modules.nodes.audit.failed', { checks }))).toBeInTheDocument()
-    expect(document.body.textContent).not.toContain('weird') // a check with no words reads "Another check"
-    const row = within(screen.getByTestId('admin-node-row-node-2'))
-    expect(row.getByText(t('admin.modules.nodes.port.unknown'))).toBeInTheDocument()
-    expect(row.getByText(t('admin.modules.nodes.promotion.not'))).toBeInTheDocument()
-    expect(row.getByText(t('admin.modules.nodes.warmup.line', { used: 5, cap: 50 }))).toBeInTheDocument()
-    // paired control: the healthy node is not in the quarantine list
-    expect(screen.queryByTestId('admin-node-quarantined-node-1')).not.toBeInTheDocument()
-    expect(screen.queryByText(t('admin.modules.nodes.quarantined.none'))).not.toBeInTheDocument()
-  })
-
-  it('shows a node that was activated by hand, a node with no audit and one with no warm-up window', async () => {
-    const n = makeNode({ id: 'node-3', promoted: false, last_audit: null, warmup: null })
-    await openNodes(view([n]))
-    const row = within(await screen.findByTestId('admin-node-row-node-3'))
-    expect(row.getByText(t('admin.modules.nodes.promotion.hand'))).toBeInTheDocument()
-    expect(row.getByText(t('admin.modules.nodes.audit.none'))).toBeInTheDocument()
-    expect(row.getByText(t('admin.modules.nodes.warmup.none'))).toBeInTheDocument()
-  })
-
-  it('says module 1 has no node when the list is empty', async () => {
-    await openNodes(view([]))
-    expect(await screen.findByText(t('admin.modules.nodes.empty.title'))).toBeInTheDocument()
-    expect(screen.getByText(t('admin.modules.nodes.quarantined.none'))).toBeInTheDocument()
-  })
-
-  it('shows the 503 of an install step that was not run with the shared wording and its own explanation', async () => {
-    await openNodes(() => apiError('module_unconfigured', 503, { module: 'm1' }))
-    const line = errorText(new ApiError({ status: 503, code: 'module_unconfigured' }))
-    expect(await screen.findByText(line)).toBeInTheDocument()
-    expect(screen.getByText(t('admin.modules.nodes.unconfigured'))).toBeInTheDocument()
-    expect(screen.getByRole('alert')).toBeInTheDocument()
-    expect(document.body.textContent).not.toContain(LEAK)
-    expect(screen.queryByTestId('admin-node-row-node-1')).not.toBeInTheDocument()
-  })
-
+describe('the sections', () => {
   it('the five sections ask nothing until they are opened: the nodes are not read while health shows', async () => {
     const fn = await openHealth()
     expect(seen(fn).filter((r) => r.path.includes('/nodes') || r.path.includes('/accounts') || r.path.includes('/config') || r.path.includes('stuck'))).toEqual([])
