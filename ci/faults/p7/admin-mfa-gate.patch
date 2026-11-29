@@ -1,14 +1,17 @@
 --- a/internal/adminapi/auth.go
 +++ b/internal/adminapi/auth.go
-@@ -108,11 +108,6 @@
+@@ -113,14 +113,6 @@
  			a.fail(w, r, err)
  			return
  		}
 -		if claims.AAL != aal2 {
 -			a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNoMFA, "method", r.Method, "path", r.URL.Path)
+-			if a.refusedOverLimit(w, r) {
+-				return
+-			}
 -			httpapi.WriteError(w, r, http.StatusForbidden, codeMFARequired, messages[codeMFARequired])
 -			return
 -		}
  		if !sessionLive {
  			a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNoSession, "method", r.Method, "path", r.URL.Path)
- 			httpapi.WriteError(w, r, http.StatusForbidden, codeMFARequired, messages[codeMFARequired])
+ 			if a.refusedOverLimit(w, r) {

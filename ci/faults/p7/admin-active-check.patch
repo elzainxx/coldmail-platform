@@ -1,11 +1,14 @@
 --- a/internal/adminapi/auth.go
 +++ b/internal/adminapi/auth.go
-@@ -100,13 +100,10 @@
+@@ -102,16 +102,10 @@
  		adm, err := a.admins.Authenticate(sctx, t.UserID)
  		sessionLive := err == nil
  		if err != nil && !errors.Is(err, admin.ErrNoSession) {
 -			if errors.Is(err, admin.ErrNotAdmin) {
 -				a.log.InfoContext(r.Context(), "admin route refused", "reason", whyNotAdmin, "method", r.Method, "path", r.URL.Path)
+-				if a.refusedOverLimit(w, r) { // a user probing the admin routes counts against their address like any refused request (Phase 8 B4)
+-					return
+-				}
 -				httpapi.WriteError(w, r, http.StatusForbidden, codeForbidden, messages[codeForbidden])
 +			if !errors.Is(err, admin.ErrNotAdmin) {
 +				a.fail(w, r, err)

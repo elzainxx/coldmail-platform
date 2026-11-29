@@ -73,8 +73,8 @@ M1N_CHAIN_RE='^TestM1Node_Chain'
 M1N_CHAIN_BIN="harness-m1node-chain.test"
 M1N_READY_SECS=90       # how long m1n_outage waits for the restarted control plane to answer /readyz with ready=true over the private network
 M1N_NODE_TOKEN=""
-M1N_OPERATOR_KEY=""
 M1N_T0=$SECONDS
+M1N_OPERATOR_KEY=""   # module 1's operator credential of this run (m1n_mint); empty until then
 
 m1n_ip() { printf '%s.%s' "$M1N_PREFIX" "$1"; }                 # an address of the fixture network: 2 = the fixture, 3 = the node
 m1n_psql() { DC exec -T postgres psql -X -v ON_ERROR_STOP=1 -U supabase_admin -d postgres -tAc "$1"; }
