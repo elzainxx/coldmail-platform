@@ -251,7 +251,8 @@ rec "the dump's partitions exist" "-" "$made created" PASS
 
 # ── 9 every table is there ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 step 9 "every table of the dump exists in the target"
-lack="$(psqlq -v tables="$(paste -sd, "$TMPD/archive-tables.txt")" -c "SELECT coalesce(string_agg(x, ', '), '') FROM unnest(string_to_array(:'tables', ',')) AS x WHERE to_regclass(x) IS NULL" 2>"$TMPD/lack.err")" || bk_die 7 "cannot compare the tables: $(head -c 200 "$TMPD/lack.err")"
+# the query goes in on STDIN: psql does not substitute :'tables' in the text of -c (the first runner run said so: a syntax error at the colon), it does on standard input
+lack="$(echo "SELECT coalesce(string_agg(x, ', '), '') FROM unnest(string_to_array(:'tables', ',')) AS x WHERE to_regclass(x) IS NULL;" | psqli -v tables="$(paste -sd, "$TMPD/archive-tables.txt")" 2>"$TMPD/lack.err")" || bk_die 7 "cannot compare the tables: $(head -c 200 "$TMPD/lack.err")"
 [ -z "$lack" ] || bk_die 7 "the target lacks tables the dump holds data for: $lack — the install steps are not at the dump's level"
 rec "every table of the dump exists" "$NT tables" "$NT tables" PASS
 

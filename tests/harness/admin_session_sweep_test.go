@@ -219,6 +219,10 @@ func TestAdminSession_EveryMethodOfTheStoreRefusesACallerWhoseSessionIsNotLiveAn
 				func(context.Context) (admin.ModuleDone, error) { moduleCalled++; return admin.ModuleDone{}, nil })
 			return err
 		}},
+		{"Store.WriteIntent", func(ctx context.Context, who string) error {
+			_, err := st.WriteIntent(ctx, who, admin.Audit{Action: "sweep.probe", TargetType: "sweep", TargetID: "x", Reason: "the sweep writes a request row"}, "sweepnonce")
+			return err
+		}},
 		{"Store.RunM1Call", func(ctx context.Context, who string) error {
 			_, err := st.RunM1Call(ctx, who, admin.M1Call{Action: admin.M1Actions()[0], Subject: "node-1", Reason: "the sweep calls module 1"},
 				func(context.Context, string) (admin.M1Done, error) { moduleCalled++; return admin.M1Done{}, nil })
