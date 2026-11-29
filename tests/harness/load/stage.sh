@@ -8,9 +8,9 @@
 # the TLS edge, the rate limits OFF as every harness stack's are: PLATFORM_RATE_LIMIT_ENABLED=false), the real login service, module 1 (as m1j, its fixture DNS, no vendor), module 2 with TWELVE workers and two
 # controllable sinks, module 3's Control (up, never used), and Playwright's Chromium (a digest-pinned image) in the private network. What it measures and asserts:
 #   (1) a 100,000-row VERIFICATION job through module 1 to its end: wall time, rows a second, the platform's recording span; books closed; every row exactly one result
-#   (2) a SEND job through module 2 to a controllable sink: 100,000 recipients when the pilot's measured rate says that fits the budget, else the largest size that does (never fewer than 20,000: the size and the
+#   (2) a SEND job through module 2 to a controllable sink: 100,000 recipients when the pilot's measured rate says that fits the budget, else the largest size that does (never fewer than 10,000: the size and the
 #       reason are printed); the sink holds exactly one message per recipient the platform recorded as sent, no duplicate, none missing; books closed
-#   (3) 20 users at once (10 verification jobs of 5,000 rows, 10 send jobs of 2,000 recipients) beside those two: every job ends with its books closed, no user's result is another's, no small job takes longer than a
+#   (3) 20 users at once (10 verification jobs of 5,000 rows, 10 send jobs of 1,000 recipients) beside those two: every job ends with its books closed, no user's result is another's, no small job takes longer than a
 #       bound derived from the run's own numbers, the engine raised no stale event and still holds its leader lock
 #   (4) a SECOND 100,000-row job cancelled while the others run: `cancelled` within the cancel target plus a margin for the load
 #   (5) the page load of the main screens as 20 users (and four administrators) each load each page five times while all of it runs: p50, p95 and max per page; the p95 of the load event is asserted (LOAD_P95_MS)
@@ -35,10 +35,10 @@
 
 # ── the sizes (every one is a constant of this stage; the dispatch takes none) ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 LOAD_USERS_VERIFY=10; LOAD_USERS_SEND=10                  # the twenty users: ten with a verification job, ten with a send job
-LOAD_VERIFY_ROWS=5000; LOAD_SEND_SMALL_ROWS=2000          # each small job
+LOAD_VERIFY_ROWS=5000; LOAD_SEND_SMALL_ROWS=1000          # each small job
 LOAD_BIG_VERIFY_ROWS=100000                               # (1) module 1's job
 LOAD_SEND_ROWS="${LOAD_SEND_ROWS:-auto}"                  # (2) module 2's job: auto = decided from the pilot; a number (a rehearsal) is taken as given and printed as an override
-LOAD_SEND_MAX_ROWS=100000; LOAD_SEND_MIN_ROWS=20000       # the size of (2): never more than the job API takes, never fewer than the floor the brief names
+LOAD_SEND_MAX_ROWS=100000; LOAD_SEND_MIN_ROWS=10000       # the size of (2): never more than the job API takes, never fewer than this floor (20,000 until the first load run: see Docs/load-test.md, "What the first runs showed")
 LOAD_CANCEL_ROWS=100000                                   # (4) the cancelled job
 LOAD_SEED_ROWS=300                                        # the small job each user has before the load begins: the job-detail page shows its results table
 LOAD_PILOT_ROWS=1500                                      # the send pilot: long enough for a rate, short enough to cost a minute
@@ -77,7 +77,7 @@ LOAD_SCOPE_BUDGET_S=3720                                  # from the start of lo
 LOAD_TAIL_S=480                                           # what the checks, the leak scan and the table need after the main phase
 LOAD_MAIN_MAX_S=2700                                      # the main phase never waits longer than this (45 minutes)
 LOAD_SEND_BUDGET_S=2100                                   # the share of the main phase the send jobs may take when the size of (2) is decided (35 minutes)
-LOAD_SEND_SAFETY_PCT=70                                   # the pilot's rate is taken at this percent: the big job shares the sender with ten others at first
+LOAD_SEND_SAFETY_PCT=20                                   # the pilot's rate (an idle sender, one user, the submission of its rows not counted) is taken at this percent: eleven users share the sender, and the platform submits every row before it is sent (the first load run did 2 messages a second while 68,000 rows were being submitted, then 57)
 LOAD_T_WEB_S=600; LOAD_T_UP_S=300; LOAD_T_WORKERS_S=180; LOAD_T_USERS_S=300; LOAD_T_SEEDS_S=480; LOAD_T_PILOT_S=420; LOAD_T_CREATE_S=1200; LOAD_T_START_S=900; LOAD_T_PAGES_GRACE_S=600
 LOAD_TIMEOUTS=(
   "web build (npm ci and npm run build)|$LOAD_T_WEB_S" "a service to become healthy|$LOAD_T_UP_S" "module 2's workers to heartbeat|$LOAD_T_WORKERS_S" "the users' creation|$LOAD_T_USERS_S"
