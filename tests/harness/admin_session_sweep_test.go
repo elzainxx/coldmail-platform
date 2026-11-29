@@ -255,6 +255,9 @@ func TestAdminSession_EveryMethodOfTheStoreRefusesACallerWhoseSessionIsNotLiveAn
 		{"Store.AuditBreakGlass", func(ctx context.Context, who string) error {
 			return st.AuditBreakGlass(ctx, who, admin.BreakGlassAudit{AccountID: someJob, OwnerUserID: mnyUserA, Reason: "the sweep audits a reveal", Outcome: admin.BreakGlassRequested})
 		}},
+		{"Store.AuditAlertTest", func(ctx context.Context, who string) error {
+			return st.AuditAlertTest(ctx, who, "the sweep audits a test alert", "test:00000000000000000000000000000000", "log_only")
+		}},
 		{"Acting.Cancel", func(ctx context.Context, who string) error {
 			_, err := act.Cancel(ctx, who, someJob, "the sweep cancels a job")
 			return err

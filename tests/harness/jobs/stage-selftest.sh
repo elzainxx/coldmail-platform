@@ -484,7 +484,7 @@ verdict "jobs_j8_summary: a J8 line the stage does not know" 1 "J8 printed $((nj
 cat > "$T/j8-env.sh" <<'EOF'
 # stand-ins for what jobs_j8 calls: the scenario program (jobs_scn: it prints what J8_OUT says and exits J8_RC), the instance, module 1's switch and the logs. Every call is traced.
 JOBS_API_A="http://jobs-a:8080"
-: > "$WORK/j8-trace.log"; : > "$WORK/j8-scn.log"
+: > "$WORK/j8-trace.log"; : > "$WORK/j8-scn.log"; : > "$WORK/j8-sql.log"
 jobs_up() { echo "up $1" >> "$WORK/j8-trace.log"; }
 jobs_m1j_vendor() { echo "m1j $1" >> "$WORK/j8-trace.log"; }
 DC() {
@@ -494,6 +494,10 @@ DC() {
         jobs-a) printf 'jobs-a  | {"msg":"a job step took longer than the slow-step limit","job":"%s","step":"cancelling","phases":"cancel 14.9s (failed: timed out)"}\njobs-a  | {"msg":"results recorded","job":"%s"}\njobs-a  | {"msg":"a line of another job","job":"ffffffff-0000-4000-8000-0000000000ff"}\n' "$J8_JOB" "$J8_JOB";;
         m1j)    echo "m1j     | module 1 logged a line";;
       esac
+      return 0;;
+    exec)
+      printf '%s\n' "${@: -1}" >> "$WORK/j8-sql.log"
+      echo "in_flight|6157|6157|STUB-PSQL-ROW"
       return 0;;
   esac
   echo "stub DC $*" >> "$WORK/j8-trace.log"; return 0
@@ -510,7 +514,7 @@ j8run() { # <mode: all (default) | rc1 | rc1nojob | missing:<name> | twice:<name
     J8_JOB="00000000-0000-4000-8000-0000000000e8"; export J8_JOB
     local name mode="${1:-all}" out summary
     summary='{"fact":"bigcancel","job":"'"$J8_JOB"'","rows":100000,"pending":99960,"target_s":60,"status":"cancelled","cancel_to_cancelled_s":41.2,"cancel_to_cancelled_db_s":41,"cancelling_to_completing_db_s":40.1,"completing_to_cancelled_db_s":0.9,"max_results_page_ms":210,"max_module1_status_ms":150,"module1_final":"complete complete=true submitted=99960 settled=600 cancelled=99360 pending=0 cancel_requested=true","charged":590,"verdict":"ok"}'
-    out='{"fact":"created","user":"u","job":"'"$J8_JOB"'","rows":100000}'
+    out='{"fact":"created","user":"u","job":"'"$J8_JOB"'","rows":100000}'$'\n''{"fact":"bigcancel_phase","phase":"start","seconds":3.1,"module_ref":"11111111-2222-4333-8444-555555555555"}'
     for name in "${JOBS_J8_OKS[@]}"; do
       case "$mode" in missing:*) [ "$name" != "${mode#missing:}" ] || continue;; esac
       out="$out"$'\n'"OK $name"
@@ -521,11 +525,13 @@ j8run() { # <mode: all (default) | rc1 | rc1nojob | missing:<name> | twice:<name
     case "$mode" in
       rc1)       J8_RC=1;;
       rc1nojob)  J8_RC=1; out='{"fact":"nothing"}';;
+      rc1noref)  J8_RC=1; out="$(printf '%s\n' "$out" | grep -v '"phase":"start"')";;
     esac
     J8_OUT="$out"; export J8_OUT J8_RC
     ( jobs_j8; echo "RC-OF-J8: $?" ) 2>&1
     echo "TRACE: $(tr '\n' '|' < "$W/j8-trace.log")"
     echo "SCN: $(tr '\n' '|' < "$W/j8-scn.log")"
+    echo "SQL: $(wc -l < "$W/j8-sql.log" | tr -d ' ') statement(s)"
     echo "J8LOG: $(grep -c '^J8 OK ' "$W/jobs-j8.log") lines" ) 2>&1
 }
 out="$(j8run)"; rc=$?
@@ -552,8 +558,19 @@ verdict "jobs_j8: a scenario program that fails is red, naming its exit status a
 verdict "jobs_j8: ... and then prints the whole evidence: the job's last engine lines and module 1's tail" 0 "the last 150 lines of jobs-a that mention job 00000000-0000-4000-8000-0000000000e8" "$out" "$rc"
 verdict "jobs_j8: ... module 1's tail too" 0 "the last 80 lines of module 1 (m1j)" "$out" "$rc"
 verdict "jobs_j8: ... and the failure is the stage's own die, never a green" 0 "DIE: J8: the cancel of a job of 100000 rows" "$out" "$rc" "RC-OF-J8: 0"
+verdict "jobs_j8: ... and the database's own truth about module 1's work items of THAT job, read by the stage after the program ended" 0 "module 1's work items of its job 11111111-2222-4333-8444-555555555555 by status" "$out" "$rc"
+verdict "jobs_j8: ... the rows it read are printed (status, n, locked, ...)" 0 "in_flight|6157|6157|STUB-PSQL-ROW" "$out" "$rc"
+verdict "jobs_j8: ... with the job's cancelled_at against now() and the sessions of the database" 0 "the sessions of the database (state | wait event | n | oldest open transaction | idle for | a query) and the locks not granted" "$out" "$rc"
+verdict "jobs_j8: ... four reads and no more (the items, the job, the sessions, the locks)" 0 "SQL: 4 statement(s)" "$out" "$rc"
+verdict "jobs_j8: the stage's reads of the database are SELECTs, over module 1's tables and the server's views, and name the job's module id" 0 "selects-only" "$(f="$T/j8/j8-sql.log"; [ -s "$f" ] && [ "$(grep -ciE '^select ' "$f")" = 4 ] && ! grep -qiE 'insert|update|delete|truncate|alter|drop|create' "$f" && grep -q "verify.work_items where job_id = '11111111-2222-4333-8444-555555555555'::uuid" "$f" && grep -q 'pg_stat_activity' "$f" && grep -q 'pg_locks' "$f" && echo selects-only || echo WRONG)" 0
+out="$(j8run)"; rc=$?
+verdict "jobs_j8: a GREEN run reads nothing from the database itself (the control of the case above: the reads are for a failure)" 0 "SQL: 0 statement(s)" "$out" "$rc"
 out="$(j8run rc1nojob)"; rc=$?
 verdict "jobs_j8: a failure before the job existed says there is no engine line to read" 0 "the scenario program printed no job id (the job was never created)" "$out" "$rc"
+verdict "jobs_j8: ... (no statement was sent)" 0 "SQL: 0 statement(s)" "$out" "$rc"
+out="$(j8run rc1noref)"; rc=$?
+verdict "jobs_j8: a job that was created and never reached running has the engine's lines but no work item to read" 0 "the scenario program printed no module 1 job id (the job never reached running): there is no work item to read" "$out" "$rc"
+verdict "jobs_j8: ... and the stage sent no statement for it" 0 "SQL: 0 statement(s)" "$out" "$rc"
 
 # ── jobs_not_checked ──
 out="$( WORK="$T"; . "$T/env.sh"; . "$HERE/stage.sh"; jobs_not_checked )"; rc=$?
@@ -669,6 +686,9 @@ verdict "consistency: the instances run with the dial's default (the compose fil
 verdict "consistency: stage J8's default list is the longest list the job API takes (internal/jobs DefaultMaxRows)" 0 "same-limit" "$(a="$(sed -n 's/^[[:space:]]*DefaultMaxRows = \([0-9]*\).*/\1/p' "$ROOT/internal/jobs/validate.go" | head -1)"; b="$( . "$HERE/stage.sh" >/dev/null 2>&1; echo "$JOBS_J8_ROWS" )"; [ -n "$a" ] && [ "$a" = "$b" ] && echo same-limit || echo "store: '$a' stage: '$b'")" 0
 verdict "consistency: J8 cancels through the platform's API as the user (POST /v1/jobs/{id}/cancel), and calls module 1's cancel route itself exactly once, after the window (it must never do the engine's work during the measurement)" 0 "api-then-window" "$(n="$(grep -c '\.Cancel(ctx, b\.ref)' "$BIGC")"; l1="$(grep -n '"/v1/jobs/"+job+"/cancel"' "$BIGC" | head -1 | cut -d: -f1)"; l2="$(grep -n 'termAt := b\.waitTerminal' "$BIGC" | head -1 | cut -d: -f1)"; l3="$(grep -n '\.Cancel(ctx, b\.ref)' "$BIGC" | head -1 | cut -d: -f1)"; [ "$n" = 1 ] && [ -n "$l1" ] && [ -n "$l2" ] && [ -n "$l3" ] && [ "$l1" -lt "$l2" ] && [ "$l2" -lt "$l3" ] && grep -q 'http.MethodPost, "/v1/jobs/"+job+"/cancel"' "$BIGC" && echo api-then-window || echo "calls=$n api=$l1 wait=$l2 hand=$l3")" 0
 verdict "consistency: J8 samples while it waits (every five seconds by default, in a goroutine with a database connection of its own) and prints every sample when it fails" 0 "samples" "$(grep -q 'sample-s", 5' "$BIGC" && grep -q 'go b.sampler(' "$BIGC" && grep -q 'func (b \*bigCancel) printSamples' "$BIGC" && grep -q 'b.printSamples()' "$BIGC" && echo samples || echo WRONG)" 0
+DBGO="$HERE/../jobscenario/bigcancel_db.go"
+verdict "consistency: J8 reads the database's own truth every fifteen seconds by default: module 1's work items of the job by status with their locks, the job's cancelled_at against now(), the sessions and the locks not granted, the job's rows against their work items, and module 1's raw status once at the end" 0 "db-truth" "$(grep -q 'diag-s", 15' "$BIGC" && grep -q 'FROM verify.work_items WHERE job_id = \$1::uuid GROUP BY status' "$DBGO" && grep -q 'locked_by IS NOT NULL' "$DBGO" && grep -q 'verify.jobs WHERE id = \$1::uuid' "$DBGO" && grep -q 'cancelled_at' "$DBGO" && grep -q 'FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() GROUP BY 1, 2, 3 ORDER BY 4 DESC' "$DBGO" && grep -q 'FROM pg_locks WHERE NOT granted' "$DBGO" && grep -q 'FROM verify.job_rows x LEFT JOIN verify.work_items w ON w.id = x.work_item_id WHERE x.job_id' "$DBGO" && grep -q 'func rawM1Status' "$DBGO" && grep -q 'rawM1Status(ctx, user, b.ref)' "$BIGC" && echo db-truth || echo WRONG)" 0
+verdict "consistency: J8's database reads write nothing (the scenario program's file of them holds no INSERT, UPDATE, DELETE or other write, and its one EXPLAIN is never run)" 0 "read-only" "$(! grep -v 'EXPLAIN UPDATE verify' "$DBGO" | grep -qE '(INSERT INTO|UPDATE verify|DELETE FROM|TRUNCATE|ALTER TABLE|DROP |CREATE TABLE|pg_terminate_backend|pg_cancel_backend)' && ! grep -q 'EXPLAIN ANALYZE' "$DBGO" && grep -c '^const bcClaimExplainSQL = `EXPLAIN UPDATE' "$DBGO" | grep -qx 1 && echo read-only || echo WRONG)" 0
 verdict "consistency: J8 runs after J7 and its summary after J7's, in jobs_run (and the stage keeps its lines in jobs-j8.log, emptied at the start of the run)" 0 "ordered" "$(sed -n '/^jobs_run() {/,/^}/p' "$HERE/stage.sh" | grep -E '^  (jobs_j7|jobs_j8|jobs_summary|jobs_j7_summary|jobs_j8_summary);?$' | tr -d ' ;' | tr '\n' ' ' | grep -qx 'jobs_j7 jobs_j8 jobs_summary jobs_j7_summary jobs_j8_summary ' && sed -n '/^jobs_run() {/,/^}/p' "$HERE/stage.sh" | grep -q ': > "\$WORK/jobs-j8.log"' && echo ordered || echo WRONG)" 0
 verdict "consistency: the engine and module 1 are given the time J8 needs: the step timeout is the dial's default (two minutes) and the compose file keeps the instances at the debug level (the walk's own lines are debug)" 0 "debug-and-default" "$(blk="$(awk '$0=="  jobs-a:" {p=1; next} p && /^  [a-z0-9]/ {p=0} p' "$COMPOSE")"; ! printf '%s\n' "$blk" | grep -q 'PLATFORM_JOB_STEP_TIMEOUT_SEC' && printf '%s\n' "$blk" | grep -q 'PLATFORM_LOG_LEVEL: debug' && echo debug-and-default || echo WRONG)" 0
 

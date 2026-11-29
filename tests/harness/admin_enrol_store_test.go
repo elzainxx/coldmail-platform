@@ -407,6 +407,9 @@ func TestAdminEnrol_DeactivatingRefusesAtOnceAndReactivatingStartsFromNothing(t 
 	if err := rolesTry(t, ctx, tx, "SELECT platform.admin_deactivate('"+mnyAdminA+"'::uuid, '"+mnyAdminB+"'::uuid)"); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("platform.admin_deactivate as platform_admin = %v, want permission denied", err)
 	}
+	if err := tx.Rollback(ctx); err != nil { // the connection is the test's superuser one: leave the role switch behind, or the next setup statement runs as platform_admin
+		t.Fatalf("rolling back the role switch: %v", err)
+	}
 	// platform_app can still do nothing to the table itself (the functions are the only way)
 	if _, err := e.pool.Exec(ctx, "UPDATE platform.admins SET disabled_at = now() WHERE id = $1", mnyAdminB); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("a direct UPDATE of platform.admins as platform_app = %v, want permission denied", err)

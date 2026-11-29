@@ -3,7 +3,6 @@
 package harness
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -195,7 +194,7 @@ func TestAdmin_BreakGlass_TheStoreRefusesWhatIsWrongBeforeTheDatabaseAndTheDatab
 	if n := len(bghRows(t, e)); n != 0 {
 		t.Fatalf("%d rows exist after the refusals", n)
 	}
-	if err := store.AuditBreakGlass(context.Background(), mnyAdminA, good); err != nil || len(bghRows(t, e)) != 1 {
+	if err := store.AuditBreakGlass(testCtx(t), mnyAdminA, good); err != nil || len(bghRows(t, e)) != 1 {
 		t.Fatalf("control: %v with %d rows", err, len(bghRows(t, e)))
 	}
 }

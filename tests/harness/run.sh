@@ -30,7 +30,7 @@ PINS_ONLY=0; [ "${1:-}" = "--pins-only" ] && PINS_ONLY=1   # stage 1 only: used 
 # H_SCOPE (the workflow's `scope` input): full = every stage; m2worker = Postgres + the migrations + module 2 + its real worker + the controllable sink + only the TestM2Worker tests (tests/harness/m2worker/stage.sh, m2w_scope_run);
 # m1node = module 1's real node (its own stage file); gotrue = a real GoTrue (tests/harness/gotrue/stage.sh) and only the TestGoTrue tests. A scope builds and starts only what it needs: BUILD_ONLY is the list stage 3 builds (empty = every service).
 SCOPE="${H_SCOPE:-full}"
-case "$SCOPE" in full|m1node|m2worker|gotrue|jobs) ;; sendjobs|sendjobs-m2|sendjobs-m3) ;; e2e) ;; restore) ;; *) echo "H_SCOPE must be full, m1node, m2worker, gotrue, jobs, sendjobs, sendjobs-m2, sendjobs-m3, e2e or restore (got '$SCOPE')"; exit 2;; esac
+[ "$SCOPE" = restore ] || case "$SCOPE" in full|m1node|m2worker|gotrue|jobs) ;; sendjobs|sendjobs-m2|sendjobs-m3) ;; e2e) ;; *) echo "H_SCOPE must be full, m1node, m2worker, gotrue, jobs, sendjobs, sendjobs-m2, sendjobs-m3, e2e or restore (got '$SCOPE')"; exit 2;; esac
 BUILD_ONLY=""
 case "$SCOPE" in
   gotrue)   BUILD_ONLY="migrate-platform migrate-m1 migrate-m2 migrate-m3";;   # stage 4 runs every migration chain; GoTrue itself is an image (docker-compose.gotrue.yml), pulled by digest, never built
@@ -67,7 +67,7 @@ case " ${FULL_INCLUDES:-} " in *" m1node "*) [ "$SCOPE" = full ] && M1N_ON=1;; e
 # m2-worker service, profile m2worker), its credentials, stage 5c, the evidence and PASS-line checks, the exposure of m2-worker and the build tag m2worker of the test binary exist ONLY under H_SCOPE=m2worker, or in the full run once
 # `m2worker` is named in FULL_INCLUDES. M2W_ON is 1 exactly then. TEST_TAGS is the build tags of the test binary: `harness` alone in `full`; a scope adds its own tag (m2worker here; the m1node stage compiles its own).
 M2W_ON=0; M2W_DC=(); M2W_EXPOSE=""; TEST_TAGS="harness"
-case "$SCOPE" in m2worker|sendjobs|sendjobs-m2|sendjobs-m3|restore) M2W_ON=1;; esac   # the senders' scopes need module 2's operator key and its worker's credentials (m2w_mint) and docker-compose.m2worker.yml
+case "$SCOPE" in m2worker|sendjobs|sendjobs-m2|sendjobs-m3) M2W_ON=1;; esac   # the senders' scopes need module 2's operator key and its worker's credentials (m2w_mint) and docker-compose.m2worker.yml
 case " ${FULL_INCLUDES:-} " in *" m2worker "*) [ "$SCOPE" = full ] && M2W_ON=1;; esac
 [ "$M2W_ON" = 1 ] && { M2W_DC=(-f "$HERE/docker-compose.m2worker.yml" --profile m2worker); M2W_EXPOSE="m2-worker"; TEST_TAGS="$TEST_TAGS m2worker"; }
 # A REAL GoTrue (tests/harness/gotrue/stage.sh, docker-compose.gotrue.yml, tests/harness/gotrue_test.go behind the build tag gotrue; Phase 4, chunk B15) is DORMANT in the same way: its compose file (the gotrue service, profile gotrue, and the environment
@@ -81,7 +81,7 @@ case " ${FULL_INCLUDES:-} " in *" gotrue "*) [ "$SCOPE" = full ] && GT_ON=1;; es
 # `m1j` with a fixture DNS, the two platform instances jobs-a and jobs-b with the job engine ON and the fault points armed by name, the scenario program's container), its two secrets, the stages J0-J6 and the build of the scenario program exist
 # ONLY under H_SCOPE=jobs, or in the full run once `jobs` is named in FULL_INCLUDES. JOBS_ON is 1 exactly then. It adds no build tag and no test: the scenario program is a program, compiled by the stage.
 JOBS_ON=0; JOBS_DC=()
-case "$SCOPE" in jobs|sendjobs|sendjobs-m2|sendjobs-m3|restore) JOBS_ON=1;; esac
+case "$SCOPE" in jobs|sendjobs|sendjobs-m2|sendjobs-m3) JOBS_ON=1;; esac
 case " ${FULL_INCLUDES:-} " in *" jobs "*) [ "$SCOPE" = full ] && JOBS_ON=1;; esac
 [ "$JOBS_ON" = 1 ] && JOBS_DC=(-f "$HERE/docker-compose.jobs.yml" --profile jobs)
 # The senders' crash matrix and real outages (tests/harness/jobs/send-stage.sh, docker-compose.sendjobs.yml, the same scenario program; Phase 4 close-out D5 and D6) are DORMANT in the same way: the overlay (module 2's and module 3's
@@ -89,7 +89,7 @@ case " ${FULL_INCLUDES:-} " in *" jobs "*) [ "$SCOPE" = full ] && JOBS_ON=1;; es
 # sendjobs-m3 (which also switch on JOBS_ON and M2W_ON above, for the instances, the scenario program's container and module 2's credentials), or in the full run once `sendjobs` AND `jobs` are named in FULL_INCLUDES.
 # SJ_ON is 1 exactly then; SJ_MODS is the senders it drives. It adds no build tag and no test.
 SJ_ON=0; SJ_DC=(); SJ_MODS=""
-case "$SCOPE" in sendjobs) SJ_ON=1; SJ_MODS="m2 m3";; sendjobs-m2) SJ_ON=1; SJ_MODS="m2";; sendjobs-m3) SJ_ON=1; SJ_MODS="m3";; restore) SJ_ON=1; SJ_MODS="m2 m3";; esac   # restore: the drill uses the senders' overlay, their mint and their infrastructure functions, never the senders' scope run (guarded below)
+case "$SCOPE" in sendjobs) SJ_ON=1; SJ_MODS="m2 m3";; sendjobs-m2) SJ_ON=1; SJ_MODS="m2";; sendjobs-m3) SJ_ON=1; SJ_MODS="m3";; esac
 case " ${FULL_INCLUDES:-} " in *" sendjobs "*) case " ${FULL_INCLUDES:-} " in *" jobs "*) [ "$SCOPE" = full ] && { SJ_ON=1; SJ_MODS="m2 m3"; };; esac;; esac
 [ "$SJ_ON" = 1 ] && SJ_DC=(-f "$HERE/docker-compose.sendjobs.yml")
 # The browser end-to-end scope (tests/harness/e2e/stage.sh, docker-compose.e2e.yml, web/e2e; Phase 6 chunk A9) is DORMANT in the same way and more strictly: E2E_ON is 1 under H_SCOPE=e2e and NOWHERE else (it is not nameable in
@@ -108,6 +108,11 @@ fi
 # which hands every key the stack reads to the stack from a secrets directory the stage keeps (secrets-a, then secrets-b after the restore) and adds the toolbox with the database's client tools.
 RESTORE_ON=0; RESTORE_DC=()
 case "$SCOPE" in restore) RESTORE_ON=1; RESTORE_DC=(-f "$HERE/docker-compose.restore.yml" --profile restore);; esac
+if [ "$RESTORE_ON" = 1 ]; then   # the overlays it runs on, switched on here once like the e2e scope does it (their compose files, their credentials, their exposure names), each block above left as it was
+  M2W_ON=1; M2W_DC=(-f "$HERE/docker-compose.m2worker.yml" --profile m2worker); M2W_EXPOSE="m2-worker"; TEST_TAGS="$TEST_TAGS m2worker"
+  JOBS_ON=1; JOBS_DC=(-f "$HERE/docker-compose.jobs.yml" --profile jobs)
+  SJ_ON=1; SJ_MODS="m2 m3"; SJ_DC=(-f "$HERE/docker-compose.sendjobs.yml")
+fi
 DC() { docker compose --project-directory "$HERE" -f "$HERE/docker-compose.yml" ${M2W_DC[@]+"${M2W_DC[@]}"} ${GT_DC[@]+"${GT_DC[@]}"} ${JOBS_DC[@]+"${JOBS_DC[@]}"} ${SJ_DC[@]+"${SJ_DC[@]}"} ${M1N_FILES[@]+"${M1N_FILES[@]}"} ${E2E_DC[@]+"${E2E_DC[@]}"} ${RESTORE_DC[@]+"${RESTORE_DC[@]}"} --env-file "$WORK/harness.env" --profile probe --profile tests "$@"; }
 banner() { echo; echo "================ [$1] $2"; }
 # drift_evidence LOG: the contract drift gate's own output (internal/contractcheck Session, tests TestM*_ZContractDrift): everything the session printed, whole (the differences, the undeclared calls, the contracts no response reached with the reason
@@ -274,7 +279,7 @@ echo "  minted: 5 database/app passwords, 1 pepper, 1 module-1 queue key, 1 modu
 [ "$JOBS_ON" = 1 ] && jobs_mint   # the job engine's proofs (only when they are on): the JWT secret of the two instances and the secret module 1's per-user keys are derived from, masked, appended to the env file (tests/harness/jobs/stage.sh)
 [ "$SJ_ON" = 1 ] && sj_mint   # the senders' crash matrix (only when it is on; after the jobs overlay's own three secrets are minted, which it must differ from): the secret both instances and the scenario program sign and read the unsubscribe links with, masked, appended to the env file (tests/harness/jobs/send-stage.sh)
 [ "$GT_ON" = 1 ] && gotrue_mint   # a real GoTrue (only when it is on): its JWT secret (48 random bytes in hex) and the password of its database role, masked, appended to the env file (tests/harness/gotrue/stage.sh)
-[ "$RESTORE_ON" = 1 ] && restore_mint   # the restore drill (only when it is on; after jobs_mint and sj_mint, whose secrets it keeps as key files): the age binary and a key pair, the secrets directory secrets-a, the variables docker-compose.restore.yml reads, the test binary (tests/harness/restore/stage.sh)
+[ "$RESTORE_ON" = 1 ] && restore_mint   # the restore drill (only when it is on; after the secrets of the other stages exist, which it keeps as key files): the age binary and a key pair, the secrets directory secrets-a, the variables docker-compose.restore.yml reads, the test binary (tests/harness/restore/stage.sh)
 [ "$E2E_ON" = 1 ] && e2e_mint   # the browser scope (only when it is on; after gotrue_mint: its anon and service-role keys are signed with GoTrue's secret): the unsubscribe secret, the two keys and the test users' passwords, masked, two lines appended to the env file (tests/harness/e2e/stage.sh)
 
 # ── 3. build ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -350,7 +355,8 @@ echo "  first admin created as postgres on the real auth schema; a second run re
 [ "$SCOPE" = m2worker ] && m2w_scope_run   # H_SCOPE=m2worker: module 2's Control, its worker (5c), the TestM2Worker tests and the exposure check, then the end of the run: it never returns
 [ "$SCOPE" = m1node ] && m1n_run_scope     # H_SCOPE=m1node (M1N_ON is 1): the fixtures, module 1's real node, a wired control plane and the TestM1Node tests (stages M1N-1 to M1N-5), then the end of the run: it never returns
 [ "$SCOPE" = jobs ] && jobs_scope_run      # H_SCOPE=jobs (JOBS_ON is 1): module 1 with its fixture DNS, two platform instances, the scenario program, stages J0-J6, the evidence, leak and exposure checks, then the end of the run: it never returns
-[ "$SJ_ON" = 1 ] && [ "$SCOPE" != full ] && [ "$SCOPE" != restore ] && sj_scope_run   # H_SCOPE=sendjobs, sendjobs-m2 or sendjobs-m3 (SJ_ON is 1): the senders, their workers, the sink, the instance jobs-a, stages SJ-0 to SJ-S, the evidence, leak and exposure checks, then the end of the run: it never returns
+[ "$SCOPE" = restore ] && SJ_ON=0   # the overlay and the mint above took what the restore drill needs of the senders; its own scope run is below and this one is not for it
+[ "$SJ_ON" = 1 ] && [ "$SCOPE" != full ] && sj_scope_run   # H_SCOPE=sendjobs, sendjobs-m2 or sendjobs-m3 (SJ_ON is 1): the senders, their workers, the sink, the instance jobs-a, stages SJ-0 to SJ-S, the evidence, leak and exposure checks, then the end of the run: it never returns
 [ "$SCOPE" = gotrue ] && gotrue_scope_run  # H_SCOPE=gotrue (GT_ON is 1): GoTrue (5d), the TestGoTrue tests, the secret-leak and exposure checks, then the end of the run: it never returns
 [ "$SCOPE" = restore ] && restore_scope_run  # H_SCOPE=restore (RESTORE_ON is 1): the first stack, the backup, the destroy, the restore from the backup alone, the checks and the negative controls (stages R1 to R9), then the end of the run: it never returns
 [ "$SCOPE" = e2e ] && e2e_scope_run          # H_SCOPE=e2e (E2E_ON is 1): the web app built, GoTrue, modules 1 to 3, the platform behind the TLS edge, the users, the browser (stages E1 to E9), the evidence, leak and exposure checks, then the end of the run: it never returns

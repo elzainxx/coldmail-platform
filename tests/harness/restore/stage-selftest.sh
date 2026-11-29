@@ -243,13 +243,13 @@ for s in m2 m3 harness-tests; do
   verdict "consistency: the overlay's service $s is defined in the base compose file" 0 "  $s:" "$(grep -m1 "^  $s:" "$HARNESS/docker-compose.yml")" 0
 done
 RUN="$HARNESS/run.sh"
-verdict "consistency: run.sh allows the scope" 0 "restore) ;;" "$(grep -m1 '^case "\$SCOPE" in full' "$RUN" | grep -o 'restore) ;;')" 0
+verdict "consistency: run.sh allows the scope (a test of its own in front of the case line, so the line the other stages' selftests read is untouched)" 0 '[ "$SCOPE" = restore ] ||' "$(grep -m1 'case "\$SCOPE" in full' "$RUN" | grep -o '\[ "\$SCOPE" = restore \] ||')" 0
 verdict "consistency: run.sh sources the stage" 0 'restore/stage.sh' "$(grep -m1 '^\. "\$HERE/restore/stage.sh"' "$RUN")" 0
 verdict "consistency: run.sh calls restore_mint only under its guard" 0 '[ "$RESTORE_ON" = 1 ] && restore_mint' "$(grep -o '\[ "\$RESTORE_ON" = 1 \] && restore_mint' "$RUN" | head -1)" 0
 verdict "consistency: run.sh runs the scope only for H_SCOPE=restore" 0 '[ "$SCOPE" = restore ] && restore_scope_run' "$(grep -o '\[ "\$SCOPE" = restore \] && restore_scope_run' "$RUN" | head -1)" 0
 verdict "consistency: RESTORE_ON is 1 under the scope and nowhere else" 0 'restore) RESTORE_ON=1' "$(grep -o 'restore) RESTORE_ON=1' "$RUN" | head -1)" 0 "FULL_INCLUDES=\"m2worker m1node restore"
 verdict "consistency: the compose command line of run.sh reads the overlay's files" 0 'RESTORE_DC[@]' "$(grep -m1 '^DC()' "$RUN" | grep -o 'RESTORE_DC\[@\]' | head -1)" 0
-verdict "consistency: the senders' scope run is not started for this scope" 0 '"$SCOPE" != restore ] && sj_scope_run' "$(grep -o '"\$SCOPE" != restore \] && sj_scope_run' "$RUN" | head -1)" 0
+verdict "consistency: the senders' scope run is not started for this scope (its switch is turned off on a line of its own, before the line that runs it)" 0 '[ "$SCOPE" = restore ] && SJ_ON=0' "$(grep -o '\[ "\$SCOPE" = restore \] && SJ_ON=0' "$RUN" | head -1)" 0
 verdict "consistency: FULL_INCLUDES does not name the scope" 0 "no" "$(grep -m1 '^FULL_INCLUDES=' "$RUN" | grep -q restore && echo yes || echo no)" 0
 bo="$(grep -m1 '^  restore) *BUILD_ONLY=' "$RUN" | sed 's/^[^"]*"\([^"]*\)".*/\1/')"
 for s in migrate-platform migrate-m1 migrate-m2 migrate-m3 m1j jobsdns m2 m2-worker m3 m3-worker m3-worker-2 m3-worker-3 smtp-ctl m3dns jobs-a; do

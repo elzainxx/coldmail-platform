@@ -780,6 +780,9 @@ jobs_j7_summary() {
 # the evidence of where the time goes: the samples (every five seconds: the job's status and results, module 1's own totals and how long they took to read, one page of the platform's results and how long it took),
 # module 1's cancel route called by hand once the window has passed, the engine's own slow-step lines for the job and the tails of the two logs. The books are then checked against module 1's own report (every row
 # one result, the reserve closed and released once, charges only for rows module 1 settled, the drift views empty).
+# THE DATABASE'S OWN TRUTH (a cancel that stuck with rows neither cancelled nor settled): the scenario program reads module 1's work items of the job by status (with their locks), the job's cancelled_at, the sessions and
+# locks of the database and the claim's plan every 15 seconds (the facts bigcancel_db) and module 1's raw status body at the end; on a failure the stage reads the work items, the job and the sessions once more itself
+# (jobs_j8_dbtruth) after the program has exited.
 # The numbers to read: the `{"fact":"bigcancel",...}` line (cancel_to_cancelled_s, cancel_to_cancelled_db_s, cancelling_to_completing_db_s, module1_cancel_route_s, max_results_page_ms) and, in the evidence,
 # the lines `a job step took longer than the slow-step limit` (their `phases` say how long the cancel call, module 1's listing and the recording of the pages took).
 JOBS_J8_ROWS="${JOBS_J8_ROWS:-100000}"       # J8: a list of this many lines (20 malformed and 20 repeats among them)
@@ -805,10 +808,11 @@ JOBS_J8_OKS=(
   control_checks_detect_corruption
 )
 
-# jobs_j8_evidence <job> [full|slow]: what the platform's instance logged for the job: always the engine's slow-step lines (a step over five seconds, with where its time went) and how many there were; with `full` (the
-# stage failed) also the last 150 lines that mention the job and the last 80 lines of module 1. The job's id and the engine's own words are in these lines; no token, key or address is.
+# jobs_j8_evidence <job> [full|slow] [module 1's id of the job]: what the platform's instance logged for the job: always the engine's slow-step lines (a step over five seconds, with where its time went) and how many
+# there were; with `full` (the stage failed) also the last 150 lines that mention the job, the last 80 lines of module 1 and the database's own truth about module 1's work items of the job (jobs_j8_dbtruth). The job's
+# id and the engine's own words are in these lines; no token, key or address is.
 jobs_j8_evidence() {
-  local job="$1" mode="${2:-full}" lines n
+  local job="$1" mode="${2:-full}" ref="${3:-}" lines n
   if [ -z "$job" ]; then echo "  J8 evidence: the scenario program printed no job id (the job was never created): there is no engine line to read"; return 0; fi
   lines="$(DC logs --no-color jobs-a 2>&1 | grep -F "\"job\":\"$job\"" || true)"
   n="$(printf '%s\n' "$lines" | grep -cF 'a job step took longer than the slow-step limit' || true)"
@@ -819,20 +823,41 @@ jobs_j8_evidence() {
     printf '%s\n' "$lines" | tail -150 | cut -c1-700 | sed 's/^/     | /'
     echo "  ---- J8 evidence: the last 80 lines of module 1 (m1j) ----"
     DC logs --no-color --tail 80 m1j 2>&1 | cut -c1-500 | sed 's/^/     | /'
+    jobs_j8_dbtruth "$ref"
   fi
+}
+
+# jobs_j8_dbtruth <module 1's id of the job>: module 1's work items of the job as the DATABASE has them, read by the stage itself (the superuser of the postgres container) once the scenario program has exited, so that it shows
+# what is still held when nothing of ours is running: the items by status (how many hold a lock, when the oldest and newest were locked, the earliest and latest not_before, the highest attempt, who holds them), the
+# job's cancelled_at against now(), and every session of the database that is not idle (a long transaction, an idle-in-transaction session, a session waiting for a lock), with the number of locks not granted.
+# The scenario program reads the same things every 15 seconds while it waits (bigcancel_db.go, the facts bigcancel_db); this is the last look, from outside it. Read-only. The id is checked to be a uuid first.
+jobs_j8_dbtruth() {
+  local ref="$1"
+  case "$ref" in
+    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+    *) echo "  J8 evidence: the scenario program printed no module 1 job id (the job never reached running): there is no work item to read"; return 0;;
+  esac
+  echo "  ---- J8 evidence: module 1's work items of its job $ref by status, read by the stage after the scenario program ended (status | n | locked | oldest lock | newest lock | earliest not_before | latest not_before | max attempt | held by) ----"
+  jobs_psql_su "select status, count(*), count(*) filter (where locked_by is not null), coalesce(min(locked_at)::text,'-'), coalesce(max(locked_at)::text,'-'), coalesce(min(not_before)::text,'-'), coalesce(max(not_before)::text,'-'), coalesce(max(attempt),0), coalesce(string_agg(distinct locked_by, ',') filter (where locked_by is not null),'-') from verify.work_items where job_id = '$ref'::uuid group by status order by 1" 2>&1 | cut -c1-400 | sed 's/^/     | /'
+  echo "  ---- J8 evidence: the job's cancelled_at against now() (cancelled_at | now | total_count | settled_count) ----"
+  jobs_psql_su "select coalesce(cancelled_at::text,'-'), now()::text, total_count, settled_count from verify.jobs where id = '$ref'::uuid" 2>&1 | cut -c1-300 | sed 's/^/     | /'
+  echo "  ---- J8 evidence: the sessions of the database (state | wait event | n | oldest open transaction | idle for | a query) and the locks not granted ----"
+  jobs_psql_su "select coalesce(state,'-'), coalesce(wait_event_type,'-') || '/' || coalesce(wait_event,'-'), count(*), coalesce(max(now() - xact_start)::text,'-'), coalesce(max(now() - state_change)::text,'-'), replace(left(coalesce(min(query),'-'),120), chr(10), ' ') from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() group by 1, 2 order by 3 desc" 2>&1 | cut -c1-400 | sed 's/^/     | /'
+  jobs_psql_su "select 'locks not granted: ' || count(*) from pg_locks where not granted" 2>&1 | sed 's/^/     | /'
 }
 
 jobs_j8() {
   STAGE=jobs-bigcancel; banner J8 "a cancel of a big job: a verification job of $JOBS_J8_ROWS lines is cancelled by its user as soon as module 1 holds it; the platform job must be cancelled within the target of PLATFORM_CANCEL_TARGET_SECONDS (its default), the books must close, and where the time goes is measured"
-  local f job name c total
+  local f job ref name c total
   : > "$WORK/jobs-j8.log"
   DC stop -t 10 jobs-b >/dev/null 2>&1 || true                          # ONE instance: the one that serves the requests is the one whose engine and log are read
   jobs_up jobs-a ""
   jobs_m1j_vendor off                                                    # module 1 as stages J1 to J4 ran it: J7 left its vendor fallback ON and wired to the stand-in, and a list of NXDOMAIN names must not reach it
   jobs_scn bigcancel --api "$JOBS_API_A" --rows "$JOBS_J8_ROWS"
   f="$(jobs_fact created)"; job="$(jobs_get "$f" job)"
+  ref="$(jobs_get "$(printf '%s\n' "$JOBS_OUT" | grep -m1 '"phase":"start"' || true)" module_ref)"      # module 1's own id of the job (verify.jobs.id), once the engine has started it
   if [ "$JOBS_RC" != 0 ]; then
-    jobs_j8_evidence "$job" full
+    jobs_j8_evidence "$job" full "$ref"
     die "J8: the cancel of a job of $JOBS_J8_ROWS rows: the scenario program exited $JOBS_RC (its reason, the evidence and every sample are above)"
   fi
   for name in "${JOBS_J8_OKS[@]}"; do

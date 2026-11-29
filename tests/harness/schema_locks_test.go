@@ -43,6 +43,7 @@ var shapePKExceptions = map[string]shapePKException{
 	"platform.suppressions":      {[]string{"user_id:uuid", "email:text"}, "one row per suppressed address per user: the composite key (user_id, email) is what makes suppressing the same address twice impossible"},
 	"platform.reserves":          {[]string{"reserve_id:bigint"}, "one row per reserve: the key IS the ledger id of the reserve row it describes (a foreign key to platform.ledger written by the ledger trigger), so a second row for one reserve is impossible and no surrogate id can drift from it"},
 	"platform.job_results":       {[]string{"job_id:uuid", "item_ref:uuid"}, "one result per job row: the key (job_id, item_ref) IS the row it explains (a composite foreign key to platform.job_rows), so a row has one outcome and a result cannot name a row of another job"},
+	"platform.admin_sessions":    {[]string{"session_id:uuid", "admin_id:uuid"}, "one row per (login session, administrator): the key is the GoTrue session id the access token carries plus the administrator it was verified for, so a session has one row per administrator and the lookup the admin guard makes on every call is a primary-key probe"},
 	"platform.job_transitions":   {[]string{"from_status:text", "to_status:text"}, "one row per legal move of a job: the composite key (from_status, to_status) is what the lifecycle guard looks a move up by, so a move cannot be legal twice or carry two sets of actors"},
 }
 

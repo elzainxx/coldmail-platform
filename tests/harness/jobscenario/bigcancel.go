@@ -38,6 +38,9 @@ import (
 //	bigcancel_sample   t (seconds since the cancel request), the job's status, its results (all, and module 1's), module 1's own totals read with the user's key and how long that read took, and how long
 //	                   one `GET /v1/jobs/{id}/results?limit=1000` page of the platform took
 //	bigcancel_m1_cancel  (only when the window passed) module 1's cancel route called by hand: its seconds and its answer or its failure
+//	bigcancel_db       the DATABASE's own truth about the job (bigcancel_db.go), at the first sample, about every 15 seconds and once at the end: module 1's work items of the job by status with their locks,
+//	                   the job's cancelled_at against now(), the sessions and locks of the database, the job's rows against their work items, the table's statistics, and once the plan of the claim
+//	bigcancel_m1_status_raw  module 1's own GET /v1/jobs/{id} body, once at the end
 //	bigcancel          the summary: the seconds from the cancel request to `cancelled` by this program's clock and by the database's, the database's split (cancelling to completing, completing to
 //	                   cancelled), module 1's own totals at the end, the slowest page and the slowest status read of the samples
 
@@ -69,23 +72,32 @@ var bigCancelPath = []string{"draft>previewed", "previewed>confirmed", "confirme
 // bigCancelMinSweep is how many rows module 1 must have cancelled for the proof to be a proof of a BIG sweep: the job of 10,240 rows that passes today is the floor.
 const bigCancelMinSweep = 10000
 
-// m1Client is module 1's adapter for a user, with the key the platform derives for them (the scenario reads module 1's own report with it, as verify does).
-func m1Client(user string, timeout time.Duration, retries int) (*m1.Adapter, error) {
+// m1Key is the caller key the platform derives for a user (the secret and key version the instances were given): the scenario reads module 1's own report with it, as verify does.
+func m1Key(user string) (config.Secret, error) {
 	secret, err := env("JOBS_M1_KEY_SECRET")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	version := 1
 	if v := envOr("JOBS_M1_KEY_VERSION", "1"); v != "1" {
 		n, perr := strconv.Atoi(v)
 		if perr != nil {
-			return nil, failf(exitFail, "JOBS_M1_KEY_VERSION is not a number")
+			return "", failf(exitFail, "JOBS_M1_KEY_VERSION is not a number")
 		}
 		version = n
 	}
 	derived, err := tenant.DeriveM1KeyVersion(config.Secret(secret), version, user)
 	if err != nil {
-		return nil, failf(exitFail, "the user's module 1 key cannot be derived: %v", err)
+		return "", failf(exitFail, "the user's module 1 key cannot be derived: %v", err)
+	}
+	return derived, nil
+}
+
+// m1Client is module 1's adapter for a user, with that key.
+func m1Client(user string, timeout time.Duration, retries int) (*m1.Adapter, error) {
+	derived, err := m1Key(user)
+	if err != nil {
+		return nil, err
 	}
 	ad, err := m1.New(envOr("JOBS_M1_URL", "http://m1:8080"), derived, nil, modclient.Options{Timeout: timeout, Retries: retries, Backoff: 250 * time.Millisecond})
 	if err != nil {
@@ -131,6 +143,7 @@ type bigCancel struct {
 	rows, pending int
 	target        time.Duration
 	grace, diag   time.Duration // how long the wait went on after the target, and after module 1's cancel route was called by hand
+	diagEvery     time.Duration // how often the database's own truth about the job is read (bigcancel_db.go)
 
 	mu      sync.Mutex
 	samples []bcSample
@@ -212,8 +225,13 @@ func (b *bigCancel) sampler(ctx context.Context, t0 time.Time, every time.Durati
 	}
 	tick := time.NewTicker(every)
 	defer tick.Stop()
+	var lastDB time.Time
 	for {
 		b.addSample(b.sampleOnce(ctx, d, ad, t0))
+		if first := lastDB.IsZero(); first || time.Since(lastDB) >= b.diagEvery { // the database's own truth: at the first sample and then about every diagEvery (15 s)
+			printDB(time.Since(t0).Seconds(), dbTruth(ctx, d, b.ref, first))
+			lastDB = time.Now()
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -258,11 +276,13 @@ func cmdBigCancel(args []string) error {
 	fs.IntVar(&startTimeout, "start-timeout", 900, "seconds to wait for the engine to start the job (module 1 takes the whole list in one request)")
 	fs.IntVar(&diagWait, "diag-wait", 180, "seconds to wait after module 1's cancel route was called by hand (only when the window passed with the job not terminal)")
 	fs.IntVar(&sampleEvery, "sample-s", 5, "seconds between two samples")
+	var diagEvery int
+	fs.IntVar(&diagEvery, "diag-s", 15, "seconds between two reads of the database's own truth about the job (module 1's work items by status, the sessions, the locks: bigcancel_db.go)")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
-	if rows < 1000 || rows > 100000 || target < 1 || grace < 0 || startTimeout < 10 || diagWait < 0 || sampleEvery < 1 {
-		return failf(exitUsage, "--rows is 1000 to 100000, --target at least 1, --grace and --diag-wait at least 0, --start-timeout at least 10, --sample-s at least 1")
+	if rows < 1000 || rows > 100000 || target < 1 || grace < 0 || startTimeout < 10 || diagWait < 0 || sampleEvery < 1 || diagEvery < 1 {
+		return failf(exitUsage, "--rows is 1000 to 100000, --target at least 1, --grace and --diag-wait at least 0, --start-timeout at least 10, --sample-s and --diag-s at least 1")
 	}
 	ctx, cancel := ctxFor(75 * time.Minute)
 	defer cancel()
@@ -275,7 +295,7 @@ func cmdBigCancel(args []string) error {
 		return err
 	}
 	defer d.close()
-	b := &bigCancel{d: d, sg: sg, api: api, rows: rows, target: time.Duration(target) * time.Second, grace: time.Duration(grace) * time.Second, diag: time.Duration(diagWait) * time.Second, clientSeconds: -1, dbSeconds: -1, toCompleting: -1, toCancelled: -1, m1CancelS: -1, seen: map[string]float64{}}
+	b := &bigCancel{d: d, sg: sg, api: api, rows: rows, target: time.Duration(target) * time.Second, grace: time.Duration(grace) * time.Second, diag: time.Duration(diagWait) * time.Second, diagEvery: time.Duration(diagEvery) * time.Second, clientSeconds: -1, dbSeconds: -1, toCompleting: -1, toCancelled: -1, m1CancelS: -1, seen: map[string]float64{}}
 	err = b.run(ctx, bad, dup, grace, startTimeout, diagWait, sampleEvery)
 	if b.job != "" {
 		b.failed = b.failed || err != nil
@@ -386,6 +406,9 @@ func (b *bigCancel) run(ctx context.Context, bad, dup, grace, startTimeout, diag
 	}
 	stopSampler()
 	<-done
+	// the last look, whatever the verdict: the database's own truth once more (with the claim's plan) and module 1's raw status body, before anything else is read
+	printDB(time.Since(t0).Seconds(), dbTruth(ctx, b.d, b.ref, true))
+	rawM1Status(ctx, user, b.ref)
 	return b.verify(ctx, t0, termAt)
 }
 
