@@ -217,6 +217,22 @@ func cmdLoadSink(args []string) error {
 		if int(msent) != total {
 			p = append(p, fmt.Sprintf("module 2's own table says %d job(s) sent, the sink holds %d message(s) for the job's recipients", msent, total))
 		}
+		if len(p) > 0 {
+			// the evidence a duplicate needs to be explained: what module 2's own transitions of this campaign's jobs were (who moved them from which state to which, how many times): a job that went
+			// sending -> queued by the reclaim loop and was sent again is a lease that expired before the first send reported
+			rs, qerr := d.c.Query(ctx, `SELECT actor::text, COALESCE(from_state::text, '-'), to_state::text, count(*), count(DISTINCT job_id)
+				FROM send_managed.job_events WHERE job_id IN (SELECT id FROM send_managed.jobs WHERE campaign_id = $1::uuid) GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, ids[i])
+			if qerr == nil {
+				for rs.Next() {
+					var actor, from, to string
+					var n, jobsN int64
+					if rs.Scan(&actor, &from, &to, &n, &jobsN) == nil {
+						fact("load_sink_transition", "label", label, "actor", actor, "from", from, "to", to, "events", n, "jobs", jobsN)
+					}
+				}
+				rs.Close()
+			}
+		}
 		for _, s := range p {
 			problems = append(problems, label+": "+s)
 		}
