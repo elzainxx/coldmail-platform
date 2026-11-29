@@ -22,6 +22,7 @@ on:
   push:
     branches:
       - main
+      - p8-s-sec   # Phase 8 scratch branch: the workflow cannot be dispatched before it is on the default branch; removed again when the phase closes (the C4 chunk)
     tags:
       - 'phase-*'
   workflow_dispatch:
