@@ -128,8 +128,11 @@ func TestRestoreDrill_3_RestoredStateEqualsTheBackup(t *testing.T) {
 	rsCompare(t, "module 3 account id", want.M3AccountID, got.M3AccountID)
 	rsCompare(t, "module 3 stored credential (md5 of the ciphertext)", want.M3Cipher, got.M3Cipher)
 	rsCompare(t, "module 2 stored credential (md5 of the ciphertext)", want.M2Cipher, got.M2Cipher)
-	rsCompare(t, "module 1 verification log rows", want.M1Verifs, got.M1Verifs)
+	// module 1 is up on the restored database and its drainer has appended to its verification log since (it resumes the queue by itself, before and without the platform): the log only GROWS. What the backup held must
+	// still be there byte for byte: the first rows (by the log's own created_at and id) have the recorded digest.
+	rsAppendOnly(t, c, "module 1 verification log (oldest rows)", "verify.verifications", "true", "created_at, id", want.M1Verifs, want.M1VerifsDigest)
 	rsCompare(t, "module 1 jobs", want.M1Jobs, got.M1Jobs)
+	rsPrefixControls(t, c, want)
 	// the invariants of the platform on the restored rows
 	for _, v := range []string{"balance_drift", "reserve_overdrawn", "job_settlement_drift"} {
 		n := rsCount(t, c, "count platform."+v, "SELECT count(*) FROM platform."+v)
@@ -234,6 +237,11 @@ func TestRestoreDrill_6_ResumedJobClosedItsBooks(t *testing.T) {
 	if got.LedgerRows <= want.LedgerRows {
 		t.Errorf("the ledger has %d rows, no more than the %d of the backup: nothing was charged after the restore", got.LedgerRows, want.LedgerRows)
 	}
+	// the tables that only grow: what the backup held is still there, byte for byte, and the resumed work only appended to it
+	rsAppendOnly(t, c, "ledger (the rows of the backup)", "platform.ledger", "true", "id", want.LedgerRows, want.LedgerRowDigest)
+	rsAppendOnly(t, c, "job events (the rows of the backup)", "platform.job_events", "true", "id", want.EventRows, want.EventDigest)
+	rsAppendOnly(t, c, "the held job's results (those of the backup)", "platform.job_results", "job_id = '"+sc.HeldJob+"'::uuid", "created_at, item_ref", want.HeldResults, want.HeldResultsDigest)
+	rsAppendOnly(t, c, "module 1 verification log (oldest rows)", "verify.verifications", "true", "created_at, id", want.M1Verifs, want.M1VerifsDigest)
 	for _, v := range []string{"balance_drift", "reserve_overdrawn", "job_settlement_drift"} {
 		if n := rsCount(t, c, "count platform."+v, "SELECT count(*) FROM platform."+v); n != 0 {
 			t.Errorf("platform.%s holds %d row(s) after the job resumed, want none", v, n)

@@ -86,6 +86,15 @@ type rsState struct {
 	M1Verifs     int64            `json:"m1_verifications"`
 	ProbeRows    int64            `json:"probe_rows"` // rows of module 1's verification log that hold the probe's hash
 	M1Jobs       int64            `json:"m1_jobs"`
+
+	// The tables that only GROW after the restore: module 1's drainer appends to its verification log as soon as module 1 is up, and the resumed engine appends to the ledger, the job events and the held job's results.
+	// For each the record holds the count and an order-independent digest of ALL the rows of that moment; after the restore the check is "at least as many rows, and the FIRST <count> rows (by the table's own order)
+	// have the same digest": a restore that lost, altered or reordered a row of the backup is red, a row appended since is not.
+	M1VerifsDigest    string `json:"m1_verifications_digest"` // verify.verifications, by (created_at, id)
+	LedgerRowDigest   string `json:"ledger_row_digest"`       // platform.ledger, by id
+	EventRows         int64  `json:"event_rows"`
+	EventDigest       string `json:"event_digest"`        // platform.job_events, by id
+	HeldResultsDigest string `json:"held_results_digest"` // platform.job_results of the held job, by (created_at, item_ref)
 }
 
 func rsDir(t *testing.T) string {
@@ -196,6 +205,9 @@ func rsReadState(t *testing.T, c *pgx.Conn, sc rsScenario, seed rsSeed) rsState 
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	if !rsIsUUID(sc.HeldJob) {
+		t.Fatalf("the held job id %q is not a lower-case uuid: it is written into the digest statements, so it is checked", sc.HeldJob)
+	}
 	st := rsState{RecordedAt: time.Now().UTC().Format(time.RFC3339), JobsByStatus: map[string]int64{}, LedgerKinds: map[string]int64{}}
 	rows, err := c.Query(ctx, `SELECT user_id::text, module_id, available, reserved FROM platform.balances ORDER BY user_id, module_id`)
 	if err != nil {
@@ -257,6 +269,11 @@ func rsReadState(t *testing.T, c *pgx.Conn, sc rsScenario, seed rsSeed) rsState 
 	st.HeldReserve = []int64{reserved, charged, released}
 	st.M1Verifs = rsCount(t, c, "count module 1's verification log", `SELECT count(*) FROM verify.verifications`)
 	st.M1Jobs = rsCount(t, c, "count module 1's jobs", `SELECT count(*) FROM verify.jobs`)
+	_, st.M1VerifsDigest = rsPrefixDigest(t, c, "verify.verifications", "true", "created_at, id", st.M1Verifs)
+	_, st.LedgerRowDigest = rsPrefixDigest(t, c, "platform.ledger", "true", "id", st.LedgerRows)
+	st.EventRows = rsCount(t, c, "count platform.job_events", `SELECT count(*) FROM platform.job_events`)
+	_, st.EventDigest = rsPrefixDigest(t, c, "platform.job_events", "true", "id", st.EventRows)
+	_, st.HeldResultsDigest = rsPrefixDigest(t, c, "platform.job_results", "job_id = '"+sc.HeldJob+"'::uuid", "created_at, item_ref", st.HeldResults)
 	if seed.ProbeHash != "" {
 		st.ProbeRows = rsCount(t, c, "count the probe's log rows", `SELECT count(*) FROM verify.verifications WHERE email_hash = decode($1, 'hex')`, seed.ProbeHash)
 	}
@@ -271,6 +288,138 @@ func rsCompare(t *testing.T, what string, before, after any) {
 		return
 	}
 	t.Errorf("COMPARE %s DIFFERS: before the destroy %v, after the restore %v", what, rsClip(fmt.Sprint(before)), rsClip(fmt.Sprint(after)))
+}
+
+// rsPrefixDigest returns how many rows the first n rows of `from` (restricted by `where`, in the order `orderBy`) are, and an order-independent digest of them: the MD5 of the sorted MD5s of each row's text. The pieces
+// are constants of this file (never a user's text), so they are written into the statement; n is a number. A table with fewer than n rows gives its own count (the caller compares it with n).
+func rsPrefixDigest(t *testing.T, c *pgx.Conn, from, where, orderBy string, n int64) (int64, string) {
+	t.Helper()
+	var cnt int64
+	var digest string
+	sql := fmt.Sprintf(`SELECT count(*), coalesce(md5(string_agg(h, ',' ORDER BY h)), '') FROM (SELECT md5(x::text) AS h FROM (SELECT * FROM %s WHERE %s ORDER BY %s LIMIT %d) x) s`, from, where, orderBy, n)
+	rsScan(t, c, "the digest of the first rows of "+from, sql, []any{&cnt, &digest})
+	return cnt, digest
+}
+
+// rsAppendOnlyCheck is the comparison of a table that only grows after the restore: it needs at least wantN rows, and the first wantN of them (in the table's own order) must have the digest recorded before the destroy.
+// It returns how many rows the table holds now and, when the comparison fails, what differs ("" when it holds).
+func rsAppendOnlyCheck(t *testing.T, c *pgx.Conn, from, where, orderBy string, wantN int64, wantDigest string) (total int64, problem string) {
+	t.Helper()
+	total = rsCount(t, c, "count "+from, fmt.Sprintf(`SELECT count(*) FROM %s WHERE %s`, from, where))
+	if total < wantN {
+		return total, fmt.Sprintf("the backup held %d rows and the table holds %d: a row was lost", wantN, total)
+	}
+	n, d := rsPrefixDigest(t, c, from, where, orderBy, wantN)
+	if n != wantN {
+		return total, fmt.Sprintf("the first %d rows were asked for and %d were read", wantN, n)
+	}
+	if d != wantDigest {
+		return total, fmt.Sprintf("the first %d rows (the ones the backup held) have digest %s and the record says %s: a row was altered, lost, replaced or slipped in among them", wantN, d, wantDigest)
+	}
+	return total, ""
+}
+
+// rsAppendOnly runs the check on a real table of the restored database and prints what it compared; a difference fails the test.
+func rsAppendOnly(t *testing.T, c *pgx.Conn, what, from, where, orderBy string, wantN int64, wantDigest string) int64 {
+	t.Helper()
+	total, problem := rsAppendOnlyCheck(t, c, from, where, orderBy, wantN, wantDigest)
+	if problem != "" {
+		t.Errorf("COMPARE %s DIFFERS: %s", what, problem)
+		return total
+	}
+	t.Logf("COMPARE %-44s the first %d rows equal (digest %s...); the table holds %d now (%d appended since the backup)", what, wantN, wantDigest[:12], total, total-wantN)
+	return total
+}
+
+// rsPrefixControls is the CONTROL of the comparison above: it must be able to fail. On a scratch copy of module 1's verification log (a temporary table of this session: nothing real is touched) it applies what a
+// bad restore would do and what a good one allows, and requires the comparison to say so: an appended row is accepted; an altered row, a lost row and a row slipped in among the oldest are each refused.
+func rsPrefixControls(t *testing.T, c *pgx.Conn, want rsState) {
+	t.Helper()
+	if want.M1Verifs < 3 {
+		t.Fatalf("the record holds %d rows of module 1's verification log: too few for the comparison's controls", want.M1Verifs)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	const copyName = "pg_temp.rs_log_copy"
+	run := func(what, sql string) {
+		if _, err := c.Exec(ctx, sql); err != nil {
+			t.Fatalf("control setup (%s): %v; sql: %s", what, err, strings.Join(strings.Fields(sql), " "))
+		}
+	}
+	fresh := func() {
+		run("drop the scratch copy", `DROP TABLE IF EXISTS `+copyName)
+		run("make the scratch copy", `CREATE TEMP TABLE rs_log_copy AS SELECT * FROM verify.verifications`)
+	}
+	defer func() {
+		_, _ = c.Exec(context.Background(), `DROP TABLE IF EXISTS `+copyName)
+		_, _ = c.Exec(context.Background(), `DROP TABLE IF EXISTS pg_temp.rs_new`)
+	}()
+	// addRow adds ONE row to the scratch copy: a copy of the first row in `order`, with a new id and its time moved by `shift`. The rows of the copy are never touched, so the control changes exactly one thing.
+	addRow := func(order, shift string) {
+		run("drop the scratch row", `DROP TABLE IF EXISTS pg_temp.rs_new`)
+		run("make the scratch row", `CREATE TEMP TABLE rs_new AS SELECT * FROM rs_log_copy ORDER BY `+order+` LIMIT 1`)
+		run("move the scratch row", `UPDATE rs_new SET id = gen_random_uuid(), created_at = created_at + interval '`+shift+`'`)
+		run("add the scratch row", `INSERT INTO rs_log_copy SELECT * FROM rs_new`)
+	}
+	check := func() string {
+		_, problem := rsAppendOnlyCheck(t, c, copyName, "true", "created_at, id", want.M1Verifs, want.M1VerifsDigest)
+		return problem
+	}
+	// 0. the copy of the real log passes: the controls start from a state the comparison accepts
+	fresh()
+	if p := check(); p != "" {
+		t.Fatalf("CONTROL SETUP FAILED: the scratch copy of the log, unchanged, does not pass the comparison: %s", p)
+	}
+	// 1. an appended row (newer than every row of the backup) is allowed
+	fresh()
+	addRow("created_at DESC, id DESC", "1 day")
+	if p := check(); p != "" {
+		t.Fatalf("CONTROL FAILED: a row appended after the backup was refused: %s", p)
+	}
+	t.Logf("CONTROL %-44s a row appended after the backup is accepted", "the log comparison does not over-trigger")
+	// 2. an altered row is refused
+	fresh()
+	run("alter the oldest row", `UPDATE rs_log_copy SET reason = CASE reason WHEN 'plausible' THEN 'no_mx' ELSE 'plausible' END WHERE (created_at, id) = (SELECT created_at, id FROM rs_log_copy ORDER BY created_at, id LIMIT 1)`)
+	p := check()
+	if p == "" {
+		t.Fatalf("CONTROL FAILED: a row of the backup with its verdict changed was accepted: the log comparison cannot go red")
+	}
+	t.Logf("CONTROL %-44s an altered row is refused: %s", "the log comparison can fail (altered)", rsClip(p))
+	// 3. a lost row is refused
+	fresh()
+	run("lose the second oldest row", `DELETE FROM rs_log_copy WHERE (created_at, id) = (SELECT created_at, id FROM rs_log_copy ORDER BY created_at, id LIMIT 1 OFFSET 1)`)
+	p = check()
+	if p == "" {
+		t.Fatalf("CONTROL FAILED: a copy of the log with one row of the backup missing was accepted: the log comparison cannot go red")
+	}
+	t.Logf("CONTROL %-44s a lost row is refused: %s", "the log comparison can fail (lost)", rsClip(p))
+	// 4. a row slipped in among the oldest (older than the newest of the backup) is refused
+	fresh()
+	addRow("created_at, id", "1 microsecond")
+	p = check()
+	if p == "" {
+		t.Fatalf("CONTROL FAILED: a row slipped in among the oldest rows was accepted: the log comparison cannot go red")
+	}
+	t.Logf("CONTROL %-44s a row slipped in among the oldest is refused: %s", "the log comparison can fail (injected)", rsClip(p))
+}
+
+// rsIsUUID is true for a lower-case canonical uuid.
+func rsIsUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i, r := range s {
+		switch {
+		case i == 8 || i == 13 || i == 18 || i == 23:
+			if r != '-' {
+				return false
+			}
+		case (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f'):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func rsClip(s string) string {
