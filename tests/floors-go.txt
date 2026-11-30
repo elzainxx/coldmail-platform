@@ -23,7 +23,7 @@ go|github.com/coldmail-platform/platform/internal/faultpoint|1
 go|github.com/coldmail-platform/platform/internal/httpapi|30
 go|github.com/coldmail-platform/platform/internal/jobengine|155
 go|github.com/coldmail-platform/platform/internal/jobengine/jobenginetest|22
-go|github.com/coldmail-platform/platform/internal/jobs|142
+go|github.com/coldmail-platform/platform/internal/jobs|145
 go|github.com/coldmail-platform/platform/internal/logging|18
 go|github.com/coldmail-platform/platform/internal/m3admin|38
 go|github.com/coldmail-platform/platform/internal/metrics|8

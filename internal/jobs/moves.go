@@ -120,7 +120,8 @@ func (s *Store) cancelMove(ctx context.Context, mv mover) func(tx pgx.Tx, j Job)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO platform.job_results (job_id, user_id, item_ref, ordinal, email, origin, module_state, reason, decision, rule)
+		// the same anti join as writePlatformEnd's (a job that has not started holds the platform's results of its malformed and duplicate lines, and a list may be mostly those): GUARDED (plan_guard.go, form 2)
+		if _, err := s.guardedExec(ctx, tx, `INSERT INTO platform.job_results (job_id, user_id, item_ref, ordinal, email, origin, module_state, reason, decision, rule)
 			SELECT r.job_id, r.user_id, r.id, r.ordinal, COALESCE(r.email_norm, r.email_raw), 'platform', 'cancelled', NULL, 'free', $3::text
 			FROM platform.job_rows r
 			WHERE r.job_id = $1::uuid AND r.user_id = $2::uuid

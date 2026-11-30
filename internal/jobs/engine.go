@@ -142,7 +142,10 @@ var engineJobColumns = strings.Replace(jobColumns, "j.frozen_settings", "(j.froz
 	COALESCE(rs.reserved - rs.charged - rs.released, 0)::bigint, COALESCE(j.module_job_ref, ''), now(),
 	j.next_poll_at, j.idle_polls, j.items_ensured_at`
 
-// engineJobFrom joins what the counts need: the module, the reserve (one per job at most) and the rows with their results.
+// engineJobFrom joins what the counts need: the module, the reserve (one per job at most: a primary-key probe) and the job's own counts. THE COUNTS HOLD NO JOIN BETWEEN THE ROWS AND THE RESULTS (plan_guard.go,
+// form 1): the rows are counted by one pass over the job's rows, the results by one pass over its results, and the rows that have no result are the SET DIFFERENCE of the two (`EXCEPT`), so that no plan the
+// planner can choose for them is a nested loop that reads the results again for every row, whatever the table statistics say. n_pending_results is the pending rows less the pending rows with no result: a
+// job's rows are unique by id and its results by item reference, so each pending row has at most one result and the difference is exactly the pending rows that have one.
 const engineJobFrom = `
 	JOIN platform.modules m ON m.id = j.module_id
 	LEFT JOIN platform.reserves rs ON rs.job_id = j.id
@@ -150,13 +153,21 @@ const engineJobFrom = `
 		SELECT count(*)::bigint AS n_rows,
 		       count(*) FILTER (WHERE w.state = 'pending')::bigint AS n_pending,
 		       count(*) FILTER (WHERE w.state = 'pending' AND w.submitted_at IS NOT NULL)::bigint AS n_submitted,
-		       count(r.item_ref)::bigint AS n_results,
-		       count(r.item_ref) FILTER (WHERE w.state = 'pending')::bigint AS n_pending_results,
-		       count(*) FILTER (WHERE w.state = 'pending' AND w.submitted_at IS NULL AND r.item_ref IS NULL)::bigint AS n_unsubmitted
+		       (SELECT count(*) FROM platform.job_results r WHERE r.job_id = j.id)::bigint AS n_results,
+		       (count(*) FILTER (WHERE w.state = 'pending') - (SELECT count(*) FROM (
+		           SELECT p.id FROM platform.job_rows p WHERE p.job_id = j.id AND p.state = 'pending'
+		           EXCEPT
+		           SELECT r.item_ref FROM platform.job_results r WHERE r.job_id = j.id) u))::bigint AS n_pending_results,
+		       (SELECT count(*) FROM (
+		           SELECT p.id FROM platform.job_rows p WHERE p.job_id = j.id AND p.state = 'pending' AND p.submitted_at IS NULL
+		           EXCEPT
+		           SELECT r.item_ref FROM platform.job_results r WHERE r.job_id = j.id) u)::bigint AS n_unsubmitted
 		FROM platform.job_rows w
-		LEFT JOIN platform.job_results r ON r.job_id = w.job_id AND r.item_ref = w.id
 		WHERE w.job_id = j.id
 	) c`
+
+// engineJobByIDSQL is the statement of EngineJobByID: one job with the counts EngineWork reads ($1: the job's id).
+var engineJobByIDSQL = `SELECT ` + engineJobColumns + ` FROM platform.jobs j` + engineJobFrom + ` WHERE j.id = $1::uuid`
 
 func scanEngineJob(row pgx.Row) (EngineJob, error) {
 	var e EngineJob
@@ -239,7 +250,7 @@ func (s *Store) EngineJobByID(ctx context.Context, jobID string) (EngineJob, err
 	if !isUUID(jobID) {
 		return EngineJob{}, opErr("engine job", ErrNotFound)
 	}
-	e, err := scanEngineJob(s.pool.QueryRow(ctx, `SELECT `+engineJobColumns+` FROM platform.jobs j`+engineJobFrom+` WHERE j.id = $1::uuid`, jobID))
+	e, err := scanEngineJob(s.pool.QueryRow(ctx, engineJobByIDSQL, jobID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return EngineJob{}, opErr("engine job", ErrNotFound)
 	}
@@ -349,19 +360,27 @@ func (s *Store) PendingRows(ctx context.Context, jobID string, limit int) ([]Eng
 	if err := checkPendingLimit(limit); err != nil {
 		return nil, opErr("pending rows", err)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT w.id::text, w.ordinal, w.email_norm, w.fields
-		FROM platform.job_rows w JOIN platform.jobs j ON j.id = w.job_id
-		WHERE w.job_id = $1::uuid AND j.status IN ('confirmed', 'scheduled', 'running')
-		  AND w.state = 'pending' AND w.submitted_at IS NULL
-		  AND NOT EXISTS (SELECT 1 FROM platform.job_results r WHERE r.job_id = w.job_id AND r.item_ref = w.id)
-		ORDER BY w.ordinal
-		LIMIT $2`, jobID, limit)
+	// the rows that have no result are an anti join of the job's rows to its results: GUARDED (plan_guard.go, form 2), in a read-only transaction that is rolled back
+	var out []EngineRow
+	err := s.readGuarded(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT w.id::text, w.ordinal, w.email_norm, w.fields
+			FROM platform.job_rows w JOIN platform.jobs j ON j.id = w.job_id
+			WHERE w.job_id = $1::uuid AND j.status IN ('confirmed', 'scheduled', 'running')
+			  AND w.state = 'pending' AND w.submitted_at IS NULL
+			  AND NOT EXISTS (SELECT 1 FROM platform.job_results r WHERE r.job_id = w.job_id AND r.item_ref = w.id)
+			ORDER BY w.ordinal
+			LIMIT $2`, jobID, limit)
+		if err != nil {
+			return s.fail(err)
+		}
+		defer rows.Close()
+		out, err = s.scanEngineRows(rows)
+		return err
+	})
 	if err != nil {
-		return nil, opErr("pending rows", s.fail(err))
+		return nil, opErr("pending rows", err)
 	}
-	defer rows.Close()
-	out, err := s.scanEngineRows(rows)
-	return out, opErr("pending rows", err)
+	return out, nil
 }
 
 // checkPendingLimit is the bound of one PendingRows call: 1 to MaxEngineIDs.
@@ -563,7 +582,8 @@ func (s *Store) EnsureJobItems(ctx context.Context, jobID string) (int, error) {
 // it changed. Nothing is deleted (the roles cannot, and the platform never deletes from this table), no other job's item and no item of a submitted row is touched, and a replay changes nothing (an
 // item that is no longer 'pending' is left alone). NO module reads this column: the marker is the platform's record that the item will never be submitted, not a lock (see the column's comment).
 func (s *Store) markNeverSubmittedItems(ctx context.Context, tx pgx.Tx, jobID string) (int, error) {
-	tag, err := tx.Exec(ctx, `UPDATE public.job_items i SET status = 'cancelled'
+	// the job's items, its rows and its results meet in one statement: GUARDED (plan_guard.go, form 2)
+	tag, err := s.guardedExec(ctx, tx, `UPDATE public.job_items i SET status = 'cancelled'
 		FROM platform.job_rows w
 		WHERE i.campaign_id = $1::uuid AND w.job_id = $1::uuid AND w.id = i.id AND w.user_id = i.user_id
 		  AND i.status = 'pending' AND w.submitted_at IS NULL
@@ -903,11 +923,18 @@ func (s *Store) pendingAmong(ctx context.Context, tx pgx.Tx, jobID string, refs 
 
 // ---- finishing --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+// missingResultsSQL counts the pending rows of the job ($1) that have no result as a SET DIFFERENCE, not as an anti join (plan_guard.go, form 1): it held `NOT EXISTS (SELECT 1 FROM platform.job_results r
+// WHERE r.job_id = w.job_id AND r.item_ref = w.id)` until a bulk-loaded job whose id the table statistics had never seen made the planner re-read the job's whole results for every one of its rows (40 s for
+// 30,000 rows, in the step that ends the job). A row's id is unique in its job and so is a result's item reference, so the difference counts exactly the rows the anti join counted.
+const missingResultsSQL = `SELECT count(*) FROM (
+		SELECT w.id FROM platform.job_rows w WHERE w.job_id = $1::uuid AND w.state = 'pending'
+		EXCEPT
+		SELECT r.item_ref FROM platform.job_results r WHERE r.job_id = $1::uuid) m`
+
 // missingResults is the number of pending rows of the job that have no result.
 func (s *Store) missingResults(ctx context.Context, tx pgx.Tx, jobID string) (int, error) {
 	var n int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM platform.job_rows w WHERE w.job_id = $1::uuid AND w.state = 'pending'
-		AND NOT EXISTS (SELECT 1 FROM platform.job_results r WHERE r.job_id = w.job_id AND r.item_ref = w.id)`, jobID).Scan(&n); err != nil {
+	if err := tx.QueryRow(ctx, missingResultsSQL, jobID).Scan(&n); err != nil {
 		return 0, s.fail(err)
 	}
 	return n, nil
@@ -990,7 +1017,8 @@ func (s *Store) writePlatformEnd(ctx context.Context, tx pgx.Tx, jobID, state st
 	if err != nil {
 		return 0, err
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO platform.job_results (job_id, user_id, item_ref, ordinal, email, origin, module_state, reason, decision, rule)
+	// an anti join of the job's rows to its results that writes a row for each one without a result: GUARDED (plan_guard.go, form 2)
+	tag, err := s.guardedExec(ctx, tx, `INSERT INTO platform.job_results (job_id, user_id, item_ref, ordinal, email, origin, module_state, reason, decision, rule)
 		SELECT r.job_id, r.user_id, r.id, r.ordinal, COALESCE(r.email_norm, r.email_raw), 'platform', $2::text, NULL, 'free', $3::text
 		FROM platform.job_rows r
 		WHERE r.job_id = $1::uuid
