@@ -232,6 +232,19 @@ func cmdLoadSink(args []string) error {
 				}
 				rs.Close()
 			}
+			// WHY the reclaim loop took the jobs back: the error class, the message and the metadata that module 2 wrote on those events (a lease that ran out, a worker presumed dead, a restart)
+			rr, rerr := d.c.Query(ctx, `SELECT COALESCE(error_class::text, '-'), COALESCE(left(error_message, 100), '-'), COALESCE(left(metadata::text, 160), '-'), count(*), count(DISTINCT job_id)
+				FROM send_managed.job_events WHERE actor::text = 'reclaim_loop' AND job_id IN (SELECT id FROM send_managed.jobs WHERE campaign_id = $1::uuid) GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 8`, ids[i])
+			if rerr == nil {
+				for rr.Next() {
+					var class, msg, meta string
+					var n, jobsN int64
+					if rr.Scan(&class, &msg, &meta, &n, &jobsN) == nil {
+						fact("load_sink_reclaim", "label", label, "error_class", class, "message", msg, "metadata", meta, "events", n, "jobs", jobsN)
+					}
+				}
+				rr.Close()
+			}
 		}
 		for _, s := range p {
 			problems = append(problems, label+": "+s)

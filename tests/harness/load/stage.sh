@@ -52,6 +52,7 @@ LOAD_M2_DIALS=(
   'send_delay_min_sec|0'                 # the per-lane pause between two sends (a safety dial against a mailbox provider; a test sink needs none); default 3
   'send_delay_max_sec|0'                 # default 7
   'job_max_processing_time_sec|900'      # the lease of a pushed job (default 120): the clock runs from the push, so a job that waits in a busy worker's queue for longer is reclaimed and sent AGAIN (module 2's documented duplicate window); the first load run with the default sent 32 of 10,000 messages twice while the sender was saturated; must stay above smtp_operation_timeout_sec (30)
+  'heartbeat_missed_threshold|10'          # missed heartbeats before a worker is presumed dead (default 3, a heartbeat every 120 s: 360 s of silence): a saturated runner can starve a worker's heartbeat for longer, and the reclaim loop then takes back the jobs the worker is still sending and they are sent AGAIN (the third load run repeated 10 of 996 messages with the lease already at 900 s)
 )
 LOAD_M2_RESET_DEFAULT=(job_max_failed_attempts retry_backoff_schedule)       # the e2e overlay shortens these two for its failure screens; a load test runs the module's own defaults
 LOAD_M1_DIALS=('queue_drain_batch_size|100')                                 # module 1's drain batch through its operator API; default 10
