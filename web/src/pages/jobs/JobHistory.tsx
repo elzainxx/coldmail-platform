@@ -23,15 +23,15 @@ export function JobHistory({ job }: { job: Job }) {
       ) : events.data === undefined ? (
         <Spinner />
       ) : lines.length === 0 ? (
-        <p className="text-fg-muted">{t('jobs.history.empty')}</p>
+        <p className="text-stone">{t('jobs.history.empty')}</p>
       ) : (
-        <ol className="flex flex-col gap-2">
+        <ol className="m-0 flex list-none flex-col p-0">
           {lines.map((line) => (
-            <li key={line.id} className="grid gap-x-4 sm:grid-cols-[12rem_1fr]">
-              <time dateTime={line.at} className="text-sm text-fg-muted">
+            <li key={line.id} className="grid gap-x-4 border-b border-hairline-soft py-3 first:pt-0 last:border-b-0 last:pb-0 sm:grid-cols-[12rem_1fr]">
+              <time dateTime={line.at} className="text-sm text-stone tabular-nums">
                 {formatDateTime(line.at)}
               </time>
-              <span>{line.text}</span>
+              <span className="text-ink-2">{line.text}</span>
             </li>
           ))}
         </ol>

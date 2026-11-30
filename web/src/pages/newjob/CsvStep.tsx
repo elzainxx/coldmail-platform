@@ -64,7 +64,7 @@ export function CsvStep({ source, purpose, locked = false }: CsvStepProps) {
   if (source.readFailed || head === null) {
     return (
       <div className="flex flex-col items-start gap-3">
-        <p role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+        <p role="alert" className="rounded-panel bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
           {t('newjob.csv.readFailed')}
         </p>
         {change}
@@ -74,16 +74,16 @@ export function CsvStep({ source, purpose, locked = false }: CsvStepProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-sunken px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-panel bg-surface-sunk px-4 py-3">
         <div className="min-w-0">
-          <p className="truncate text-base font-medium text-fg">{t('newjob.csv.chosen', { name: file.name, size: formatSize(file.size) })}</p>
-          <p className="text-sm text-fg-muted">{t('newjob.csv.found', { rows: fmt(head.totalRows), columns: fmt(head.header.length) })}</p>
+          <p className="truncate text-base font-medium text-ink">{t('newjob.csv.chosen', { name: file.name, size: formatSize(file.size) })}</p>
+          <p className="text-sm text-stone tabular-nums">{t('newjob.csv.found', { rows: fmt(head.totalRows), columns: fmt(head.header.length) })}</p>
         </div>
         {change}
       </div>
 
       {source.problems.length > 0 && (
-        <div role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+        <div role="alert" className="rounded-panel bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
           <p className="font-medium">{t('newjob.problem.title')}</p>
           <ul className="mt-1 list-disc pl-5">
             {source.problems.map((p, i) => (

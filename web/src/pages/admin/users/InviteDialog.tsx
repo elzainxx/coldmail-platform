@@ -58,7 +58,7 @@ export function InviteDialog({ open, onClose, onInvited }: InviteDialogProps) {
   const emailRefused = runner.failure?.code === 'validation_failed' && runner.failure.field === 'email' ? runner.failure.text : null
   return (
     <Dialog open={open} onClose={close} title={t('admin.users.invite.title')} description={t('admin.users.invite.intro')} dismissible={!runner.busy}>
-      <form method="post" noValidate onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
+      <form method="post" noValidate onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
         {invited === null && (
           <>
             <FormField label={t('admin.users.invite.email')} error={emailError ?? emailRefused} required>
@@ -68,7 +68,7 @@ export function InviteDialog({ open, onClose, onInvited }: InviteDialogProps) {
           </>
         )}
         <ActionResult runner={runner} hideFailure={reasonRefused !== null || emailRefused !== null} />
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-3">
           <Button onClick={close} disabled={runner.busy}>
             {invited === null ? t('common.cancel') : t('admin.users.invite.close')}
           </Button>

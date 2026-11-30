@@ -13,6 +13,10 @@ import type { AreaCopy } from './types.ts'
 export const settings = {
   'settings.title': 'Settings',
 
+  // ---- appearance: the light, dark or system look (the switch of the shell; the choice stays in this browser) ----
+  'settings.appearance.title': 'Appearance',
+  'settings.appearance.body': 'Choose a light or a dark look, or let the app follow your device. The choice is kept in this browser only.',
+
   // ---- the vendor opt-out ----
   'settings.vendor.title': 'Address verification',
   'settings.vendor.label': 'Never send my addresses to an outside verification service',

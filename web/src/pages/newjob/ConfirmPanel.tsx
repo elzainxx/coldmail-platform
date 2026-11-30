@@ -14,13 +14,14 @@ import type { ApiError } from '../../api/errors.ts'
 import type { ConfirmRequest, ConfirmResult, Job, Preview, UnknownChoice } from '../../api/types.ts'
 import { errorReference, errorText, t } from '../../copy/index.ts'
 import { Link } from '../../router.tsx'
-import { Button, Card, FormField, TextInput } from '../../ui/index.ts'
+import { Button, FormField, TextInput } from '../../ui/index.ts'
 import { HaltedNotice } from '../jobs/HaltedNotice.tsx'
 import { useHalted } from '../jobs/useHalted.ts'
 import { Choice, ChoiceGroup } from './Choice.tsx'
 import { nextAttempt, type Attempt } from './confirmAttempt.ts'
 import { isAbort, outcomeUnknown, toApiError } from './errors.ts'
 import { describeChanges, previewChanges } from './previewDiff.ts'
+import { PanelBlock } from './Panel.tsx'
 import { fmt, formatWhen, localInputValue, MIN_LEAD_MINUTES, scheduleFromLocal, zoneInfo, type SchedulePlace } from './schedule.ts'
 import { UnknownChoiceGroup } from './UnknownChoiceGroup.tsx'
 
@@ -157,7 +158,7 @@ export function ConfirmPanel({ job, preview, rePreview, onConfirmed, onRestart, 
   }
 
   return (
-    <Card title={t('newjob.confirm.title')}>
+    <PanelBlock title={t('newjob.confirm.title')}>
       <div className="flex flex-col gap-4">
         {chained && (
           <UnknownChoiceGroup
@@ -192,20 +193,20 @@ export function ConfirmPanel({ job, preview, rePreview, onConfirmed, onRestart, 
                 disabled={busy}
               />
             </FormField>
-            <p className="text-sm text-fg-muted">
+            <p className="text-sm text-stone">
               {zone.name === null ? t('newjob.schedule.zoneLocal', { offset: zone.offset }) : t('newjob.schedule.zone', { zone: zone.name, offset: zone.offset })}
             </p>
-            {picked?.ok === true && <p className="text-sm text-fg">{t('newjob.schedule.resolved', { when: formatWhen(picked.iso) })}</p>}
+            {picked?.ok === true && <p className="text-sm text-ink">{t('newjob.schedule.resolved', { when: formatWhen(picked.iso) })}</p>}
           </div>
         )}
 
         {paused.halted && <HaltedNotice kind="prepare" id={haltedId} />}
-        {nothing && <p className="text-sm text-fg">{t('newjob.confirm.blockedNothing')}</p>}
-        {outOfCredits && <p className="text-sm text-fg">{t('newjob.confirm.blockedCredits')}</p>}
-        {choiceOpen && <p className="text-sm text-fg">{t('newjob.confirm.blockedChoice')}</p>}
+        {nothing && <p className="text-sm text-ink">{t('newjob.confirm.blockedNothing')}</p>}
+        {outOfCredits && <p className="text-sm text-ink">{t('newjob.confirm.blockedCredits')}</p>}
+        {choiceOpen && <p className="text-sm text-ink">{t('newjob.confirm.blockedChoice')}</p>}
 
         {changes !== null && (
-          <div role="status" className="rounded-md bg-status-risky-bg px-3 py-2 text-sm text-status-risky">
+          <div role="status" className="rounded-panel bg-status-risky-bg px-4 py-3 text-sm text-status-risky">
             <p className="font-medium">{t('newjob.stale.title')}</p>
             {changes.length > 0 ? (
               <ul className="mt-1 list-disc pl-5">
@@ -221,7 +222,7 @@ export function ConfirmPanel({ job, preview, rePreview, onConfirmed, onRestart, 
         )}
 
         {error !== null && (
-          <div role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+          <div role="alert" className="rounded-panel bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
             {error.code === 'insufficient_credits' ? <CreditsNotice error={error} /> : <p>{errorText(error)}</p>}
             {error.code === 'job_slot_taken' && (
               <p className="mt-1">
@@ -232,20 +233,23 @@ export function ConfirmPanel({ job, preview, rePreview, onConfirmed, onRestart, 
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" busy={busy} disabled={blocked} aria-describedby={paused.halted ? haltedId : undefined} onClick={() => void confirm()}>
+        {/* the one main action of the screen, at the foot of the panel; the quieter ones are under it */}
+        <div className="flex flex-col gap-3">
+          <Button variant="primary" className="w-full" busy={busy} disabled={blocked} aria-describedby={paused.halted ? haltedId : undefined} onClick={() => void confirm()}>
             {mode === 'later' ? t('newjob.confirm.submitLater') : t('newjob.confirm.submitNow')}
           </Button>
-          {(outOfCredits || error?.code === 'insufficient_credits') && (
-            <Button onClick={() => void checkAgain()} disabled={busy}>
-              {t('newjob.confirm.checkAgain')}
+          <div className="flex flex-wrap items-center gap-2">
+            {(outOfCredits || error?.code === 'insufficient_credits') && (
+              <Button onClick={() => void checkAgain()} disabled={busy}>
+                {t('newjob.confirm.checkAgain')}
+              </Button>
+            )}
+            <Button onClick={onRestart} disabled={busy}>
+              {restartLabel}
             </Button>
-          )}
-          <Button onClick={onRestart} disabled={busy}>
-            {restartLabel}
-          </Button>
+          </div>
         </div>
       </div>
-    </Card>
+    </PanelBlock>
   )
 }

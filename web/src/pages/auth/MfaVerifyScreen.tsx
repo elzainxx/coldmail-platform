@@ -1,6 +1,6 @@
 import { session } from '../../auth/session.ts'
 import { t } from '../../copy/index.ts'
-import { Card, PageHeader } from '../../ui/index.ts'
+import { AuthHeading, AuthInlineSplit } from './AuthPanel.tsx'
 import { MfaCodeForm } from './MfaCodeForm.tsx'
 import { MFA_REASON_COPY, type MfaReason } from './MfaReason.ts'
 
@@ -15,18 +15,16 @@ export interface MfaVerifyScreenProps {
 /** The page that asks for the 6-digit code of an authenticator app the administrator has already set up. A wrong code is the catalogue's line and nothing changes. */
 export function MfaVerifyScreen({ reason, factorId, onVerified }: MfaVerifyScreenProps) {
   return (
-    <section>
-      <PageHeader title={t('auth.mfa.verify.title')} description={t(MFA_REASON_COPY[reason])} />
-      <Card>
-        <MfaCodeForm
-          submitLabel={t('auth.mfa.verify.submit')}
-          workingLabel={t('auth.mfa.verify.working')}
-          onCode={async (code) => {
-            await session.verifyMfa(factorId, code)
-            onVerified?.()
-          }}
-        />
-      </Card>
-    </section>
+    <AuthInlineSplit>
+      <AuthHeading title={t('auth.mfa.verify.title')} description={t(MFA_REASON_COPY[reason])} />
+      <MfaCodeForm
+        submitLabel={t('auth.mfa.verify.submit')}
+        workingLabel={t('auth.mfa.verify.working')}
+        onCode={async (code) => {
+          await session.verifyMfa(factorId, code)
+          onVerified?.()
+        }}
+      />
+    </AuthInlineSplit>
   )
 }

@@ -1,7 +1,7 @@
 // The tags a person writing an email in HTML reaches for, as buttons above the HTML box: each wraps the selected text (or leaves the caret inside the new tag).
 // No third-party editor (decision 3 of the spec): this is a text box and some buttons. The Unsubscribe link inserts the link every message carries.
 import { t } from '../../../copy/index.ts'
-import { Button } from '../../../ui/index.ts'
+import { Button, cx } from '../../../ui/index.ts'
 import type { Snippet } from './text.ts'
 
 interface Tool {
@@ -29,10 +29,11 @@ function tools(): Tool[] {
 
 export function HtmlToolbar({ onInsert }: { onInsert: (snippet: Snippet) => void }) {
   return (
-    <div role="group" aria-label={t('newjob.authoring.toolbar')} className="flex flex-wrap gap-1.5">
+    <div role="group" aria-label={t('newjob.authoring.toolbar')} className="flex flex-wrap gap-1 rounded-panel bg-surface-sunk p-1">
       {tools().map((tool) => (
-        <Button key={tool.id} size="sm" onClick={() => onInsert(tool.snippet)}>
-          {tool.label}
+        <Button key={tool.id} variant="ghost" size="sm" onClick={() => onInsert(tool.snippet)}>
+          {/* Bold is set bold and Italic italic: the label is the same word, said the way it looks */}
+          <span className={cx(tool.id === 'bold' && 'font-bold', tool.id === 'italic' && 'italic')}>{tool.label}</span>
         </Button>
       ))}
     </div>

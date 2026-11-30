@@ -8,6 +8,13 @@ export const dashboard = {
   'dashboard.title': 'Dashboard',
   'dashboard.intro': 'Your credits, the jobs in progress and your latest results.',
 
+  // ---- the top of the page: a greeting by the local hour, and the two ways to start a job ----
+  'dashboard.greeting.morning': 'Good morning.',
+  'dashboard.greeting.afternoon': 'Good afternoon.',
+  'dashboard.greeting.evening': 'Good evening.',
+  'dashboard.action.verify': 'Verify a list',
+  'dashboard.action.campaign': 'New campaign',
+
   // ---- balances ----
   'dashboard.balances.title': 'Your balances',
   'dashboard.balance.m1': 'Verification',

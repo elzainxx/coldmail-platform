@@ -23,13 +23,13 @@ function AccountSection({ detail, onChanged }: { detail: Detail; onChanged: () =
   const { user } = detail
   return (
     <Card title={t('admin.users.account.title')}>
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <StatusBadge status={user.is_active ? 'valid' : 'invalid'} label={t(user.is_active ? 'admin.users.state.active' : 'admin.users.state.disabled')} />
-          <span className="text-sm text-fg-muted">
+          <span className="text-sm text-stone">
             <time dateTime={user.created_at}>{t('admin.users.account.created', { date: formatDateTime(user.created_at) })}</time>
           </span>
-          {user.is_admin && <span className="text-sm text-fg-muted">{t('admin.users.account.adminNote')}</span>}
+          {user.is_admin && <span className="text-sm text-stone">{t('admin.users.account.adminNote')}</span>}
         </div>
         {user.is_active ? (
           <ReasonActionForm
@@ -71,9 +71,9 @@ function BalancesSection({ detail }: { detail: Detail }) {
   ]
   return (
     <Card title={t('admin.users.balances.title')}>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-3">
         <Table caption={t('admin.users.balances.caption')} columns={columns} rows={rows} rowKey={(r) => r.module} rowTestId={(r) => `admin-balance-row-${r.module}`} maxHeightClass="max-h-64" />
-        <p className="text-sm text-fg-muted">{t('admin.users.balances.note')}</p>
+        <p className="text-sm text-stone">{t('admin.users.balances.note')}</p>
       </div>
     </Card>
   )
@@ -162,49 +162,48 @@ export function UserDetailPage() {
 
   const email = detail?.user.email
   return (
-    <section className="flex flex-col gap-4">
+    <section>
       <PageHeader
         title={email === undefined ? t('admin.users.detail.title') : t('admin.users.detail.heading', { email })}
-        actions={
-          <Link to="/admin/users" className="text-base">
-            {t('admin.users.detail.back')}
-          </Link>
-        }
+        back={<Link to="/admin/users">{t('admin.users.detail.back')}</Link>}
+        className="[&_h1]:break-words"
       />
 
-      {loading && detail === null && <Spinner />}
-      {detail === null && failure !== null && (
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-base text-fg">{t('admin.users.detail.loadError')}</p>
-          <FailureNote failure={failure} />
-          <Button
-            onClick={() => {
-              setLoading(true)
-              setFailure(null)
-              setReloadKey((k) => k + 1)
-            }}
-          >
-            {t('common.retry')}
-          </Button>
-        </div>
-      )}
-      {detail !== null && failure !== null && <FailureNote failure={failure} />}
+      <div className="flex flex-col gap-section">
+        {loading && detail === null && <Spinner />}
+        {detail === null && failure !== null && (
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-base text-ink">{t('admin.users.detail.loadError')}</p>
+            <FailureNote failure={failure} />
+            <Button
+              onClick={() => {
+                setLoading(true)
+                setFailure(null)
+                setReloadKey((k) => k + 1)
+              }}
+            >
+              {t('common.retry')}
+            </Button>
+          </div>
+        )}
+        {detail !== null && failure !== null && <FailureNote failure={failure} />}
 
-      {detail !== null && (
-        <>
-          <AccountSection detail={detail} onChanged={refresh} />
-          <BalancesSection detail={detail} />
-          <Card title={t('admin.users.credits.title')}>
-            <div className="grid gap-6 lg:grid-cols-2">
-              <CreditForm userId={detail.user.id} kind="grant" onDone={refresh} />
-              <CreditForm userId={detail.user.id} kind="adjust" onDone={refresh} />
-            </div>
-          </Card>
-          <LedgerSection userId={detail.user.id} refreshKey={ledgerKey} />
-          <ModuleThreeSection userId={detail.user.id} email={detail.user.email} m3={detail.m3} onChanged={m3Changed} />
-          <RecentJobsSection detail={detail} />
-        </>
-      )}
+        {detail !== null && (
+          <>
+            <AccountSection detail={detail} onChanged={refresh} />
+            <BalancesSection detail={detail} />
+            <Card title={t('admin.users.credits.title')}>
+              <div className="grid gap-8 lg:grid-cols-2">
+                <CreditForm userId={detail.user.id} kind="grant" onDone={refresh} />
+                <CreditForm userId={detail.user.id} kind="adjust" onDone={refresh} />
+              </div>
+            </Card>
+            <LedgerSection userId={detail.user.id} refreshKey={ledgerKey} />
+            <ModuleThreeSection userId={detail.user.id} email={detail.user.email} m3={detail.m3} onChanged={m3Changed} />
+            <RecentJobsSection detail={detail} />
+          </>
+        )}
+      </div>
     </section>
   )
 }

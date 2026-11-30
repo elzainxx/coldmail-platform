@@ -12,7 +12,7 @@ export interface ErrorNoticeProps {
 export function ErrorNotice({ error, onRetry }: ErrorNoticeProps) {
   const reference = errorReference(error)
   return (
-    <div role="alert" className="flex flex-col gap-2 rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+    <div role="alert" className="flex flex-col gap-2 rounded-panel bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
       <p>{errorText(error)}</p>
       {reference !== null && <p className="text-xs">{reference}</p>}
       {onRetry !== undefined && (

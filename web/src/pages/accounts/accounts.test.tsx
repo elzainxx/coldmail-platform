@@ -252,6 +252,23 @@ describe('whether sending through the user\'s own accounts is switched on', () =
     expectNoInternalText()
   })
 
+  it('puts a notice that is no problem in the meta line of the page header, above the title', async () => {
+    await openAccounts({ 'GET /v1/balances': { ...ENABLED, m3: { enabled: true, until: FUTURE, state: 'active' } } })
+    const until = await screen.findByText(t('accounts.entitlement.until', { date: 'June 15, 2099' }))
+    const title = screen.getByRole('heading', { level: 1, name: t('accounts.title') })
+    expect(title.closest('header')).toContainElement(until)
+    expect(until.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(main().querySelector('[data-dot="risky"]')).toBeNull() // control: no problem, no risky note
+  })
+
+  it('puts a problem in a risky note of its own, with its words and a dot beside them (control: it is not in the header)', async () => {
+    await openAccounts({ 'GET /v1/balances': { ...ENABLED, m3: { enabled: false, until: null, state: 'unknown' } } })
+    const none = await screen.findByText(t('accounts.entitlement.none'))
+    expect(screen.getByRole('heading', { level: 1, name: t('accounts.title') }).closest('header')).not.toContainElement(none)
+    expect(none.querySelector('[data-dot="risky"]')).not.toBeNull()
+    expect(none.className).toContain('bg-status-risky-bg')
+  })
+
   it('says nothing, and still shows the list, when the balances cannot be read', async () => {
     await openAccounts({ 'GET /v1/balances': () => apiError('internal_error', 500), 'GET /v1/m3/accounts': { accounts: [account()], next_cursor: null } })
     await screen.findByTestId(`account-row-${ID}`)

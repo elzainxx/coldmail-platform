@@ -1,8 +1,10 @@
-// A pill group: a filter or a segmented control. One option is chosen; the group is a radio group (WAI-ARIA): one tab stop, the arrow keys, Home and End move
-// the choice (and the focus) between the options, and each option is a pill with a 44 px target. The chosen option is a white pill with a hairline on the sunk fill.
+// A pill group: a filter or a segmented control. One option is chosen; the group is a radio group made of NATIVE radio inputs (type=radio, one shared name): the browser gives it
+// one tab stop and the arrow keys, a screen reader says "radio button, 2 of 3", and the audits that count radios by their element find the same number as the ones that count them by their
+// role. Each option is a pill with a 44 px target; the chosen option is a white pill with a hairline on the sunk fill. The input itself is visually hidden (sr-only) and the pill that
+// is drawn is its sibling, styled from the input's state (peer-checked, peer-focus-visible, peer-disabled).
 //
 //   <Pill label="Show" value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All', count: 120 }, { value: 'risky', label: 'Risky', count: 9 }]} />
-import { useRef, type KeyboardEvent } from 'react'
+import { useId } from 'react'
 import { cx } from './cx.ts'
 
 export interface PillOption {
@@ -26,60 +28,24 @@ export interface PillProps {
 }
 
 export function Pill({ label, options, value, onChange, className }: PillProps) {
-  const refs = useRef<Map<string, HTMLButtonElement>>(new Map())
-  const enabled = options.filter((o) => o.disabled !== true)
-  const chosen = options.find((o) => o.value === value)
-  // the one tab stop: the chosen option, or the first one that can be chosen when the value is none of them
-  const stop = chosen !== undefined && chosen.disabled !== true ? chosen.value : enabled[0]?.value
-
-  const move = (from: string, key: string): boolean => {
-    const at = enabled.findIndex((o) => o.value === from)
-    if (at < 0 || enabled.length === 0) return false
-    let next = -1
-    if (key === 'ArrowRight' || key === 'ArrowDown') next = (at + 1) % enabled.length
-    else if (key === 'ArrowLeft' || key === 'ArrowUp') next = (at - 1 + enabled.length) % enabled.length
-    else if (key === 'Home') next = 0
-    else if (key === 'End') next = enabled.length - 1
-    if (next < 0) return false
-    const target = enabled[next]
-    if (!target) return false
-    onChange(target.value)
-    refs.current.get(target.value)?.focus()
-    return true
-  }
-
-  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, from: string) => {
-    if (move(from, e.key)) e.preventDefault()
-  }
-
+  const name = useId()
   return (
     <div role="radiogroup" aria-label={label} className={cx('inline-flex max-w-full flex-wrap gap-1 rounded-pill bg-surface-sunk p-1', className)}>
-      {options.map((o) => {
-        const on = o.value === value
-        return (
-          <button
-            key={o.value}
-            ref={(el) => {
-              if (el) refs.current.set(o.value, el)
-              else refs.current.delete(o.value)
-            }}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            disabled={o.disabled}
-            tabIndex={o.value === stop ? 0 : -1}
-            onClick={() => onChange(o.value)}
-            onKeyDown={(e) => onKeyDown(e, o.value)}
+      {options.map((o) => (
+        <label key={o.value} className={cx('relative inline-flex', o.disabled === true ? 'cursor-not-allowed opacity-50' : 'cursor-pointer')}>
+          <input type="radio" name={name} value={o.value} checked={o.value === value} disabled={o.disabled} onChange={() => onChange(o.value)} className="peer sr-only" />
+          <span
             className={cx(
-              'inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-pill px-4 text-sm font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-              on ? 'bg-surface text-ink hairline-ring' : 'text-stone hover:text-ink',
+              'inline-flex min-h-11 items-center gap-2 rounded-pill px-4 text-sm font-medium whitespace-nowrap transition-colors',
+              'text-stone hover:text-ink peer-checked:bg-surface peer-checked:text-ink peer-checked:hairline-ring',
+              'peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-solid peer-focus-visible:outline-focus',
             )}
           >
             {o.label}
             {o.count !== undefined && <span className="text-xs tabular-nums text-stone">{o.count}</span>}
-          </button>
-        )
-      })}
+          </span>
+        </label>
+      ))}
     </div>
   )
 }

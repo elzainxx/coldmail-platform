@@ -38,6 +38,23 @@ export const jobs = {
   'jobs.detail.title': 'Job details',
   'jobs.detail.back': 'All jobs',
   'jobs.detail.summary': 'Summary',
+  // the line above the title of a job page: the kind, when it last moved, how big it is
+  'jobs.meta.finished': 'Finished {date}',
+  'jobs.meta.started': 'Started {date}',
+  'jobs.meta.created': 'Created {date}',
+
+  // ---- the four tiles above the results of a job ----
+  'jobs.tiles.label': 'The results at a glance',
+  'jobs.tiles.pageNote': 'The counts are for the results on this page.',
+  'jobs.tile.valid': 'Safe to send to.',
+  'jobs.tile.risky': 'Might bounce. Send with care.',
+  'jobs.tile.invalid': 'Will bounce. Left out of sends.',
+  'jobs.tile.unknown': 'Could not be confirmed either way.',
+  'jobs.tile.sent': 'Handed to the recipient\'s mail server.',
+  'jobs.tile.bounced': 'Came back undelivered.',
+  'jobs.tile.failed': 'Could not be sent.',
+  'jobs.tile.skippedWord': 'Skipped',
+  'jobs.tile.skipped': 'Left out before sending.',
 
   'jobs.field.kind': 'Type',
   'jobs.field.created': 'Created',

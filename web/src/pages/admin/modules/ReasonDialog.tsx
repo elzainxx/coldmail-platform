@@ -4,7 +4,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { isAbortError, isApiError, type ApiError } from '../../../api/errors.ts'
 import { errorReference, errorText, t } from '../../../copy/index.ts'
-import { Button, Dialog, FormField, TextArea } from '../../../ui/index.ts'
+import { Button, Dialog, FormField, TextArea, type ButtonVariant } from '../../../ui/index.ts'
 
 export const REASON_MIN = 3
 export const REASON_MAX = 500
@@ -61,6 +61,8 @@ export interface ReasonDialogProps {
   description?: ReactNode
   /** the button that does it, named for what it does */
   confirmLabel: string
+  /** the look of that button: graphite (the default), or the danger pill for a move that halts something */
+  confirmVariant?: ButtonVariant
   onClose: () => void
   /**
    * Make the call with the trimmed reason. Resolve when it is done (the owner then closes the dialog and shows the result); reject to show the failure inside the dialog and keep it open.
@@ -80,7 +82,7 @@ export function ReasonDialog(props: ReasonDialogProps) {
   return <OpenReasonDialog {...props} />
 }
 
-function OpenReasonDialog({ title, description, confirmLabel, onClose, onSubmit, beforeSubmit, describeError, errorHint, children }: ReasonDialogProps) {
+function OpenReasonDialog({ title, description, confirmLabel, confirmVariant = 'primary', onClose, onSubmit, beforeSubmit, describeError, errorHint, children }: ReasonDialogProps) {
   const formId = useId()
   const [reason, setReason] = useState('')
   const [reasonError, setReasonError] = useState<string | null>(null)
@@ -136,17 +138,17 @@ function OpenReasonDialog({ title, description, confirmLabel, onClose, onSubmit,
           <Button onClick={onClose} disabled={busy}>
             {t('common.cancel')}
           </Button>
-          <Button type="submit" form={formId} variant="primary" busy={busy}>
+          <Button type="submit" form={formId} variant={confirmVariant} busy={busy}>
             {confirmLabel}
           </Button>
         </>
       }
     >
-      <form id={formId} onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-3">
+      <form id={formId} onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4">
         {children}
         <ReasonField value={reason} onChange={setReason} error={reasonError} />
         {failure !== null && (
-          <div role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+          <div role="alert" className="rounded-field bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
             <p>{failure.text}</p>
             {failure.hint !== null && <p className="mt-1">{failure.hint}</p>}
             {failure.reference !== null && <p className="mt-1 text-xs">{failure.reference}</p>}

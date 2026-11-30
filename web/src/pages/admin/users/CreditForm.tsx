@@ -76,12 +76,12 @@ export function CreditForm({ userId, kind, onDone }: CreditFormProps) {
   const placed = reasonRefused !== null || amountRefused !== null || moduleRefused !== null
 
   return (
-    <form method="post" noValidate aria-labelledby={headingId} onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
+    <form method="post" noValidate aria-labelledby={headingId} onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
       <div>
-        <h3 id={headingId} className="text-base font-semibold text-fg">
+        <h3 id={headingId} className="text-base font-semibold text-ink">
           {t(removing ? 'admin.users.adjust.title' : 'admin.users.grant.title')}
         </h3>
-        <p className="mt-1 text-sm text-fg-muted">{t(removing ? 'admin.users.adjust.intro' : 'admin.users.grant.intro')}</p>
+        <p className="mt-1 text-sm text-stone">{t(removing ? 'admin.users.adjust.intro' : 'admin.users.grant.intro')}</p>
       </div>
       <FormField label={t('admin.users.credits.module')} error={moduleRefused}>
         <Select name="module" value={module} onChange={(e) => setModule(e.target.value === 'm2' ? 'm2' : 'm1')}>

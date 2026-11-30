@@ -14,11 +14,11 @@ export interface FieldChipsProps {
 
 export function FieldChips({ columns, label, unnamed, flagUnusable }: FieldChipsProps) {
   return (
-    <ul className="mt-1 flex flex-wrap gap-2" aria-label={label}>
+    <ul className="m-0 mt-2 flex list-none flex-wrap gap-2 p-0" aria-label={label}>
       {columns.map((c) => (
-        <li key={c.index} className="rounded-md border border-border bg-sunken px-2 py-0.5 text-sm text-fg">
+        <li key={c.index} className="inline-flex min-h-7 items-center rounded-pill bg-chip px-3 py-1 text-xs text-chip-ink">
           <span className="font-mono">{c.name === '' && unnamed !== undefined ? unnamed(c.index + 1) : c.name}</span>
-          {flagUnusable && !c.usable && c.name !== '' && <span className="ml-2 text-xs text-fg-muted">{t('newjob.columns.unusable')}</span>}
+          {flagUnusable && !c.usable && c.name !== '' && <span className="ml-2">{t('newjob.columns.unusable')}</span>}
         </li>
       ))}
     </ul>

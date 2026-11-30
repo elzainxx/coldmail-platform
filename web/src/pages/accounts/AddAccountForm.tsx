@@ -138,34 +138,36 @@ export function AddAccountForm({ onAdded, onCancel, onOutcomeUnknown }: AddAccou
 
   return (
     <Card title={t('accounts.add.title')}>
-      <form ref={formRef} method="post" onSubmit={(e) => void submit(e)} onChange={edited} noValidate autoComplete="off" className="flex max-w-xl flex-col gap-3">
-        <p className="text-base text-fg-muted">{t('accounts.add.intro')}</p>
+      <form ref={formRef} method="post" onSubmit={(e) => void submit(e)} onChange={edited} noValidate autoComplete="off" className="flex max-w-3xl flex-col gap-6">
+        <p className="text-base text-stone">{t('accounts.add.intro')}</p>
         {failure !== null && <ErrorNote failure={failure} />}
 
-        <FormField label={t('accounts.add.host')} hint={t('accounts.add.hostHint')} error={errors.smtp_host} required>
-          <TextInput name="smtp_host" autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus />
-        </FormField>
-        <FormField label={t('accounts.add.port')} hint={t('accounts.add.portHint')} error={errors.smtp_port} optional>
-          <TextInput name="smtp_port" inputMode="numeric" autoComplete="off" className="max-w-32" />
-        </FormField>
-        <FormField label={t('accounts.add.username')} error={errors.smtp_username} required>
-          <TextInput name="smtp_username" autoComplete="off" autoCapitalize="none" spellCheck={false} />
-        </FormField>
-        <FormField label={t('accounts.add.password')} hint={t('accounts.add.passwordHint')} error={errors.smtp_secret} required>
-          <TextInput name="smtp_secret" type="password" autoComplete="new-password" />
-        </FormField>
-        <FormField label={t('accounts.add.fromAddress')} hint={t('accounts.add.fromAddressHint')} error={errors.from_address} required>
-          <TextInput name="from_address" type="email" autoComplete="off" autoCapitalize="none" spellCheck={false} />
-        </FormField>
-        <FormField label={t('accounts.add.fromName')} hint={t('accounts.add.fromNameHint')} error={errors.from_name} optional>
-          <TextInput name="from_name" autoComplete="off" />
-        </FormField>
-        <FormField label={t('accounts.add.dailyLimit')} hint={t('accounts.add.dailyLimitHint')} error={errors.daily_limit} optional>
-          <TextInput name="daily_limit" inputMode="numeric" autoComplete="off" className="max-w-32" />
-        </FormField>
+        <div className="grid gap-x-6 gap-y-5 md:grid-cols-2">
+          <FormField label={t('accounts.add.host')} hint={t('accounts.add.hostHint')} error={errors.smtp_host} required>
+            <TextInput name="smtp_host" autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus />
+          </FormField>
+          <FormField label={t('accounts.add.port')} hint={t('accounts.add.portHint')} error={errors.smtp_port} optional>
+            <TextInput name="smtp_port" inputMode="numeric" autoComplete="off" />
+          </FormField>
+          <FormField label={t('accounts.add.username')} error={errors.smtp_username} required>
+            <TextInput name="smtp_username" autoComplete="off" autoCapitalize="none" spellCheck={false} />
+          </FormField>
+          <FormField label={t('accounts.add.password')} hint={t('accounts.add.passwordHint')} error={errors.smtp_secret} required>
+            <TextInput name="smtp_secret" type="password" autoComplete="new-password" />
+          </FormField>
+          <FormField label={t('accounts.add.fromAddress')} hint={t('accounts.add.fromAddressHint')} error={errors.from_address} required>
+            <TextInput name="from_address" type="email" autoComplete="off" autoCapitalize="none" spellCheck={false} />
+          </FormField>
+          <FormField label={t('accounts.add.fromName')} hint={t('accounts.add.fromNameHint')} error={errors.from_name} optional>
+            <TextInput name="from_name" autoComplete="off" />
+          </FormField>
+          <FormField label={t('accounts.add.dailyLimit')} hint={t('accounts.add.dailyLimitHint')} error={errors.daily_limit} optional>
+            <TextInput name="daily_limit" inputMode="numeric" autoComplete="off" />
+          </FormField>
+        </div>
 
         {ack.needed && (
-          <div ref={ackRef} className="flex flex-col gap-2 rounded-md bg-status-risky-bg px-3 py-3 text-status-risky">
+          <div ref={ackRef} className="flex flex-col gap-2 rounded-panel bg-status-risky-bg px-4 py-4 text-status-risky">
             <p className="text-base font-medium">{t('accounts.ack.title')}</p>
             <p className="text-base">{t('accounts.ack.body')}</p>
             <Checkbox
@@ -184,11 +186,11 @@ export function AddAccountForm({ onAdded, onCancel, onOutcomeUnknown }: AddAccou
         )}
 
         {busy && (
-          <p role="status" className="text-sm text-fg-muted">
+          <p role="status" className="text-sm text-stone">
             {t('accounts.add.working')}
           </p>
         )}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-3">
           <Button type="submit" variant="primary" busy={busy}>
             {ack.needed ? t('accounts.add.submitAnyway') : t('accounts.add.submit')}
           </Button>

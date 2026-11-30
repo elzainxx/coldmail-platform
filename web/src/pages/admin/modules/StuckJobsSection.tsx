@@ -6,7 +6,7 @@ import { usePolling } from '../../../api/poll.ts'
 import { t } from '../../../copy/index.ts'
 import { jobStatusText } from '../../../copy/words.ts'
 import { Link } from '../../../router.tsx'
-import { Button, EmptyState, Pagination, StatusBadge, Table, jobStatusToken, useCursorPager, type Column } from '../../../ui/index.ts'
+import { Button, EmptyState, Pagination, Section, StatusBadge, Table, jobStatusToken, useCursorPager, type Column } from '../../../ui/index.ts'
 import { ErrorNotice } from '../../jobs/ErrorNotice.tsx'
 import { useRemote } from '../../jobs/useRemote.ts'
 import { formatCount, formatWhen, moduleShort } from './words.ts'
@@ -46,25 +46,22 @@ export function StuckJobsSection() {
         ) : (
           <span>
             <StatusBadge status="risky" label={t('common.yes')} />
-            <span className="ml-2 text-sm text-fg-muted">{formatWhen(j.engine_flagged_at)}</span>
+            <span className="ml-2 text-sm text-stone">{formatWhen(j.engine_flagged_at)}</span>
           </span>
         ),
     },
   ]
 
   return (
-    <section aria-labelledby="modules-stuck-h" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id="modules-stuck-h" className="text-xl font-semibold text-fg">
-            {t('admin.modules.stuck.title')}
-          </h2>
-          {page !== undefined && <p className="mt-1 max-w-prose text-base text-fg-muted">{t('admin.modules.stuck.threshold', { minutes: formatCount(page.threshold_minutes) })}</p>}
-        </div>
+    <Section
+      title={t('admin.modules.stuck.title')}
+      description={page !== undefined ? t('admin.modules.stuck.threshold', { minutes: formatCount(page.threshold_minutes) }) : undefined}
+      actions={
         <Button onClick={list.retry} busy={list.loading}>
           {t('admin.modules.refresh')}
         </Button>
-      </div>
+      }
+    >
       {list.error !== null ? (
         <ErrorNotice error={list.error} onRetry={list.retry} />
       ) : (
@@ -81,6 +78,6 @@ export function StuckJobsSection() {
           <Pagination page={pager.page} hasPrevious={pager.hasPrevious} hasNext={next !== null} onPrevious={pager.goPrevious} onNext={() => pager.goNext(next)} busy={list.loading} />
         </>
       )}
-    </section>
+    </Section>
   )
 }

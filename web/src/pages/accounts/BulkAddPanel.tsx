@@ -15,6 +15,9 @@ import { badLineText, bulkAdded, bulkDetail, bulkLabel, bulkToken, failureOf, ty
 
 type Line = M3BulkResponse['results'][number]
 
+/** The file field of a form: the field's own look, with the picker's button as a pill of the sunk fill. */
+const FILE_CLASS = 'cursor-pointer file:mr-4 file:cursor-pointer file:rounded-pill file:border-0 file:bg-surface-sunk file:px-4 file:py-1.5 file:text-sm file:font-medium file:text-ink'
+
 export interface BulkAddPanelProps {
   /** a request was answered (some accounts may exist now): read the list again */
   onChanged: () => void
@@ -79,10 +82,10 @@ export function BulkAddPanel({ onChanged, onCancel }: BulkAddPanelProps) {
 
   return (
     <Card title={t('accounts.bulk.title')}>
-      <form method="post" onSubmit={(e) => void submit(e)} noValidate autoComplete="off" className="flex max-w-3xl flex-col gap-3">
-        <p className="text-base text-fg-muted">{t('accounts.bulk.intro')}</p>
+      <form method="post" onSubmit={(e) => void submit(e)} noValidate autoComplete="off" className="flex max-w-3xl flex-col gap-5">
+        <p className="text-base text-stone">{t('accounts.bulk.intro')}</p>
         {typeof problem === 'string' && (
-          <p role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+          <p role="alert" className="rounded-panel bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
             {problem}
           </p>
         )}
@@ -92,15 +95,15 @@ export function BulkAddPanel({ onChanged, onCancel }: BulkAddPanelProps) {
           <TextArea name="lines" rows={8} mono defaultValue={`${screenHeader()}\n`} autoComplete="off" autoCapitalize="none" spellCheck={false} wrap="off" />
         </FormField>
         <FormField label={t('accounts.bulk.file')} hint={t('accounts.bulk.fileHint')}>
-          <TextInput name="file" type="file" accept=".csv,text/csv" />
+          <TextInput name="file" type="file" accept=".csv,text/csv" className={FILE_CLASS} />
         </FormField>
 
         {busy && (
-          <p role="status" className="text-sm text-fg-muted">
+          <p role="status" className="text-sm text-stone">
             {t('accounts.bulk.working')}
           </p>
         )}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-3">
           <Button type="submit" variant="primary" busy={busy}>
             {t('accounts.bulk.submit')}
           </Button>
@@ -122,10 +125,10 @@ function BulkResults({ results }: { results: Line[] }) {
     { key: 'details', header: t('accounts.bulk.colDetails'), cell: (r) => bulkDetail(r.code) ?? '' },
   ]
   return (
-    <div className="mt-4 flex flex-col gap-2">
+    <div className="mt-6 flex flex-col gap-3 border-t border-hairline-soft pt-6">
       <div role="status">
-        <p className="text-base font-medium text-fg">{t('accounts.bulk.summary', { added, failed: results.length - added })}</p>
-        <p className="text-sm text-fg-muted">{t('accounts.bulk.summaryCheck')}</p>
+        <p className="text-base font-medium text-ink tabular-nums">{t('accounts.bulk.summary', { added, failed: results.length - added })}</p>
+        <p className="text-sm text-stone">{t('accounts.bulk.summaryCheck')}</p>
       </div>
       <Table caption={t('accounts.bulk.caption')} columns={columns} rows={results} rowKey={(r) => String(r.line)} maxHeightClass="max-h-96" />
     </div>

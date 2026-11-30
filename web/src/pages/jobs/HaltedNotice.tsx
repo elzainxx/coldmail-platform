@@ -6,7 +6,7 @@ export type HaltedKind = 'prepare' | 'resume' | 'waiting' | 'running'
 
 export function HaltedNotice({ kind, id }: { kind: HaltedKind; id?: string }) {
   return (
-    <div role="status" id={id} data-testid="halted-banner" className="rounded-md bg-status-risky-bg px-3 py-2 text-sm text-status-risky">
+    <div role="status" id={id} data-testid="halted-banner" className="rounded-panel bg-status-risky-bg px-4 py-3 text-sm text-status-risky">
       <p className="font-medium">{t('jobs.halted.title')}</p>
       <p>{t(`jobs.halted.${kind}`)}</p>
     </div>

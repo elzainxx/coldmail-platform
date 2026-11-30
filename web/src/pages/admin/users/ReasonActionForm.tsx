@@ -40,12 +40,12 @@ export function ReasonActionForm<R>({ title, intro, submitLabel, variant = 'prim
 
   const refused = reasonErrorOf(runner.failure)
   return (
-    <form method="post" noValidate aria-labelledby={headingId} onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
+    <form method="post" noValidate aria-labelledby={headingId} onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
       <div>
-        <h3 id={headingId} className="text-base font-semibold text-fg">
+        <h3 id={headingId} className="text-base font-semibold text-ink">
           {title}
         </h3>
-        <p className="mt-1 text-sm text-fg-muted">{intro}</p>
+        <p className="mt-1 text-sm text-stone">{intro}</p>
       </div>
       <ReasonField value={reason} onChange={setReason} error={reasonError ?? refused} />
       <div>

@@ -13,7 +13,7 @@ export type Sender = 'm2' | 'm3'
 
 function Note({ children }: { children: ReactNode }) {
   return (
-    <p role="status" className="rounded-md bg-sunken px-3 py-2 text-sm text-fg">
+    <p role="status" className="rounded-panel bg-surface-sunk px-4 py-3 text-sm text-ink-2">
       {children}
     </p>
   )
@@ -63,7 +63,7 @@ export interface SenderStepProps {
 
 export function SenderStep({ sender, onSender, balances, accounts }: SenderStepProps) {
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       <ChoiceGroup legend={t('newjob.sender.legend')}>
         <Choice
           name="sender"

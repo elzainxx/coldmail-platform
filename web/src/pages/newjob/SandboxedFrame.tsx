@@ -26,7 +26,7 @@ export function SandboxedFrame({ html, title, className }: SandboxedFrameProps) 
       title={title}
       // An email is read on white: the frame is a light canvas in either theme (the system "Canvas" colour of a light scheme, not one of ours).
       style={{ colorScheme: 'light', backgroundColor: 'Canvas' }}
-      className={cx('block w-full rounded-md border border-border', className ?? 'h-80')}
+      className={cx('block w-full rounded-field border border-hairline', className ?? 'h-80')}
     />
   )
 }

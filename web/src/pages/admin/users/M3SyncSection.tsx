@@ -68,8 +68,8 @@ export function M3SyncSection() {
 
   return (
     <Card title={t('admin.users.sync.title')}>
-      <div className="flex flex-col gap-3">
-        <p className="text-base text-fg-muted">{t('admin.users.sync.intro')}</p>
+      <div className="flex flex-col gap-4">
+        <p className="text-base text-stone">{t('admin.users.sync.intro')}</p>
         <Checkbox
           label={t('admin.users.sync.only')}
           checked={onlyDiverged}
@@ -79,8 +79,8 @@ export function M3SyncSection() {
           }}
         />
         {failure !== null ? (
-          <div className="flex flex-col items-start gap-2">
-            <p className="text-base text-fg">{t('admin.users.sync.loadError')}</p>
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-base text-ink">{t('admin.users.sync.loadError')}</p>
             <FailureNote failure={failure} />
             <Button onClick={() => setReloadKey((k) => k + 1)}>{t('common.retry')}</Button>
           </div>

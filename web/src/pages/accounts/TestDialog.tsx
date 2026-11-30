@@ -50,9 +50,9 @@ export function TestDialog({ state, onConfirmAndTest, onClose }: TestDialogProps
         </>
       }
     >
-      <div className="flex flex-col gap-3" aria-live="polite">
+      <div className="flex flex-col gap-5" aria-live="polite">
         {state.phase === 'running' && (
-          <p className="flex items-center gap-2 text-base text-fg-muted">
+          <p className="flex items-center gap-2 text-base text-stone">
             <Spinner label="" />
             {t('accounts.test.working')}
           </p>
@@ -61,22 +61,22 @@ export function TestDialog({ state, onConfirmAndTest, onClose }: TestDialogProps
         {state.phase === 'done' && (
           <>
             <section className="flex flex-col gap-1">
-              <h3 className="text-base font-semibold text-fg">{t('accounts.test.connection')}</h3>
-              <p className="flex flex-wrap items-center gap-2 text-base text-fg">
+              <h3 className="text-base font-semibold text-ink">{t('accounts.test.connection')}</h3>
+              <p className="flex flex-wrap items-center gap-2 text-base text-ink-2">
                 <StatusBadge status={state.result.ok ? 'valid' : 'invalid'} label={state.result.ok ? t('accounts.test.works') : t('accounts.test.fails')} />
                 <span>{stageText(state.result.stage)}</span>
               </p>
             </section>
             <section className="flex flex-col gap-1">
-              <h3 className="text-base font-semibold text-fg">{t('accounts.test.fromCheck')}</h3>
-              <p className="flex flex-wrap items-center gap-2 text-base text-fg">
+              <h3 className="text-base font-semibold text-ink">{t('accounts.test.fromCheck')}</h3>
+              <p className="flex flex-wrap items-center gap-2 text-base text-ink-2">
                 <StatusBadge status={fromGateToken(state.result.from_gate)} label={fromGateLabel(state.result.from_gate)} />
                 <span>{fromGateWhy(state.result.from_gate)}</span>
               </p>
-              {warned && state.confirmed && <p className="text-sm text-fg-muted">{t('accounts.test.confirmed')}</p>}
+              {warned && state.confirmed && <p className="text-sm text-stone">{t('accounts.test.confirmed')}</p>}
             </section>
             {needsConfirm && (
-              <div className="flex flex-col gap-2 rounded-md bg-status-risky-bg px-3 py-3 text-status-risky">
+              <div className="flex flex-col gap-2 rounded-panel bg-status-risky-bg px-4 py-4 text-status-risky">
                 <p className="text-base">{t('accounts.ack.body')}</p>
                 <Checkbox name="acknowledge" label={t('accounts.ack.checkboxUse')} checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
               </div>

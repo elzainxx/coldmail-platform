@@ -3,7 +3,8 @@ import { authErrorText } from '../../auth/errors.ts'
 import { PASSWORD_MAX_BYTES, PASSWORD_MIN_LENGTH, passwordProblem, type PasswordProblem } from '../../auth/password.ts'
 import { session } from '../../auth/session.ts'
 import { t, type CopyKey } from '../../copy/index.ts'
-import { Button, Card, FormField, PageHeader, TextInput } from '../../ui/index.ts'
+import { Button, FormField, TextInput } from '../../ui/index.ts'
+import { AuthHeading } from './AuthPanel.tsx'
 
 const PROBLEM_COPY: Record<PasswordProblem, CopyKey> = {
   tooShort: 'auth.password.tooShort',
@@ -49,25 +50,23 @@ function SetPasswordPage({ mode }: { mode: Mode }) {
 
   return (
     <section>
-      <PageHeader title={mode === 'invite' ? t('auth.invite.title') : t('auth.reset.title')} description={mode === 'invite' ? t('auth.invite.intro') : t('auth.reset.intro')} />
-      <Card>
-        <form onSubmit={submit} noValidate className="flex flex-col gap-3">
-          {error !== null && (
-            <p role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
-              {error}
-            </p>
-          )}
-          <FormField label={t('auth.password.new')} hint={rule} error={passwordError} required>
-            <TextInput type="password" name="new-password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </FormField>
-          <FormField label={t('auth.password.confirm')} error={confirmError} required>
-            <TextInput type="password" name="confirm-password" autoComplete="new-password" value={confirmation} onChange={(e) => setConfirmation(e.target.value)} />
-          </FormField>
-          <Button type="submit" variant="primary" busy={busy}>
-            {busy ? t('auth.password.working') : t('auth.password.submit')}
-          </Button>
-        </form>
-      </Card>
+      <AuthHeading title={mode === 'invite' ? t('auth.invite.title') : t('auth.reset.title')} description={mode === 'invite' ? t('auth.invite.intro') : t('auth.reset.intro')} />
+      <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+        {error !== null && (
+          <p role="alert" className="rounded-field bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
+            {error}
+          </p>
+        )}
+        <FormField label={t('auth.password.new')} hint={rule} error={passwordError} required>
+          <TextInput type="password" name="new-password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </FormField>
+        <FormField label={t('auth.password.confirm')} error={confirmError} required>
+          <TextInput type="password" name="confirm-password" autoComplete="new-password" value={confirmation} onChange={(e) => setConfirmation(e.target.value)} />
+        </FormField>
+        <Button type="submit" variant="primary" busy={busy} className="mt-2 w-full">
+          {busy ? t('auth.password.working') : t('auth.password.submit')}
+        </Button>
+      </form>
     </section>
   )
 }

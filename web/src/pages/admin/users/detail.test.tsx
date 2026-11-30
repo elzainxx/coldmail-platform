@@ -65,6 +65,11 @@ describe('the page', () => {
       t('admin.users.jobs.title'),
     ])
     expect(screen.getByRole('link', { name: t('admin.users.detail.back') })).toHaveAttribute('href', '/admin/users')
+    // the way back is the page header's own back link: in the header, before the title
+    const back = screen.getByRole('link', { name: t('admin.users.detail.back') })
+    const title = screen.getByRole('heading', { level: 1 })
+    expect(title.closest('header')).toContainElement(back)
+    expect(back.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // the balances, with both kinds of credit
     const balances = screen.getByRole('table', { name: t('admin.users.balances.caption') })
     expect(within(within(balances).getByTestId('admin-balance-row-m1') as HTMLElement).getByText('1,200')).toBeInTheDocument()

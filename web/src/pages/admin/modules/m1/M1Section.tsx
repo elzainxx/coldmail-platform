@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import { adminM1Api } from '../../../../api/adminM1.ts'
 import { t } from '../../../../copy/index.ts'
-import { Button, Spinner } from '../../../../ui/index.ts'
+import { Button, Section, Spinner } from '../../../../ui/index.ts'
 import { ErrorNotice } from '../../../jobs/ErrorNotice.tsx'
 import { useRemote } from '../../../jobs/useRemote.ts'
 import { M1Nodes } from './M1Nodes.tsx'
@@ -17,30 +17,26 @@ export function M1Section() {
   const unconfigured = nodes.error?.code === 'module_unconfigured'
 
   return (
-    <section aria-labelledby="modules-nodes-h" className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id="modules-nodes-h" className="text-xl font-semibold text-fg">
-            {t('admin.modules.nodes.title')}
-          </h2>
-          <p className="mt-1 max-w-prose text-base text-fg-muted">{t('admin.m1.nodes.intro')}</p>
-        </div>
-        {!unconfigured && (
+    <Section
+      title={t('admin.modules.nodes.title')}
+      description={t('admin.m1.nodes.intro')}
+      actions={
+        !unconfigured ? (
           <Button onClick={nodes.retry} busy={nodes.loading}>
             {t('admin.modules.refresh')}
           </Button>
-        )}
-      </div>
-
+        ) : undefined
+      }
+    >
       {unconfigured && <M1Unconfigured />}
       {nodes.error !== null && !unconfigured && <ErrorNotice error={nodes.error} onRetry={nodes.retry} />}
       {nodes.data === undefined && nodes.error === null && <Spinner label={t('common.loading')} />}
       {nodes.data !== undefined && (
-        <>
+        <div className="flex flex-col gap-section">
           <M1Nodes list={nodes} onChanged={() => setVersion((v) => v + 1)} />
           <M1Record version={version} />
-        </>
+        </div>
       )}
-    </section>
+    </Section>
   )
 }

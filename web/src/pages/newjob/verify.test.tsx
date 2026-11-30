@@ -266,6 +266,22 @@ describe('the verify page: the preview', () => {
     expect(document.body.textContent).not.toContain('no_at')
   })
 
+  it('has the four figures that matter in one grid at the side (checked, credits, not valid, on the suppression list), each said once, and the rest of the list beside it', async () => {
+    await open(platform({ 'POST /v1/jobs/job-1/preview': { job: job({ preview: full }) } }))
+    await toPreview()
+    const glance = screen.getByRole('region', { name: t('newjob.compose.glance') })
+    const terms = within(glance).getAllByRole('term').map((el) => el.textContent)
+    expect(terms).toEqual([t('newjob.preview.unitsVerify'), t('newjob.preview.credits'), t('newjob.preview.malformed'), t('newjob.preview.suppressedVerify')])
+    for (const label of terms) expect(screen.getAllByText(label ?? '', { selector: 'dt' }), `${label} is said once`).toHaveLength(1)
+    expect(within(glance).getByText(t('newjob.preview.unitCostCheck', { cost: '2' }))).toBeInTheDocument()
+    expect(within(glance).getByText(t('newjob.preview.suppressedVerifyNote'))).toBeInTheDocument()
+    // the list keeps what is not one of them, and the confirm is at the foot of the same side
+    expect(within(glance).queryByText(t('newjob.preview.rows'), { selector: 'dt' })).not.toBeInTheDocument()
+    expect(screen.getByText(t('newjob.preview.rows'), { selector: 'dt' })).toBeInTheDocument()
+    const confirm = screen.getByRole('button', { name: t('newjob.confirm.submitNow') })
+    expect(Boolean(glance.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+  })
+
   it('says every reason the platform gives for a malformed address in its own sentence, one line each, and none of the words of the API', async () => {
     const closed = ['empty', 'no_at', 'multiple_at', 'empty_local', 'empty_domain', 'bad_idna', 'part_empty', 'local_too_long', 'domain_too_long', 'domain_no_dot', 'cannot_store', 'bad_line', 'invalid_address']
     const reasons = Object.fromEntries(closed.map((r, i) => [r, closed.length - i])) // 13, 12, ... 1: so the order is known

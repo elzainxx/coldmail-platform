@@ -7,6 +7,8 @@ import { errorReference, errorText, t } from '../../copy/index.ts'
 import { Link, pathFor } from '../../router.tsx'
 import { Button, buttonClass, Card, Spinner } from '../../ui/index.ts'
 import { ConfirmPanel } from './ConfirmPanel.tsx'
+import { KeyStats } from './KeyStats.tsx'
+import { Panel, PanelBlock, TwoColumns } from './Panel.tsx'
 import { PreviewPanel } from './PreviewPanel.tsx'
 import { fmt, formatWhen } from './schedule.ts'
 import { Samples } from './Samples.tsx'
@@ -21,7 +23,7 @@ const BUSY_KEYS = {
 
 function Working({ busy }: { busy: DraftBusy }) {
   return (
-    <div className="flex items-center gap-2 text-base text-fg">
+    <div className="flex items-center gap-2 text-base text-ink">
       <Spinner label="" />
       <p role="status">{t(BUSY_KEYS[busy])}</p>
     </div>
@@ -30,7 +32,7 @@ function Working({ busy }: { busy: DraftBusy }) {
 
 function ReviewError({ error, hint, onRetry, onRestart, restartLabel }: { error: ApiError; hint?: string; onRetry: () => void; onRestart: () => void; restartLabel: string }) {
   return (
-    <div role="alert" className="flex flex-col items-start gap-2 rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+    <div role="alert" className="flex flex-col items-start gap-3 rounded-panel bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
       <p>{errorText(error)}</p>
       {hint !== undefined && error.code === 'validation_failed' && <p>{hint}</p>}
       {error.status >= 500 && errorReference(error) !== null && <p className="text-xs">{errorReference(error)}</p>}
@@ -57,22 +59,22 @@ function Done({ result }: { result: ConfirmResult }) {
     result.unrenderable > 0 ? t('newjob.done.unrenderable', { count: fmt(result.unrenderable) }) : null,
   ].filter((s): s is string => s !== null)
   return (
-    <section aria-labelledby="done-title" className="rounded-lg border border-border bg-raised p-4">
-      <h2 id="done-title" ref={heading} tabIndex={-1} className="text-lg font-semibold text-fg">
+    <section aria-labelledby="done-title" className="rounded-card bg-surface p-card-lg hairline-ring">
+      <h2 id="done-title" ref={heading} tabIndex={-1} className="text-xl font-semibold text-ink">
         {when === null ? t('newjob.done.title') : t('newjob.done.titleScheduled')}
       </h2>
-      <div role="status" className="mt-2 flex flex-col gap-1 text-base text-fg">
+      <div role="status" className="mt-3 flex flex-col gap-1 text-base text-ink-2">
         <p>{when === null ? t('newjob.done.started') : t('newjob.done.scheduledFor', { when })}</p>
         <p>{t('newjob.done.pending', { count: fmt(result.pending) })}</p>
         {result.reserved > 0 && <p>{t('newjob.done.reserved', { credits: fmt(result.reserved) })}</p>}
         {leftOut.map((line) => (
-          <p key={line} className="text-fg-muted">
+          <p key={line} className="text-stone">
             {line}
           </p>
         ))}
-        {result.replayed && <p className="text-fg-muted">{t('newjob.done.replayed')}</p>}
+        {result.replayed && <p className="text-stone">{t('newjob.done.replayed')}</p>}
       </div>
-      <p className="mt-3">
+      <p className="mt-5">
         <Link to={pathFor('/jobs/:id', { id: job.id })} className={buttonClass('primary')}>
           {t('newjob.done.open')}
         </Link>
@@ -97,7 +99,7 @@ export interface ReviewSectionProps {
 function NotWaiting({ job }: { job: Job }) {
   return (
     <Card title={t('newjob.review.startedTitle')}>
-      <p className="mb-3 text-base text-fg">{t('newjob.review.started')}</p>
+      <p className="mb-4 text-base text-ink-2">{t('newjob.review.started')}</p>
       <Link to={pathFor('/jobs/:id', { id: job.id })} className={buttonClass('primary')}>
         {t('newjob.done.open')}
       </Link>
@@ -109,7 +111,7 @@ function WrongPage({ job }: { job: Job }) {
   const verify = job.module === 'm1'
   return (
     <Card title={t('newjob.review.wrongTitle')}>
-      <p className="mb-3 text-base text-fg">{verify ? t('newjob.review.isVerify') : t('newjob.review.isSend')}</p>
+      <p className="mb-4 text-base text-ink-2">{verify ? t('newjob.review.isVerify') : t('newjob.review.isSend')}</p>
       <Link to={`${verify ? '/new/verify' : '/new/send'}?job=${encodeURIComponent(job.id)}`} className={buttonClass('primary')}>
         {verify ? t('newjob.review.goVerify') : t('newjob.review.goSend')}
       </Link>
@@ -133,24 +135,34 @@ export function ReviewSection({ draft, expect, balances, settingsOptedOut, onRes
   if (job.status === 'draft' || preview === null) {
     return (
       <div className="flex flex-col items-start gap-2">
-        <p className="text-base text-fg">{t('newjob.review.notPrepared')}</p>
+        <p className="text-base text-ink-2">{t('newjob.review.notPrepared')}</p>
         <Button onClick={() => void draft.rePreview()}>{t('newjob.review.prepare')}</Button>
       </div>
     )
   }
 
+  const isVerify = job.module === 'm1'
   return (
-    <div className="flex flex-col gap-4" aria-busy={busy !== null || undefined}>
+    <div className="flex flex-col gap-6" aria-busy={busy !== null || undefined}>
       {busy !== null && <Working busy={busy} />}
       {error !== null && <ReviewError error={error} onRetry={() => void draft.rePreview()} onRestart={onRestart} restartLabel={restartLabel} />}
-      <PreviewPanel
-        job={job}
-        preview={preview}
-        balances={balances}
-        disclosure={job.module === 'm1' ? <VendorDisclosure jobOptedOut={typeof preview.vendor_opt_out === 'boolean' ? preview.vendor_opt_out : (settingsOptedOut ?? false)} settingsOptedOut={settingsOptedOut} /> : undefined}
-      />
-      {job.module !== 'm1' && preview.samples !== undefined && <Samples samples={preview.samples} />}
-      <ConfirmPanel job={job} preview={preview} rePreview={draft.rePreview} onConfirmed={draft.confirmed} onRestart={onRestart} restartLabel={restartLabel} />
+      <TwoColumns>
+        <PreviewPanel
+          job={job}
+          preview={preview}
+          balances={balances}
+          disclosure={isVerify ? <VendorDisclosure jobOptedOut={typeof preview.vendor_opt_out === 'boolean' ? preview.vendor_opt_out : (settingsOptedOut ?? false)} settingsOptedOut={settingsOptedOut} /> : undefined}
+        />
+        {/* the panel: the sample messages, the four figures that matter, and the confirm with its one main button at the foot */}
+        <Panel>
+          {!isVerify && preview.samples !== undefined && <Samples samples={preview.samples} />}
+          <PanelBlock>
+            <KeyStats job={job} preview={preview} balances={balances} />
+            {!isVerify && <p className="text-xs text-stone">{t('newjob.preview.unsubscribe')}</p>}
+          </PanelBlock>
+          <ConfirmPanel job={job} preview={preview} rePreview={draft.rePreview} onConfirmed={draft.confirmed} onRestart={onRestart} restartLabel={restartLabel} />
+        </Panel>
+      </TwoColumns>
     </div>
   )
 }

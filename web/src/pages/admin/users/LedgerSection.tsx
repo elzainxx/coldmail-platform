@@ -71,7 +71,7 @@ export function LedgerSection({ userId, refreshKey }: LedgerSectionProps) {
 
   return (
     <Card title={t('admin.users.ledger.title')}>
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-4">
         <FormField label={t('admin.users.ledger.filter')} className="max-w-xs">
           <Select
             name="module"
@@ -88,8 +88,8 @@ export function LedgerSection({ userId, refreshKey }: LedgerSectionProps) {
           </Select>
         </FormField>
         {failure !== null ? (
-          <div className="flex flex-col items-start gap-2">
-            <p className="text-base text-fg">{t('admin.users.ledger.loadError')}</p>
+          <div className="flex flex-col items-start gap-3">
+            <p className="text-base text-ink">{t('admin.users.ledger.loadError')}</p>
             <FailureNote failure={failure} />
             <Button onClick={() => setRetryKey((k) => k + 1)}>{t('common.retry')}</Button>
           </div>

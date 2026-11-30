@@ -64,7 +64,7 @@ function JobsTable({ filters, filtered }: { filters: Filters; filtered: boolean 
   if (list.error !== null) return <ErrorNotice error={list.error} onRetry={list.retry} />
   const hasNext = hasNextPage(list.data)
   return (
-    <>
+    <div className="flex flex-col gap-4">
       <Table
         caption={t('admin.monitor.jobs.caption')}
         captionHidden
@@ -85,7 +85,7 @@ function JobsTable({ filters, filtered }: { filters: Filters; filtered: boolean 
           onNext={() => pager.goNext(list.data?.next_cursor ?? null)}
         />
       )}
-    </>
+    </div>
   )
 }
 
@@ -101,11 +101,11 @@ function FilterForm({ filters, filtered }: { filters: Filters; filtered: boolean
   const clear = () => setSearch({ q: null, module: null, status: null, user_id: null })
 
   return (
-    <form onSubmit={apply} role="search" aria-label={t('admin.monitor.jobs.filters')} className="flex flex-wrap items-end gap-3">
-      <FormField label={t('admin.monitor.jobs.filter.user')} hint={t('admin.monitor.jobs.filter.userHint')} className="w-64">
+    <form onSubmit={apply} role="search" aria-label={t('admin.monitor.jobs.filters')} className="flex flex-wrap items-end gap-4 rounded-card bg-surface p-card hairline-ring">
+      <FormField label={t('admin.monitor.jobs.filter.user')} hint={t('admin.monitor.jobs.filter.userHint')} className="w-full sm:w-72">
         <TextInput value={draft.q} onChange={(e) => setDraft((d) => ({ ...d, q: e.target.value }))} autoComplete="off" />
       </FormField>
-      <FormField label={t('admin.monitor.jobs.filter.module')} className="w-48">
+      <FormField label={t('admin.monitor.jobs.filter.module')} className="w-full sm:w-48">
         <Select value={draft.module} onChange={(e) => setDraft((d) => ({ ...d, module: e.target.value }))}>
           <option value="">{t('admin.monitor.jobs.filter.any')}</option>
           {MODULES.map((m) => (
@@ -115,7 +115,7 @@ function FilterForm({ filters, filtered }: { filters: Filters; filtered: boolean
           ))}
         </Select>
       </FormField>
-      <FormField label={t('admin.monitor.jobs.filter.status')} className="w-48">
+      <FormField label={t('admin.monitor.jobs.filter.status')} className="w-full sm:w-48">
         <Select value={draft.status} onChange={(e) => setDraft((d) => ({ ...d, status: e.target.value }))}>
           <option value="">{t('admin.monitor.jobs.filter.any')}</option>
           {STATUSES.map((s) => (
@@ -125,7 +125,7 @@ function FilterForm({ filters, filtered }: { filters: Filters; filtered: boolean
           ))}
         </Select>
       </FormField>
-      <div className="flex items-center gap-2 pb-0.5">
+      <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" variant="primary">
           {t('admin.monitor.jobs.filter.apply')}
         </Button>
@@ -143,12 +143,16 @@ export function AdminJobsPage() {
   const filtered = Object.values(filters).some((v) => v !== '')
   const key = [filters.userId, filters.q, filters.module, filters.status].join('|')
   return (
-    <div className="flex flex-col gap-4">
+    <div>
       <PageHeader title={t('admin.monitor.jobs.title')} description={t('admin.monitor.jobs.intro')} />
-      <FilterForm key={`form|${key}`} filters={filters} filtered={filtered} />
-      {filters.userId !== '' && <p className="text-sm text-fg-muted">{t('admin.monitor.jobs.oneUser', { id: shortId(filters.userId) })}</p>}
-      <p className="text-xs text-fg-muted">{t('admin.monitor.jobs.live')}</p>
-      <JobsTable key={`table|${key}`} filters={filters} filtered={filtered} />
+      <div className="flex flex-col gap-6">
+        <FilterForm key={`form|${key}`} filters={filters} filtered={filtered} />
+        <div className="flex flex-col gap-1">
+          {filters.userId !== '' && <p className="text-sm text-stone">{t('admin.monitor.jobs.oneUser', { id: shortId(filters.userId) })}</p>}
+          <p className="text-xs text-stone">{t('admin.monitor.jobs.live')}</p>
+        </div>
+        <JobsTable key={`table|${key}`} filters={filters} filtered={filtered} />
+      </div>
     </div>
   )
 }

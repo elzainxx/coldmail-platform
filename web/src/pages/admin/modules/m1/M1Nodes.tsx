@@ -119,7 +119,7 @@ export function M1Nodes({ list, onChanged }: M1NodesProps) {
       cell: (n) => (
         <span className="flex flex-col">
           {n.label !== null && n.label !== '' && <span className="break-words">{n.label}</span>}
-          <span className="font-mono text-xs break-all text-fg-muted">{n.id}</span>
+          <span className="font-mono text-xs break-all text-stone">{n.id}</span>
         </span>
       ),
     },
@@ -133,9 +133,9 @@ export function M1Nodes({ list, onChanged }: M1NodesProps) {
       header: t('admin.m1.nodes.col.actions'),
       cell: (n) =>
         !n.registered ? (
-          <span className="text-sm text-fg-muted">{t('admin.m1.nodes.unregistered')}</span>
+          <span className="text-sm text-stone">{t('admin.m1.nodes.unregistered')}</span>
         ) : (
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-2">
             {verbsFor(n).map((verb) => (
               <Button key={verb} size="sm" aria-label={t('admin.m1.nodes.action.for', { action: t(`admin.m1.nodes.action.${verb}`), id: n.id })} onClick={() => openVerb(n, verb)}>
                 {t(`admin.m1.nodes.action.${verb}`)}
@@ -155,7 +155,7 @@ export function M1Nodes({ list, onChanged }: M1NodesProps) {
   ]
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       <ResultNote result={result} onDismiss={() => setResult(null)} />
       <Table
         caption={t('admin.m1.nodes.caption')}
@@ -215,16 +215,16 @@ function About({ text, id }: { text: string; id: string }) {
 
 function StateCell({ node: n }: { node: M1ConsoleNode }) {
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className="flex flex-col items-start gap-1.5">
       <StatusBadge status={nodeStateToken(n.state)} label={nodeStateText(n.state)} />
       {n.drained && (
         <>
-          <span className="text-xs text-fg-muted">
+          <span className="text-xs text-stone">
             {n.drained_by !== null && n.drained_by !== ''
               ? t('admin.m1.state.drainedBy', { name: n.drained_by, time: formatWhen(n.drained_at) })
               : t('admin.m1.state.drainedNoName', { time: formatWhen(n.drained_at) })}
           </span>
-          {n.drained_reason !== null && n.drained_reason !== '' && <span className="max-w-xs text-xs break-words text-fg-muted">{t('admin.m1.state.drainedReason', { reason: n.drained_reason })}</span>}
+          {n.drained_reason !== null && n.drained_reason !== '' && <span className="max-w-xs text-xs break-words text-stone">{t('admin.m1.state.drainedReason', { reason: n.drained_reason })}</span>}
         </>
       )}
     </div>
@@ -235,9 +235,9 @@ function EligibleCell({ node: n }: { node: M1ConsoleNode }) {
   if (!n.registered) return <StatusBadge status="unknown" label={t('admin.m1.eligible.no')} />
   if (n.eligibility.eligible) return <StatusBadge status="valid" label={t('admin.m1.eligible.yes')} />
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className="flex flex-col items-start gap-1.5">
       <StatusBadge status="risky" label={t('admin.m1.eligible.no')} />
-      {n.eligibility.blocked_by !== null && <span className="max-w-xs text-xs text-fg-muted">{t('admin.m1.blocked.why', { reason: blockedText(n.eligibility.blocked_by) })}</span>}
+      {n.eligibility.blocked_by !== null && <span className="max-w-xs text-xs text-stone">{t('admin.m1.blocked.why', { reason: blockedText(n.eligibility.blocked_by) })}</span>}
     </div>
   )
 }
@@ -251,51 +251,51 @@ function WarmupCell({ node: n }: { node: M1ConsoleNode }) {
         ? t('admin.m1.warmup.used', { count: formatCount(w.count), cap: formatCount(w.effective_cap) })
         : t('admin.m1.warmup.none', { cap: formatCount(w.effective_cap) })
   return (
-    <div className="flex flex-col gap-0.5 text-sm">
+    <div className="flex flex-col gap-1 text-sm">
       <span>{first}</span>
-      <span className="text-xs text-fg-muted">
+      <span className="text-xs text-stone">
         {w.cap_override !== null
           ? t('admin.m1.warmup.own', { cap: formatCount(w.cap_override) })
           : w.global_cap === 0
             ? t('admin.m1.warmup.globalOff')
             : t('admin.m1.warmup.global', { cap: formatCount(w.global_cap) })}
       </span>
-      {!w.current && w.window_start !== null && <span className="text-xs text-fg-muted">{t('admin.m1.warmup.latest', { time: formatWhen(w.window_start) })}</span>}
+      {!w.current && w.window_start !== null && <span className="text-xs text-stone">{t('admin.m1.warmup.latest', { time: formatWhen(w.window_start) })}</span>}
     </div>
   )
 }
 
 function AuditCell({ node: n }: { node: M1ConsoleNode }) {
   const a = n.last_audit
-  if (a.green === null) return <span className="text-sm text-fg-muted">{t('admin.m1.audit.never')}</span>
+  if (a.green === null) return <span className="text-sm text-stone">{t('admin.m1.audit.never')}</span>
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className="flex flex-col items-start gap-1.5">
       <StatusBadge status={a.green ? 'valid' : 'invalid'} label={t(a.green ? 'admin.m1.audit.pass' : 'admin.m1.audit.fail')} />
       {!a.green && a.failed.length > 0 && <span className="text-sm">{t('admin.m1.audit.failed', { checks: a.failed.map(checkText).join(', ') })}</span>}
-      {a.at !== null && <span className="text-xs text-fg-muted">{t('admin.m1.audit.at', { time: formatWhen(a.at) })}</span>}
-      {a.reaudit_pending && <span className="max-w-xs text-xs text-fg-muted">{t('admin.m1.audit.pending')}</span>}
+      {a.at !== null && <span className="text-xs text-stone">{t('admin.m1.audit.at', { time: formatWhen(a.at) })}</span>}
+      {a.reaudit_pending && <span className="max-w-xs text-xs text-stone">{t('admin.m1.audit.pending')}</span>}
     </div>
   )
 }
 
 function HoldCell({ node: n }: { node: M1ConsoleNode }) {
   const q = n.quarantine
-  if (!q.active) return <span className="text-sm text-fg-muted">{t('admin.m1.hold.none')}</span>
+  if (!q.active) return <span className="text-sm text-stone">{t('admin.m1.hold.none')}</span>
   if (holdsOperatorQuarantine(n)) {
     return (
-      <div className="flex flex-col items-start gap-1">
+      <div className="flex flex-col items-start gap-1.5">
         <StatusBadge status="invalid" label={t('admin.m1.hold.operator')} />
-        <span className="text-xs text-fg-muted">
+        <span className="text-xs text-stone">
           {q.by !== null && q.by !== '' ? t('admin.m1.hold.operatorBy', { name: q.by, time: formatWhen(q.at) }) : t('admin.m1.hold.operatorNoName', { time: formatWhen(q.at) })}
         </span>
-        {q.reason !== null && q.reason !== '' && <span className="max-w-xs text-xs break-words text-fg-muted">{t('admin.m1.hold.reason', { reason: q.reason })}</span>}
+        {q.reason !== null && q.reason !== '' && <span className="max-w-xs text-xs break-words text-stone">{t('admin.m1.hold.reason', { reason: q.reason })}</span>}
       </div>
     )
   }
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className="flex flex-col items-start gap-1.5">
       <StatusBadge status="invalid" label={t('admin.m1.hold.health')} />
-      <span className="max-w-xs text-xs text-fg-muted">{t('admin.m1.hold.healthNote')}</span>
+      <span className="max-w-xs text-xs text-stone">{t('admin.m1.hold.healthNote')}</span>
     </div>
   )
 }

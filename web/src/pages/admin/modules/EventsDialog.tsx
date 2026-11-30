@@ -74,7 +74,7 @@ function OpenEvents({ module, account, onClose }: { module: OperatedModule; acco
       header: t('admin.modules.accounts.events.col.change'),
       cell: (e) => {
         const lines = flagChanges(e.from, e.to)
-        return lines.length === 0 ? <span className="text-fg-muted">{t('admin.modules.accounts.events.noChange')}</span> : <ul>{lines.map((l) => <li key={l}>{l}</li>)}</ul>
+        return lines.length === 0 ? <span className="text-stone">{t('admin.modules.accounts.events.noChange')}</span> : <ul>{lines.map((l) => <li key={l}>{l}</li>)}</ul>
       },
     },
     { key: 'note', header: t('admin.modules.accounts.events.col.note'), cell: (e) => <span className="break-words">{eventNoteText(e.actor, e.reason)}</span> },

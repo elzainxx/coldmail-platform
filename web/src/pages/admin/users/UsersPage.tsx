@@ -21,8 +21,8 @@ const MAX_SEARCH = 254
 function Balance({ balance }: { balance: AdminCreditBalance }) {
   return (
     <div className="whitespace-nowrap">
-      <div>{t('admin.users.balance.available', { n: formatNumber(balance.available) })}</div>
-      <div className="text-xs text-fg-muted">{t('admin.users.balance.reserved', { n: formatNumber(balance.reserved) })}</div>
+      <div className="font-medium text-ink">{t('admin.users.balance.available', { n: formatNumber(balance.available) })}</div>
+      <div className="text-xs text-stone">{t('admin.users.balance.reserved', { n: formatNumber(balance.reserved) })}</div>
     </div>
   )
 }
@@ -40,7 +40,7 @@ function ModuleThree({ user }: { user: AdminUser }) {
           </>
         )}
       </div>
-      <div className="text-xs text-fg-muted">{t('admin.users.m3.lastSeen', { state: m3Word(state) })}</div>
+      <div className="text-xs text-stone">{t('admin.users.m3.lastSeen', { state: m3Word(state) })}</div>
     </div>
   )
 }
@@ -100,7 +100,7 @@ export function UsersPage() {
           <Link to={pathFor('/admin/users/:id', { id: u.id })} className="break-all">
             {u.email}
           </Link>
-          {u.is_admin && <span className="ml-2 text-xs font-normal text-fg-muted">{t('admin.users.adminMark')}</span>}
+          {u.is_admin && <span className="ml-2 text-xs font-normal text-stone">{t('admin.users.adminMark')}</span>}
         </>
       ),
     },
@@ -116,7 +116,7 @@ export function UsersPage() {
   ]
 
   return (
-    <section className="flex flex-col gap-4">
+    <section>
       <PageHeader
         title={t('admin.users.title')}
         description={t('admin.users.intro')}
@@ -127,34 +127,38 @@ export function UsersPage() {
         }
       />
 
-      <FormField label={t('admin.users.search.label')} hint={t('admin.users.search.hint')}>
-        <TextInput type="search" name="q" autoComplete="off" spellCheck={false} maxLength={MAX_SEARCH} value={search} onChange={(e) => setSearch(e.target.value)} />
-      </FormField>
+      <div className="flex flex-col gap-section">
+        <div className="flex flex-col gap-4">
+          <FormField label={t('admin.users.search.label')} hint={t('admin.users.search.hint')} className="max-w-md">
+            <TextInput type="search" name="q" autoComplete="off" spellCheck={false} maxLength={MAX_SEARCH} value={search} onChange={(e) => setSearch(e.target.value)} />
+          </FormField>
 
-      {failure !== null ? (
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-base text-fg">{t('admin.users.loadError')}</p>
-          <FailureNote failure={failure} />
-          <Button onClick={reload}>{t('common.retry')}</Button>
-        </div>
-      ) : (
-        <>
-          <Table
-            caption={t('admin.users.list.caption')}
-            columns={columns}
-            rows={rows}
-            rowKey={(u) => u.id}
-            rowTestId={(u) => `admin-user-row-${u.id}`}
-            loading={loading}
-            empty={<EmptyState title={query === '' ? t('admin.users.empty.title') : t('admin.users.empty.search', { query })} />}
-          />
-          {(pager.hasPrevious || next !== null) && (
-            <Pagination page={pager.page} hasPrevious={pager.hasPrevious} hasNext={next !== null} busy={loading} onPrevious={pager.goPrevious} onNext={() => pager.goNext(next)} />
+          {failure !== null ? (
+            <div className="flex flex-col items-start gap-3">
+              <p className="text-base text-ink">{t('admin.users.loadError')}</p>
+              <FailureNote failure={failure} />
+              <Button onClick={reload}>{t('common.retry')}</Button>
+            </div>
+          ) : (
+            <>
+              <Table
+                caption={t('admin.users.list.caption')}
+                columns={columns}
+                rows={rows}
+                rowKey={(u) => u.id}
+                rowTestId={(u) => `admin-user-row-${u.id}`}
+                loading={loading}
+                empty={<EmptyState title={query === '' ? t('admin.users.empty.title') : t('admin.users.empty.search', { query })} />}
+              />
+              {(pager.hasPrevious || next !== null) && (
+                <Pagination page={pager.page} hasPrevious={pager.hasPrevious} hasNext={next !== null} busy={loading} onPrevious={pager.goPrevious} onNext={() => pager.goNext(next)} />
+              )}
+            </>
           )}
-        </>
-      )}
+        </div>
 
-      <M3SyncSection />
+        <M3SyncSection />
+      </div>
 
       <InviteDialog open={inviting} onClose={() => setInviting(false)} onInvited={reload} />
     </section>

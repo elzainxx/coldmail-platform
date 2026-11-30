@@ -141,7 +141,7 @@ export function AddAdminDialog({ open, onClose, onAdded }: AddAdminDialogProps) 
   const nameRefused = runner.failure?.code === 'validation_failed' && runner.failure.field === 'display_name' ? runner.failure.text : null
   return (
     <Dialog open={open} onClose={close} title={t('admin.admins.add.title')} description={t('admin.admins.add.intro')} dismissible={!runner.busy} size="lg">
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-5">
         {holder.held !== null ? (
           <>
             <ActionResult runner={runner} />
@@ -170,8 +170,8 @@ export function AddAdminDialog({ open, onClose, onAdded }: AddAdminDialogProps) 
                 empty={<EmptyState title={t('admin.admins.add.results.empty')} />}
               />
             )}
-            <form method="post" noValidate onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
-              <p role="status" aria-live="polite" className="text-sm text-fg-muted" data-testid="admin-add-chosen">
+            <form method="post" noValidate onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
+              <p role="status" aria-live="polite" className="text-sm text-stone" data-testid="admin-add-chosen">
                 {chosen === null ? t('admin.admins.add.chosenNone') : t('admin.admins.add.chosen', { email: chosen.email })}
               </p>
               {pickError !== null && (
@@ -184,7 +184,7 @@ export function AddAdminDialog({ open, onClose, onAdded }: AddAdminDialogProps) 
               </FormField>
               <ReasonField value={reason} onChange={setReason} error={reasonError ?? reasonRefused} />
               <ActionResult runner={runner} hideFailure={reasonRefused !== null || nameRefused !== null} />
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-3">
                 <Button onClick={close} disabled={runner.busy}>
                   {t('common.cancel')}
                 </Button>

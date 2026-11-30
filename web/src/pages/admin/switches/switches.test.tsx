@@ -468,6 +468,58 @@ describe('the bar on every admin page', () => {
   })
 })
 
+describe('the look of a switch that is engaged (a word and a colour, never a colour alone)', () => {
+  const summary = () => screen.getByRole('status', { name: t('admin.switches.summary.region') })
+
+  it('quiet: the summary is the valid family, no card has the invalid edge, and the buttons that throw a switch are danger pills', async () => {
+    await openPage()
+    expect(summary()).toHaveAttribute('data-tone', 'valid')
+    expect(screen.getByTestId('switch-panic')).toHaveAttribute('data-engaged', 'false')
+    expect(engagePanic().className).toContain('border-status-invalid-dot')
+    for (const m of ['m1', 'm2', 'm3'] as const) {
+      expect(screen.getByTestId(`switch-module-${m}`)).toHaveAttribute('data-engaged', 'false')
+      expect(screen.getByRole('button', { name: t('admin.switches.engage.kill', { module: `Module ${m.slice(1)}` }) }).className).toContain('border-status-invalid-dot')
+    }
+  })
+
+  it('panic engaged: the summary and the panic card are the invalid family and say it in words, and the one button left releases it', async () => {
+    await openPage(panicked())
+    expect(summary()).toHaveAttribute('data-tone', 'invalid')
+    expect(summary()).toHaveTextContent(t('admin.switches.summary.panic'))
+    const card = screen.getByTestId('switch-panic')
+    expect(card).toHaveAttribute('data-engaged', 'true')
+    expect(card.className).toContain('border-status-invalid-dot')
+    expect(within(card).getByText(t('admin.switches.state.engaged'))).toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: t('admin.switches.release.panic') }).className).not.toContain('border-status-invalid-dot')
+  })
+
+  it('a kill switch engaged: its own card has the invalid edge and the others keep the hairline; a module still being put back is the risky family', async () => {
+    await openPage(killed('m2'))
+    expect(summary()).toHaveAttribute('data-tone', 'invalid')
+    expect(screen.getByTestId('switch-module-m2')).toHaveAttribute('data-engaged', 'true')
+    expect(screen.getByTestId('switch-module-m2').className).toContain('border-status-invalid-dot')
+    expect(screen.getByTestId('switch-module-m1')).toHaveAttribute('data-engaged', 'false')
+    expect(screen.getByTestId('switch-module-m1').className).not.toContain('border-status-invalid-dot')
+    const back = quiet()
+    back.modules[0] = makeModule('m1', { desired: 'serving', observed: 'accept_and_defer', converged: false, since: T0 })
+    view = back
+    fireEvent.click(screen.getByRole('button', { name: t('admin.switches.refresh') }))
+    await waitFor(() => expect(summary()).toHaveAttribute('data-tone', 'risky'))
+    expect(summary()).toHaveTextContent(t('admin.switches.summary.restoring', { modules: 'Module 1' }))
+  })
+
+  it('the confirm button of an ENGAGE is a danger pill (the panic switch and a kill switch alike) and the confirm of a release is graphite', async () => {
+    await openPage(killed('m2'))
+    fireEvent.click(engagePanic())
+    expect(within(dialog()).getByRole('button', { name: t('admin.switches.go.engage.panic') }).className).toContain('border-status-invalid-dot')
+    fireEvent.click(within(dialog()).getByRole('button', { name: t('common.cancel') }))
+    fireEvent.click(screen.getByRole('button', { name: t('admin.switches.release.kill', { module: 'Module 2' }) }))
+    const release = within(dialog()).getByRole('button', { name: t('admin.switches.go.release.kill', { module: 'Module 2' }) })
+    expect(release.className).not.toContain('border-status-invalid-dot')
+    expect(release.className).toContain('bg-primary')
+  })
+})
+
 describe('words', () => {
   it('puts each module in one phase', () => {
     expect(phaseOf(makeModule('m1', { configured: false }))).toBe('notConfigured')

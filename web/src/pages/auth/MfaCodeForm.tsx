@@ -47,7 +47,7 @@ export function MfaCodeForm({ submitLabel, workingLabel, onCode }: MfaCodeFormPr
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-3">
+    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <FormField label={t('auth.mfa.code.label')} hint={t('auth.mfa.code.hint')} error={error} required>
         <TextInput
           type="text"

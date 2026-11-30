@@ -207,15 +207,15 @@ describe('the theme switch of the settings', () => {
     render(<ThemeSwitch />)
     const group = screen.getByRole('radiogroup', { name: 'Theme' })
     const radios = within(group).getAllByRole('radio')
-    expect(radios.map((r) => r.textContent)).toEqual(['Light', 'Dark', 'System'])
-    expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true'])
+    expect(radios.map((r) => r.closest('label')?.textContent)).toEqual(['Light', 'Dark', 'System'])
+    expect(radios.map((r) => (r as HTMLInputElement).checked)).toEqual([false, false, true])
   })
 
   it('reflects the choice kept in this browser', () => {
     chooseTheme('dark')
     render(<ThemeSwitch />)
-    expect(screen.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByRole('radio', { name: 'System' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'System' })).not.toBeChecked()
   })
 
   it('Light and Dark apply at once and are kept; System forgets the choice and follows the system again', () => {
@@ -223,14 +223,14 @@ describe('the theme switch of the settings', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Dark' }))
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
     expect(localStorage.getItem('coldmail-theme')).toBe('dark')
-    expect(screen.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
     fireEvent.click(screen.getByRole('radio', { name: 'Light' }))
     expect(document.documentElement.getAttribute('data-theme')).toBe('light')
     expect(localStorage.getItem('coldmail-theme')).toBe('light')
     fireEvent.click(screen.getByRole('radio', { name: 'System' }))
     expect(document.documentElement.getAttribute('data-theme')).toBeNull()
     expect(localStorage.getItem('coldmail-theme')).toBeNull()
-    expect(screen.getByRole('radio', { name: 'System' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'System' })).toBeChecked()
   })
 
   it('stores one word and nothing about the user (paired control: nothing is sent to the platform)', () => {
@@ -251,17 +251,15 @@ describe('the theme switch of the settings', () => {
       </>,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Switch to the dark theme' }))
-    expect(screen.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked()
     fireEvent.click(screen.getByRole('radio', { name: 'System' }))
     expect(screen.getByRole('button', { name: 'Switch to the dark theme' })).toBeInTheDocument()
   })
 
-  it('is operated with the arrow keys like any radio group', () => {
+  it('is a native radio group (one name): the browser gives it one tab stop and the arrow keys', () => {
     render(<ThemeSwitch />)
-    const system = screen.getByRole('radio', { name: 'System' })
-    system.focus()
-    fireEvent.keyDown(system, { key: 'ArrowLeft' })
-    expect(screen.getByRole('radio', { name: 'Dark' })).toHaveFocus()
-    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    const radios = screen.getAllByRole('radio') as HTMLInputElement[]
+    expect(new Set(radios.map((r) => r.name)).size).toBe(1)
+    expect(radios.every((r) => r.type === 'radio')).toBe(true)
   })
 })

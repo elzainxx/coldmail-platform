@@ -20,10 +20,10 @@ export function ChoiceGroup({ legend, hint, error, children, className }: Choice
   const hasError = typeof error === 'string' && error !== ''
   const described = [hint === undefined ? '' : hintId, hasError ? errorId : ''].filter(Boolean).join(' ')
   return (
-    <fieldset aria-describedby={described === '' ? undefined : described} className={cx('m-0 flex min-w-0 flex-col gap-2 border-0 p-0', className)}>
-      <legend className="mb-1 p-0 text-sm font-medium text-fg">{legend}</legend>
+    <fieldset aria-describedby={described === '' ? undefined : described} className={cx('m-0 flex min-w-0 flex-col gap-3 border-0 p-0', className)}>
+      <legend className="mb-1 p-0 text-sm font-medium text-ink">{legend}</legend>
       {hint !== undefined && (
-        <p id={hintId} className="text-xs text-fg-muted">
+        <p id={hintId} className="text-xs text-stone">
           {hint}
         </p>
       )}
@@ -48,20 +48,20 @@ export function Choice({ label, description, className, id, ...rest }: ChoicePro
   const descId = `${own}-desc`
   const hasDescription = description !== undefined && description !== null && description !== false
   return (
-    <div className={cx('flex items-start gap-2', className)}>
+    <div className={cx('flex items-start gap-3 rounded-panel border border-hairline bg-surface px-4 py-3 has-checked:border-ink has-disabled:opacity-70', className)}>
       <input
         {...rest}
         id={inputId}
         type="radio"
         aria-describedby={hasDescription ? descId : undefined}
-        className="mt-0.5 size-4 shrink-0 cursor-pointer accent-accent disabled:cursor-not-allowed"
+        className="mt-1 size-4 shrink-0 cursor-pointer accent-accent disabled:cursor-not-allowed"
       />
       <div className="flex flex-col">
-        <label htmlFor={inputId} className="cursor-pointer text-base text-fg">
+        <label htmlFor={inputId} className="cursor-pointer text-base font-medium text-ink">
           {label}
         </label>
         {hasDescription && (
-          <span id={descId} className="text-xs text-fg-muted">
+          <span id={descId} className="text-sm text-stone">
             {description}
           </span>
         )}

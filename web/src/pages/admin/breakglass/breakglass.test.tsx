@@ -107,6 +107,17 @@ describe('the screen', () => {
     expect(screen.queryByTestId('secret-value')).not.toBeInTheDocument()
   })
 
+  it('numbers the five steps with decorative numerals: hidden from a screen reader and not part of the name of any heading', async () => {
+    await openPage()
+    const list = screen.getByRole('list', { name: t('admin.breakglass.flow.label') })
+    const numerals = ['1', '2', '3', '4', '5'].map((n) => within(list).getByText(n, { selector: 'span[aria-hidden="true"]' }))
+    expect(numerals).toHaveLength(5)
+    // the heading of each step is its own words, without the numeral (the browser suite finds the headings by these exact names)
+    for (const s of ['account', 'reason', 'confirm', 'mfa', 'reveal'] as const) {
+      expect(within(list).getByRole('heading', { level: 2, name: t(`admin.breakglass.${s}.title`) })).toBeInTheDocument()
+    }
+  })
+
   it('every field is labelled, and the reveal button is a real button that is off', async () => {
     await openPage()
     for (const el of [accountBox(), reasonBox(), confirmBox()]) expect(el).toBeRequired()

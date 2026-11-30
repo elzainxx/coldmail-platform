@@ -30,7 +30,7 @@ export function VerificationSource({ selected, onSelect, unknownChoice, onUnknow
   return (
     <div className="flex flex-col gap-4">
       {list.error !== null && (
-        <div role="alert" className="flex flex-col items-start gap-2 rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+        <div role="alert" className="flex flex-col items-start gap-2 rounded-panel bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
           <p>{errorText(list.error)}</p>
           <Button size="sm" onClick={list.retry}>
             {t('common.retry')}
@@ -78,15 +78,15 @@ export function VerificationSource({ selected, onSelect, unknownChoice, onUnknow
       {selected !== null && (
         <>
           <section aria-labelledby="verification-fields-title">
-            <h3 id="verification-fields-title" className="text-base font-semibold text-fg">
+            <h3 id="verification-fields-title" className="text-base font-semibold text-ink">
               {t('newjob.verification.fieldsTitle')}
             </h3>
             {fields.length === 0 ? (
-              <p className="mt-1 text-sm text-fg-muted">{t('newjob.verification.fieldsNone')}</p>
+              <p className="mt-2 text-sm text-stone">{t('newjob.verification.fieldsNone')}</p>
             ) : (
               <>
                 <FieldChips columns={fields} label={t('newjob.verification.fieldsTitle')} flagUnusable />
-                <p className="mt-1 text-sm text-fg-muted">{t('newjob.palette.verifiedNote')}</p>
+                <p className="mt-2 text-sm text-stone">{t('newjob.palette.verifiedNote')}</p>
               </>
             )}
           </section>

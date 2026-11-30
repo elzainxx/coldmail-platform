@@ -47,22 +47,22 @@ export function AlertsPanel({ watch }: { watch: BreakGlassWatch | undefined }) {
 
   const refused = reasonErrorOf(runner.failure)
   return (
-    <section aria-labelledby="modules-alerts-h" className="rounded-lg border border-border bg-raised p-4">
-      <h3 id="modules-alerts-h" className="text-lg font-semibold text-fg">
+    <section aria-labelledby="modules-alerts-h" className="rounded-card bg-surface hairline-ring">
+      <h3 id="modules-alerts-h" className="border-b border-hairline-soft px-card py-4 text-lg font-semibold text-ink">
         {t('admin.modules.alerts.title')}
       </h3>
-      <div className="mt-3 grid gap-6 md:grid-cols-2">
-        <div data-testid="admin-breakglass-watch" className="flex flex-col gap-2">
+      <div className="grid gap-8 p-card md:grid-cols-2">
+        <div data-testid="admin-breakglass-watch" className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm text-fg-muted">{t('admin.modules.alerts.breakglass.label')}</span>
+            <span className="text-sm text-stone">{t('admin.modules.alerts.breakglass.label')}</span>
             <StatusBadge status={badge.status} label={t(badge.label)} />
           </div>
-          <p className="text-sm text-fg-muted">{t(badge.note)}</p>
-          {watch?.since != null && state !== 'unknown' && <p className="text-sm text-fg-muted">{t('admin.modules.alerts.breakglass.since', { time: formatWhen(watch.since) })}</p>}
-          {watch?.last_probe != null && <p className="text-sm text-fg-muted">{t('admin.modules.alerts.breakglass.lastProbe', { time: formatWhen(watch.last_probe, true) })}</p>}
+          <p className="text-sm text-stone">{t(badge.note)}</p>
+          {watch?.since != null && state !== 'unknown' && <p className="text-sm text-stone tabular-nums">{t('admin.modules.alerts.breakglass.since', { time: formatWhen(watch.since) })}</p>}
+          {watch?.last_probe != null && <p className="text-sm text-stone tabular-nums">{t('admin.modules.alerts.breakglass.lastProbe', { time: formatWhen(watch.last_probe, true) })}</p>}
         </div>
-        <form onSubmit={(e) => void send(e)} noValidate className="flex flex-col gap-3">
-          <p className="text-sm text-fg-muted">{t('admin.modules.alerts.test.intro')}</p>
+        <form onSubmit={(e) => void send(e)} noValidate className="flex flex-col gap-4">
+          <p className="text-sm text-stone">{t('admin.modules.alerts.test.intro')}</p>
           <FormField label={t('admin.modules.alerts.test.reason.label')} hint={t('admin.modules.alerts.test.reason.hint')} error={reasonError ?? refused}>
             <TextInput name="alert-reason" autoComplete="off" value={reason} onChange={(e) => setReason(e.target.value)} />
           </FormField>

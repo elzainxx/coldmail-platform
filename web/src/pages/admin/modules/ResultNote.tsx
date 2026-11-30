@@ -37,7 +37,7 @@ export interface ResultNoteProps {
 
 export function ResultNote({ result, onDismiss, className }: ResultNoteProps) {
   const body = (r: Result): ReactNode => (
-    <div className="flex items-start justify-between gap-2">
+    <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
         <p>{r.text}</p>
         {r.value !== undefined && <code className="mt-1 block font-mono text-sm break-all whitespace-pre-wrap">{r.value}</code>}
@@ -52,10 +52,10 @@ export function ResultNote({ result, onDismiss, className }: ResultNoteProps) {
   return (
     <div className={className}>
       <div role="status" aria-label={t('admin.modules.result.region')}>
-        {result !== null && result.tone !== 'error' && <div className={cx('rounded-md px-3 py-2 text-sm', TONE[result.tone])}>{body(result)}</div>}
+        {result !== null && result.tone !== 'error' && <div className={cx('rounded-field px-4 py-3 text-sm', TONE[result.tone])}>{body(result)}</div>}
       </div>
       {result !== null && result.tone === 'error' && (
-        <div role="alert" className={cx('rounded-md px-3 py-2 text-sm', TONE.error)}>
+        <div role="alert" className={cx('rounded-field px-4 py-3 text-sm', TONE.error)}>
           {body(result)}
         </div>
       )}

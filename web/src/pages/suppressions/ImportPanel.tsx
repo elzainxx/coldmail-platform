@@ -9,6 +9,9 @@ import { malformedReasonText } from '../../copy/words.ts'
 import { Button, Card, FormField, Table, TextInput, type Column } from '../../ui/index.ts'
 import { FailureNote, failureOf, type Failure } from './Failure.tsx'
 
+/** The file field of a form: the field's own look, with the picker's button as a pill of the sunk fill. */
+const FILE_CLASS = 'cursor-pointer file:mr-4 file:cursor-pointer file:rounded-pill file:border-0 file:bg-surface-sunk file:px-4 file:py-1.5 file:text-sm file:font-medium file:text-ink'
+
 export interface ImportPanelProps {
   /** the file was imported (some addresses may be new): read the list again */
   onImported: () => void
@@ -48,15 +51,15 @@ export function ImportPanel({ onImported }: ImportPanelProps) {
 
   return (
     <Card title={t('suppressions.import.title')}>
-      <form method="post" onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-3">
+      <form method="post" onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-5">
         {typeof problem === 'string' && (
-          <p role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+          <p role="alert" className="rounded-panel bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
             {problem}
           </p>
         )}
         {problem !== null && typeof problem !== 'string' && <FailureNote failure={problem} />}
         <FormField label={t('suppressions.import.label')} hint={t('suppressions.import.hint')}>
-          <TextInput name="file" type="file" accept=".csv,text/csv" />
+          <TextInput name="file" type="file" accept=".csv,text/csv" className={FILE_CLASS} />
         </FormField>
         <div>
           <Button type="submit" variant="primary" busy={busy}>
@@ -76,11 +79,11 @@ function ImportResult({ result }: { result: SuppressionImportResult }) {
   ]
   const shown = result.invalid_sample.length
   return (
-    <div className="mt-4 flex flex-col gap-2">
+    <div className="mt-6 flex flex-col gap-3 border-t border-hairline-soft pt-6">
       <div role="status">
-        <p className="text-base font-medium text-fg">{t('suppressions.import.summary', { added: result.added, already: result.already_there, invalid: result.invalid })}</p>
+        <p className="text-base font-medium text-ink tabular-nums">{t('suppressions.import.summary', { added: result.added, already: result.already_there, invalid: result.invalid })}</p>
         {result.invalid > 0 && (
-          <p className="text-sm text-fg-muted">{shown < result.invalid ? t('suppressions.import.sampleNote', { shown, invalid: result.invalid }) : t('suppressions.import.sampleAll')}</p>
+          <p className="text-sm text-stone">{shown < result.invalid ? t('suppressions.import.sampleNote', { shown, invalid: result.invalid }) : t('suppressions.import.sampleAll')}</p>
         )}
       </div>
       {shown > 0 && <Table caption={t('suppressions.import.sampleCaption')} columns={columns} rows={result.invalid_sample} rowKey={(r) => String(r.line)} maxHeightClass="max-h-72" />}

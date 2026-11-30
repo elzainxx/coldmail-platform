@@ -20,7 +20,7 @@ export function AccountOutcome({ account, onDismiss }: { account: M3Account; onD
         : t('accounts.added.loginUnchecked')
 
   return (
-    <div ref={ref} tabIndex={-1} className="outline-offset-4">
+    <div ref={ref} tabIndex={-1} className="rounded-card outline-offset-4">
       <Card
         title={t('accounts.added.title', { address: account.from_address })}
         actions={
@@ -30,8 +30,8 @@ export function AccountOutcome({ account, onDismiss }: { account: M3Account; onD
         }
       >
         <div role="status" className="flex flex-col gap-2">
-          <p className="text-base text-fg">{login}</p>
-          <p className="flex flex-wrap items-center gap-2 text-base text-fg">
+          <p className="text-base text-ink-2">{login}</p>
+          <p className="flex flex-wrap items-center gap-2 text-base text-ink-2">
             <StatusBadge status={fromGateToken(account.from_gate)} label={fromGateLabel(account.from_gate)} />
             <span>{fromGateWhy(account.from_gate)}</span>
           </p>

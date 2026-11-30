@@ -15,7 +15,7 @@ import { isApiError } from '../../../api/errors.ts'
 import { useAdminMfa } from '../../../auth/adminMfa.ts'
 import { verifyFreshMfa } from '../../../auth/mfa.ts'
 import { errorReference, errorText, t } from '../../../copy/index.ts'
-import { Button, FormField, PageHeader, TextInput } from '../../../ui/index.ts'
+import { Button, FormField, PageHeader, StatusDot, TextInput } from '../../../ui/index.ts'
 import { MfaCodeForm } from '../../auth/MfaCodeForm.tsx'
 import { ReasonField, isReasonRefusal, reasonProblem } from '../modules/ReasonDialog.tsx'
 import { AccountPicker } from './AccountPicker.tsx'
@@ -139,20 +139,24 @@ export function BreakGlassPage() {
   }, [holder.held])
 
   return (
-    <div className="flex flex-col gap-4">
+    <div>
       <PageHeader title={t('admin.breakglass.title')} description={t('admin.breakglass.intro')} />
 
-      <div data-testid="breakglass-panel" className="flex flex-col gap-4 rounded-lg border-2 border-danger bg-raised p-4">
-        <section aria-labelledby="breakglass-warning-h" className="rounded-md bg-status-risky-bg px-4 py-3 text-status-risky">
-          <h2 id="breakglass-warning-h" className="text-lg font-semibold">
-            {t('admin.breakglass.warning.title')}
-          </h2>
-          <p className="mt-1 text-base">{t('admin.breakglass.warning.body')}</p>
+      {/* the warning panel: a hairline card whose edge is the invalid family's colour (the owner's brief keeps break-glass in the risky and invalid tints) */}
+      <div data-testid="breakglass-panel" className="flex flex-col gap-6 rounded-card border border-danger bg-surface p-card sm:p-card-lg">
+        <section aria-labelledby="breakglass-warning-h" className="flex items-start gap-3 rounded-panel border border-status-risky-dot bg-status-risky-bg px-5 py-4 text-status-risky">
+          <StatusDot status="risky" size={10} className="mt-2" />
+          <div>
+            <h2 id="breakglass-warning-h" className="text-lg font-semibold">
+              {t('admin.breakglass.warning.title')}
+            </h2>
+            <p className="mt-1 text-base">{t('admin.breakglass.warning.body')}</p>
+          </div>
         </section>
 
         <div role="status" aria-label={t('admin.breakglass.title')}>
           {holder.held === null && holder.gone !== null && (
-            <p className="rounded-md bg-status-sent-bg px-3 py-2 text-sm text-status-sent">
+            <p className="rounded-field bg-status-sent-bg px-4 py-3 text-sm text-status-sent">
               {t(GONE_TEXT[holder.gone])} {t('admin.breakglass.gone.again')}
             </p>
           )}
@@ -161,9 +165,9 @@ export function BreakGlassPage() {
         {holder.held !== null ? (
           <RevealedPanel held={holder.held} onDone={() => holder.wipe('done')} />
         ) : (
-          <ol aria-label={t('admin.breakglass.flow.label')} className="flex flex-col gap-5">
+          <ol aria-label={t('admin.breakglass.flow.label')} className="flex flex-col gap-8">
             <li>
-              <Step id="bg-step-account" title={t('admin.breakglass.account.title')}>
+              <Step n={1} id="bg-step-account" title={t('admin.breakglass.account.title')}>
                 <FormField
                   label={t('admin.breakglass.account.label')}
                   hint={chosenFrom === null ? t('admin.breakglass.account.hint') : `${t('admin.breakglass.account.hint')} ${t('admin.breakglass.account.chosen', { address: chosenFrom })}`}
@@ -186,12 +190,12 @@ export function BreakGlassPage() {
               </Step>
             </li>
             <li>
-              <Step id="bg-step-reason" title={t('admin.breakglass.reason.title')}>
+              <Step n={2} id="bg-step-reason" title={t('admin.breakglass.reason.title')}>
                 <ReasonField value={reason} onChange={setReason} error={reasonError} />
               </Step>
             </li>
             <li>
-              <Step id="bg-step-confirm" title={t('admin.breakglass.confirm.title')}>
+              <Step n={3} id="bg-step-confirm" title={t('admin.breakglass.confirm.title')}>
                 <FormField
                   label={t('admin.breakglass.confirm.label')}
                   hint={t('admin.breakglass.confirm.hint')}
@@ -203,20 +207,20 @@ export function BreakGlassPage() {
               </Step>
             </li>
             <li>
-              <Step id="bg-step-mfa" title={t('admin.breakglass.mfa.title')}>
-                <p className="text-sm text-fg-muted">{t('admin.breakglass.mfa.hint')}</p>
+              <Step n={4} id="bg-step-mfa" title={t('admin.breakglass.mfa.title')}>
+                <p className="text-sm text-stone">{t('admin.breakglass.mfa.hint')}</p>
                 {mfaNote !== null && (
-                  <p role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+                  <p role="alert" className="rounded-field bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
                     {mfaNote}
                   </p>
                 )}
                 {fresh ? (
-                  <p role="status" className="rounded-md bg-status-valid-bg px-3 py-2 text-sm text-status-valid">
+                  <p role="status" className="rounded-field bg-status-valid-bg px-4 py-3 text-sm text-status-valid">
                     {t('admin.breakglass.mfa.verified')}
                   </p>
                 ) : (
                   <fieldset disabled={!stepsReady} className="min-w-0 border-0 p-0">
-                    {!stepsReady && <p className="mb-2 text-sm text-fg-muted">{t('admin.breakglass.mfa.locked')}</p>}
+                    {!stepsReady && <p className="mb-2 text-sm text-stone">{t('admin.breakglass.mfa.locked')}</p>}
                     <MfaCodeForm
                       submitLabel={t('admin.breakglass.mfa.submit')}
                       workingLabel={t('admin.breakglass.mfa.working')}
@@ -231,14 +235,14 @@ export function BreakGlassPage() {
               </Step>
             </li>
             <li>
-              <Step id="bg-step-reveal" title={t('admin.breakglass.reveal.title')}>
+              <Step n={5} id="bg-step-reveal" title={t('admin.breakglass.reveal.title')}>
                 {failure !== null && (
-                  <div role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+                  <div role="alert" className="rounded-field bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
                     <p>{failure.text}</p>
                     {failure.reference !== null && <p className="mt-1 text-xs">{failure.reference}</p>}
                   </div>
                 )}
-                <p id="bg-reveal-hint" className="text-sm text-fg-muted">
+                <p id="bg-reveal-hint" className="text-sm text-stone">
                   {t(canReveal ? 'admin.breakglass.reveal.ready' : 'admin.breakglass.reveal.waiting')}
                 </p>
                 <div>
@@ -255,14 +259,20 @@ export function BreakGlassPage() {
   )
 }
 
-function Step({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+/** One step: its number (decorative: the list is the order, and the heading is the name) beside a heading and what the step holds. */
+function Step({ n, id, title, children }: { n: number; id: string; title: string; children: ReactNode }) {
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-3">
-      <h2 id={id} className="text-lg font-semibold text-fg">
-        {title}
-      </h2>
-      {children}
-    </section>
+    <div className="flex items-start gap-3 sm:gap-4">
+      <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-surface-sunk text-sm font-medium text-ink tabular-nums hairline-ring">
+        {n}
+      </span>
+      <section aria-labelledby={id} className="flex min-w-0 flex-1 flex-col gap-4">
+        <h2 id={id} className="pt-1 text-lg font-semibold text-ink">
+          {title}
+        </h2>
+        {children}
+      </section>
+    </div>
   )
 }
 
@@ -288,45 +298,45 @@ function RevealedPanel({ held, onDone }: { held: Revealed; onDone: () => void })
   }
 
   return (
-    <section aria-labelledby="bg-revealed-h" className="flex flex-col gap-3 rounded-md border border-border-strong p-4">
-      <h2 id="bg-revealed-h" ref={heading} tabIndex={-1} className="text-lg font-semibold text-fg">
+    <section aria-labelledby="bg-revealed-h" className="flex flex-col gap-4 rounded-card bg-surface p-card hairline-ring">
+      <h2 id="bg-revealed-h" ref={heading} tabIndex={-1} className="text-lg font-semibold text-ink">
         {t('admin.breakglass.revealed.title')}
       </h2>
-      <p id={onceId} className="rounded-md bg-status-risky-bg px-3 py-2 text-base font-medium text-status-risky">
+      <p id={onceId} className="rounded-field bg-status-risky-bg px-4 py-3 text-base font-medium text-status-risky">
         {t('admin.breakglass.revealed.once')}
       </p>
-      <dl className="grid gap-3 sm:grid-cols-2">
+      <dl className="grid gap-4 sm:grid-cols-2">
         <div className="sm:col-span-2">
-          <dt className="text-xs font-medium text-fg-muted">{t('admin.breakglass.revealed.account')}</dt>
-          <dd data-testid="secret-account" className="font-mono text-base break-all">
+          <dt className="text-xs font-medium text-stone">{t('admin.breakglass.revealed.account')}</dt>
+          <dd data-testid="secret-account" className="font-mono text-base break-all text-ink">
             {held.accountId}
           </dd>
         </div>
         <div>
-          <dt className="text-xs font-medium text-fg-muted">{t('admin.breakglass.revealed.host')}</dt>
-          <dd data-testid="secret-host" className="font-mono text-base break-all">
+          <dt className="text-xs font-medium text-stone">{t('admin.breakglass.revealed.host')}</dt>
+          <dd data-testid="secret-host" className="font-mono text-base break-all text-ink">
             {held.host}
           </dd>
         </div>
         <div>
-          <dt className="text-xs font-medium text-fg-muted">{t('admin.breakglass.revealed.port')}</dt>
-          <dd data-testid="secret-port" className="font-mono text-base">
+          <dt className="text-xs font-medium text-stone">{t('admin.breakglass.revealed.port')}</dt>
+          <dd data-testid="secret-port" className="font-mono text-base text-ink tabular-nums">
             {held.port}
           </dd>
         </div>
         <div>
-          <dt className="text-xs font-medium text-fg-muted">{t('admin.breakglass.revealed.username')}</dt>
-          <dd data-testid="secret-username" className="font-mono text-base break-all">
+          <dt className="text-xs font-medium text-stone">{t('admin.breakglass.revealed.username')}</dt>
+          <dd data-testid="secret-username" className="font-mono text-base break-all text-ink">
             {held.username}
           </dd>
         </div>
       </dl>
-      <div className="flex flex-col gap-1">
-        <label htmlFor={secretId} className="text-sm font-medium text-fg">
+      <div className="flex flex-col gap-2">
+        <label htmlFor={secretId} className="text-sm font-medium text-ink">
           {t('admin.breakglass.revealed.secret')}
         </label>
         <div className="flex flex-wrap items-center gap-2">
-          <input
+          <TextInput
             id={secretId}
             data-testid="secret-value"
             readOnly
@@ -335,18 +345,18 @@ function RevealedPanel({ held, onDone }: { held: Revealed; onDone: () => void })
             autoComplete="off"
             spellCheck={false}
             aria-describedby={onceId}
-            className="block h-8 min-w-64 flex-1 rounded-md border border-border-strong bg-raised px-2 font-mono text-base text-fg"
+            className="w-full font-mono sm:w-auto sm:min-w-64 sm:flex-1"
           />
           <Button onClick={() => setShown((s) => !s)} aria-pressed={shown}>
             {t(shown ? 'admin.breakglass.revealed.hide' : 'admin.breakglass.revealed.show')}
           </Button>
           <Button onClick={() => void copySecret()}>{t('admin.breakglass.revealed.copy')}</Button>
         </div>
-        <p role="status" className="text-sm text-fg-muted">
+        <p role="status" className="text-sm text-stone">
           {copy === 'copied' ? t('admin.breakglass.revealed.copied') : copy === 'failed' ? t('admin.breakglass.revealed.copyFailed') : ''}
         </p>
       </div>
-      <p className="text-sm text-fg-muted">{t('admin.breakglass.revealed.timer')}</p>
+      <p className="text-sm text-stone">{t('admin.breakglass.revealed.timer')}</p>
       <div>
         <Button variant="primary" onClick={onDone}>
           {t('admin.breakglass.revealed.done')}

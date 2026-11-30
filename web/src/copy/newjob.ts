@@ -38,6 +38,15 @@ export const newjob = {
   'newjob.step.next': 'Continue',
   'newjob.step.done': 'done',
 
+  // ---- the bar above the send screens (the reskin): where the user is in three words, and the way out ----
+  'newjob.compose.back': 'All jobs',
+  'newjob.compose.recipients': 'Recipients',
+  'newjob.compose.message': 'Message',
+  'newjob.compose.review': 'Review & send',
+  'newjob.compose.draftSaved': 'Draft saved',
+  'newjob.compose.sendThrough': 'Sending through',
+  'newjob.compose.glance': 'The numbers at a glance',
+
   // ---- step 1: who sends ----
   'newjob.sender.legend': 'How do you want to send this?',
   'newjob.sender.managed': 'Managed sending',

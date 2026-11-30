@@ -14,7 +14,7 @@ export function ErrorMarker({ source, error }: { source: string; error: Template
   const excerpt = errorExcerpt(source, error.line, error.column)
   if (excerpt === null) return null
   return (
-    <div aria-hidden="true" className="mt-1 overflow-x-auto rounded-md border border-danger bg-sunken px-2 py-1 font-mono text-xs text-fg">
+    <div aria-hidden="true" className="mt-2 overflow-x-auto rounded-field border border-danger bg-surface-sunk px-3 py-2 font-mono text-xs text-ink">
       <div className="whitespace-pre">{excerpt.text}</div>
       <div className="whitespace-pre font-bold text-danger">{`${' '.repeat(excerpt.caret)}^`}</div>
     </div>

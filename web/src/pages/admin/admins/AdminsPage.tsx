@@ -72,7 +72,7 @@ export function AdminsPage() {
       cell: (a) => (
         <>
           {a.display_name}
-          {a.id === myId && <span className="ml-2 text-xs font-normal text-fg-muted">{t('admin.admins.you')}</span>}
+          {a.id === myId && <span className="ml-2 text-xs font-normal text-stone">{t('admin.admins.you')}</span>}
         </>
       ),
     },
@@ -86,7 +86,7 @@ export function AdminsPage() {
         ) : (
           <span className="flex flex-col items-start gap-1">
             <StatusBadge status="invalid" label={t('admin.admins.state.deactivated')} />
-            {a.disabled_at !== null && <time dateTime={a.disabled_at} className="text-xs text-fg-muted">{formatDateTime(a.disabled_at)}</time>}
+            {a.disabled_at !== null && <time dateTime={a.disabled_at} className="text-xs text-stone">{formatDateTime(a.disabled_at)}</time>}
           </span>
         ),
     },
@@ -97,9 +97,9 @@ export function AdminsPage() {
       header: t('admin.admins.col.actions'),
       cell: (a) =>
         !a.active ? (
-          <span className="text-sm text-fg-muted">{t('admin.admins.noActions')}</span>
+          <span className="text-sm text-stone">{t('admin.admins.noActions')}</span>
         ) : a.id === myId ? (
-          <span className="text-sm text-fg-muted">{t('admin.admins.noActions')}</span>
+          <span className="text-sm text-stone">{t('admin.admins.noActions')}</span>
         ) : (
           <span className="flex flex-wrap gap-2">
             <Button size="sm" aria-label={t('admin.admins.issue.buttonFor', { name: a.display_name })} onClick={() => open(a, 'issue')}>
@@ -114,7 +114,7 @@ export function AdminsPage() {
   ]
 
   return (
-    <section className="flex flex-col gap-4">
+    <section>
       <PageHeader
         title={t('admin.admins.title')}
         description={t('admin.admins.intro')}
@@ -126,8 +126,8 @@ export function AdminsPage() {
       />
 
       {failure !== null ? (
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-base text-fg">{t('admin.admins.loadError')}</p>
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-base text-ink">{t('admin.admins.loadError')}</p>
           <FailureNote failure={failure} />
           <Button onClick={reload}>{t('common.retry')}</Button>
         </div>

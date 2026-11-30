@@ -15,7 +15,7 @@ export function failureOf(err: unknown): Failure {
 
 export function FailureNote({ failure }: { failure: Failure }) {
   return (
-    <div role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+    <div role="alert" className="rounded-panel bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
       <p>{failure.text}</p>
       {failure.reference !== null && <p className="mt-1 text-xs">{failure.reference}</p>}
     </div>

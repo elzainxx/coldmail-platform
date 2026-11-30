@@ -6,7 +6,7 @@ import { adminModulesApi } from '../../../api/adminModules.ts'
 import type { AccountVerb, AccountsQuery, ModuleAccount, OperatedModule } from '../../../api/adminTypesModules.ts'
 import type { ApiError } from '../../../api/errors.ts'
 import { t } from '../../../copy/index.ts'
-import { Button, EmptyState, FormField, Pagination, Select, StatusBadge, Table, TextInput, useCursorPager, type Column } from '../../../ui/index.ts'
+import { Button, EmptyState, FormField, Pagination, Section, Select, StatusBadge, Table, TextInput, useCursorPager, type Column } from '../../../ui/index.ts'
 import { fromGateLabel, fromGateToken } from '../../accounts/words.ts'
 import { ErrorNotice } from '../../jobs/ErrorNotice.tsx'
 import { useRemote } from '../../jobs/useRemote.ts'
@@ -126,7 +126,7 @@ export function AccountsSection() {
         key: 'actions',
         header: t('admin.modules.accounts.col.actions'),
         cell: (a) => (
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-2">
             {verbsFor(a).map((verb) => (
               <Button key={verb} size="sm" aria-label={t('admin.modules.accounts.action.for', { action: t(`admin.modules.accounts.action.${verb}`), id: a.id })} onClick={() => setTarget({ account: a, verb })}>
                 {t(`admin.modules.accounts.action.${verb}`)}
@@ -143,61 +143,59 @@ export function AccountsSection() {
   )
 
   return (
-    <section aria-labelledby="modules-accounts-h" className="flex flex-col gap-4">
-      <div>
-        <h2 id="modules-accounts-h" className="text-xl font-semibold text-fg">
-          {t('admin.modules.accounts.title')}
-        </h2>
-        <p className="mt-1 max-w-prose text-base text-fg-muted">{t('admin.modules.accounts.intro')}</p>
-      </div>
+    <Section title={t('admin.modules.accounts.title')} description={t('admin.modules.accounts.intro')}>
+      <div className="flex flex-col gap-section">
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-5 rounded-card bg-surface p-card hairline-ring">
+            <div className="flex flex-wrap items-end gap-4">
+              <ModuleSwitch label={t('admin.modules.accounts.module.label')} value={module} onChange={switchModule} modules={['m2', 'm3']} />
+              <Button aria-pressed={onlyQuarantined} variant={onlyQuarantined ? 'primary' : 'secondary'} onClick={toggleQuarantined}>
+                {t('admin.modules.accounts.filter.quick')}
+              </Button>
+            </div>
+            <form onSubmit={onApply} noValidate aria-label={t('admin.modules.accounts.filter.legend')} className="grid gap-4 border-t border-hairline-soft pt-5 sm:grid-cols-2 lg:grid-cols-3">
+              <FormField label={t('admin.modules.accounts.filter.user')}>
+                <TextInput name="user_id" autoComplete="off" spellCheck={false} value={draft.user_id} onChange={(e) => setDraft({ ...draft, user_id: e.target.value })} />
+              </FormField>
+              {module === 'm2' && (
+                <FormField label={t('admin.modules.accounts.filter.pool')}>
+                  <TextInput name="pool_id" autoComplete="off" spellCheck={false} value={draft.pool_id} onChange={(e) => setDraft({ ...draft, pool_id: e.target.value })} />
+                </FormField>
+              )}
+              <TriFilter label={t('admin.modules.accounts.filter.paused')} value={draft.paused} onChange={(v) => setDraft({ ...draft, paused: v })} />
+              <TriFilter label={t('admin.modules.accounts.filter.quarantined')} value={draft.quarantined} onChange={(v) => setDraft({ ...draft, quarantined: v })} />
+              <TriFilter label={t('admin.modules.accounts.filter.disabled')} value={draft.disabled} onChange={(v) => setDraft({ ...draft, disabled: v })} />
+              <div className="flex flex-wrap items-end gap-3">
+                <Button type="submit" variant="primary">
+                  {t('admin.modules.accounts.filter.apply')}
+                </Button>
+                <Button onClick={() => apply({ ...NO_FILTERS })}>{t('admin.modules.accounts.filter.clear')}</Button>
+              </div>
+            </form>
+          </div>
 
-      <div className="flex flex-wrap items-end gap-3">
-        <ModuleSwitch label={t('admin.modules.accounts.module.label')} value={module} onChange={switchModule} modules={['m2', 'm3']} />
-        <Button aria-pressed={onlyQuarantined} variant={onlyQuarantined ? 'primary' : 'secondary'} onClick={toggleQuarantined}>
-          {t('admin.modules.accounts.filter.quick')}
-        </Button>
-      </div>
+          <ResultNote result={result} onDismiss={() => setResult(null)} />
 
-      <form onSubmit={onApply} noValidate aria-label={t('admin.modules.accounts.filter.legend')} className="grid gap-3 rounded-lg border border-border bg-raised p-3 sm:grid-cols-2 lg:grid-cols-6">
-        <FormField label={t('admin.modules.accounts.filter.user')}>
-          <TextInput name="user_id" autoComplete="off" spellCheck={false} value={draft.user_id} onChange={(e) => setDraft({ ...draft, user_id: e.target.value })} />
-        </FormField>
-        {module === 'm2' && (
-          <FormField label={t('admin.modules.accounts.filter.pool')}>
-            <TextInput name="pool_id" autoComplete="off" spellCheck={false} value={draft.pool_id} onChange={(e) => setDraft({ ...draft, pool_id: e.target.value })} />
-          </FormField>
-        )}
-        <TriFilter label={t('admin.modules.accounts.filter.paused')} value={draft.paused} onChange={(v) => setDraft({ ...draft, paused: v })} />
-        <TriFilter label={t('admin.modules.accounts.filter.quarantined')} value={draft.quarantined} onChange={(v) => setDraft({ ...draft, quarantined: v })} />
-        <TriFilter label={t('admin.modules.accounts.filter.disabled')} value={draft.disabled} onChange={(v) => setDraft({ ...draft, disabled: v })} />
-        <div className="flex items-end gap-2">
-          <Button type="submit" variant="primary">
-            {t('admin.modules.accounts.filter.apply')}
-          </Button>
-          <Button onClick={() => apply({ ...NO_FILTERS })}>{t('admin.modules.accounts.filter.clear')}</Button>
+          {list.error !== null ? (
+            <ErrorNotice error={list.error} onRetry={list.retry} />
+          ) : (
+            <>
+              <Table
+                caption={t('admin.modules.accounts.caption', { module: moduleShort(module) })}
+                columns={columns}
+                rows={page?.items ?? []}
+                rowKey={(a) => a.id}
+                rowTestId={(a) => `admin-account-row-${module}-${a.id}`}
+                loading={list.loading && page === undefined}
+                empty={<EmptyState title={t('admin.modules.accounts.empty.title')} description={t(onlyQuarantined ? 'admin.modules.accounts.empty.quarantine' : 'admin.modules.accounts.empty.body')} />}
+              />
+              <Pagination page={pager.page} hasPrevious={pager.hasPrevious} hasNext={next !== null} onPrevious={pager.goPrevious} onNext={() => pager.goNext(next)} busy={list.loading} />
+            </>
+          )}
         </div>
-      </form>
 
-      <ResultNote result={result} onDismiss={() => setResult(null)} />
-
-      {list.error !== null ? (
-        <ErrorNotice error={list.error} onRetry={list.retry} />
-      ) : (
-        <>
-          <Table
-            caption={t('admin.modules.accounts.caption', { module: moduleShort(module) })}
-            columns={columns}
-            rows={page?.items ?? []}
-            rowKey={(a) => a.id}
-            rowTestId={(a) => `admin-account-row-${module}-${a.id}`}
-            loading={list.loading && page === undefined}
-            empty={<EmptyState title={t('admin.modules.accounts.empty.title')} description={t(onlyQuarantined ? 'admin.modules.accounts.empty.quarantine' : 'admin.modules.accounts.empty.body')} />}
-          />
-          <Pagination page={pager.page} hasPrevious={pager.hasPrevious} hasNext={next !== null} onPrevious={pager.goPrevious} onNext={() => pager.goNext(next)} busy={list.loading} />
-        </>
-      )}
-
-      {module === 'm2' && <PoolsPanel />}
+        {module === 'm2' && <PoolsPanel />}
+      </div>
 
       <ReasonDialog
         open={target !== null}
@@ -209,7 +207,7 @@ export function AccountsSection() {
         describeError={describe}
       />
       <EventsDialog module={module} account={history} onClose={() => setHistory(null)} />
-    </section>
+    </Section>
   )
 }
 
@@ -239,19 +237,19 @@ function StateCell({ account: a }: { account: ModuleAccount }) {
   const hold = quarantineReasonText(a.quarantine_reason)
   const none = !a.paused && !a.quarantined && !a.disabled
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className="flex flex-col items-start gap-1.5">
       {none && <StatusBadge status="valid" label={t('admin.modules.accounts.state.active')} />}
       {a.quarantined && (
         <>
           <StatusBadge status="invalid" label={t('admin.modules.accounts.state.quarantined')} />
-          {hold !== null && <span className="text-xs text-fg-muted">{hold}</span>}
-          {a.quarantined_at !== undefined && formatWhen(a.quarantined_at) !== '' && <span className="text-xs text-fg-muted">{t('admin.modules.accounts.state.since', { time: formatWhen(a.quarantined_at) })}</span>}
+          {hold !== null && <span className="text-xs text-stone">{hold}</span>}
+          {a.quarantined_at !== undefined && formatWhen(a.quarantined_at) !== '' && <span className="text-xs text-stone">{t('admin.modules.accounts.state.since', { time: formatWhen(a.quarantined_at) })}</span>}
         </>
       )}
       {a.paused && (
         <>
           <StatusBadge status="risky" label={t('admin.modules.accounts.state.paused')} />
-          {pause !== null && <span className="text-xs text-fg-muted">{pause}</span>}
+          {pause !== null && <span className="text-xs text-stone">{pause}</span>}
         </>
       )}
       {a.disabled && <StatusBadge status="unknown" label={t('admin.modules.accounts.state.disabled')} />}
@@ -261,9 +259,9 @@ function StateCell({ account: a }: { account: ModuleAccount }) {
 
 function SendingCell({ account: a }: { account: ModuleAccount }) {
   return (
-    <div className="flex flex-col gap-0.5 text-sm">
+    <div className="flex flex-col gap-1 text-sm">
       <span>{t('admin.modules.accounts.sending.line', { sent: formatCount(a.sent_today), limit: formatCount(a.daily_limit) })}</span>
-      {a.status_score !== undefined && <span className="text-fg-muted">{t('admin.modules.accounts.sending.score', { score: a.status_score })}</span>}
+      {a.status_score !== undefined && <span className="text-stone">{t('admin.modules.accounts.sending.score', { score: a.status_score })}</span>}
       {a.from_alignment !== undefined && a.from_alignment !== '' && (
         <span className="inline-flex">
           <StatusBadge status={fromGateToken(a.from_alignment)} label={t('admin.modules.accounts.sending.fromCheck', { state: fromGateLabel(a.from_alignment) })} />
@@ -278,11 +276,11 @@ function RecentCell({ account: a }: { account: ModuleAccount }) {
   const bad = formatWhen(a.last_failure_at)
   const made = formatWhen(a.created_at)
   return (
-    <div className="flex flex-col gap-0.5 text-sm">
-      {ok === '' && bad === '' && <span className="text-fg-muted">{t('admin.modules.accounts.recent.none')}</span>}
+    <div className="flex flex-col gap-1 text-sm">
+      {ok === '' && bad === '' && <span className="text-stone">{t('admin.modules.accounts.recent.none')}</span>}
       {ok !== '' && <span>{t('admin.modules.accounts.recent.success', { time: ok })}</span>}
       {bad !== '' && <span>{t('admin.modules.accounts.recent.failure', { time: bad })}</span>}
-      {made !== '' && <span className="text-xs text-fg-muted">{t('admin.modules.accounts.recent.created', { time: made })}</span>}
+      {made !== '' && <span className="text-xs text-stone">{t('admin.modules.accounts.recent.created', { time: made })}</span>}
     </div>
   )
 }

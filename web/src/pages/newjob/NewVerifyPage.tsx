@@ -65,34 +65,36 @@ export function NewVerifyPage() {
   }
 
   return (
-    <section className="flex flex-col gap-4">
+    <section>
       <PageHeader title={t('newjob.verify.title')} description={continuing ? t('newjob.verify.introContinue') : t('newjob.verify.intro')} />
 
-      {!continuing && draft.result === null && (
-        <Card title={t('newjob.verify.listTitle')}>
-          <div className="flex flex-col gap-4">
-            <CsvStep source={source} purpose="verify" locked={!untouched} />
-            {untouched && (
-              <div className="flex flex-wrap items-center gap-3">
-                <Button variant="primary" disabled={!source.ready} onClick={check}>
-                  {t('newjob.verify.check')}
-                </Button>
-                {!source.ready && <span className="text-sm text-fg-muted">{whyNotReady(source)}</span>}
-              </div>
-            )}
-          </div>
-        </Card>
-      )}
+      <div className="flex flex-col gap-6">
+        {!continuing && draft.result === null && (
+          <Card title={t('newjob.verify.listTitle')}>
+            <div className="flex flex-col gap-6">
+              <CsvStep source={source} purpose="verify" locked={!untouched} />
+              {untouched && (
+                <div className="flex flex-wrap items-center gap-3 border-t border-hairline-soft pt-6">
+                  <Button variant="primary" disabled={!source.ready} onClick={check}>
+                    {t('newjob.verify.check')}
+                  </Button>
+                  {!source.ready && <span className="text-sm text-stone">{whyNotReady(source)}</span>}
+                </div>
+              )}
+            </div>
+          </Card>
+        )}
 
-      <ReviewSection
-        draft={draft}
-        expect="verify"
-        balances={null}
-        settingsOptedOut={settingsOptedOut}
-        onRestart={restart}
-        restartLabel={continuing ? t('newjob.verify.startOver') : t('newjob.csv.change')}
-        fileHint={t('newjob.upload.checkFile')}
-      />
+        <ReviewSection
+          draft={draft}
+          expect="verify"
+          balances={null}
+          settingsOptedOut={settingsOptedOut}
+          onRestart={restart}
+          restartLabel={continuing ? t('newjob.verify.startOver') : t('newjob.csv.change')}
+          fileHint={t('newjob.upload.checkFile')}
+        />
+      </div>
     </section>
   )
 }

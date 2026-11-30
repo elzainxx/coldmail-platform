@@ -89,13 +89,14 @@ async function atPreview(routes: Routes = platform()) {
 const figure = (label: string): string => screen.getByText(label, { selector: 'dt' }).nextElementSibling?.textContent ?? ''
 
 describe('the send page: the steps', () => {
-  it('is a protected page with one h1 and a list of four steps that says which one the user is on', async () => {
+  it('is a protected page with one h1 and a bar of three steps (Recipients, Message, Review & send) that says which one the user is on', async () => {
     await open()
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     const steps = within(screen.getByRole('navigation', { name: t('newjob.step.label') })).getAllByRole('listitem')
-    expect(steps.map((s) => s.textContent?.replace(/\d/, '').trim())).toEqual(['Sender', 'List', 'Message', 'Preview and confirm'])
+    expect(steps.map((s) => s.textContent?.trim())).toEqual([t('newjob.compose.recipients'), t('newjob.compose.message'), t('newjob.compose.review')])
     expect(steps.filter((s) => s.getAttribute('aria-current') === 'step')).toHaveLength(1)
     expect(steps[0]).toHaveAttribute('aria-current', 'step')
+    // the page itself still has its four steps, each with its own heading: the bar only groups them
     expect(screen.getByRole('heading', { level: 2, name: heading(1, 'newjob.step.sender') })).toBeInTheDocument()
   })
 
@@ -117,6 +118,53 @@ describe('the send page: the steps', () => {
     const sender = await screen.findByRole('heading', { level: 2, name: heading(1, 'newjob.step.sender') })
     expect(sender).toHaveFocus()
     expect(screen.getByRole('radio', { name: t('newjob.sender.own') })).toBeChecked()
+  })
+})
+
+describe('the send page: the bar above the screen', () => {
+  const bar = () => within(screen.getByRole('navigation', { name: t('newjob.step.label') })).getAllByRole('listitem')
+  const current = () => bar().findIndex((li) => li.getAttribute('aria-current') === 'step')
+
+  it('has the way back to the jobs, and nothing about a draft before one exists', async () => {
+    await open()
+    expect(screen.getByRole('link', { name: t('newjob.compose.back') })).toHaveAttribute('href', '/jobs')
+    expect(screen.queryByText(t('newjob.compose.draftSaved'))).not.toBeInTheDocument()
+  })
+
+  it('puts the sender and the list under Recipients, the message under Message and the preview under Review & send, and marks the ones behind as done in words', async () => {
+    await open()
+    expect(current()).toBe(0) // who sends
+    chooseSender('newjob.sender.managed')
+    next()
+    await screen.findByRole('heading', { level: 2, name: heading(2, 'newjob.step.list') })
+    expect(current()).toBe(0) // the list is still Recipients
+    pick(csvFile(LIST))
+    await screen.findByLabelText(t('newjob.columns.address'))
+    next()
+    await screen.findByRole('heading', { level: 2, name: heading(3, 'newjob.step.message') })
+    expect(current()).toBe(1)
+    expect(within(bar()[0] as HTMLElement).getByText(t('newjob.step.done'))).toBeInTheDocument() // colour is not the only signal
+    expect(within(bar()[1] as HTMLElement).queryByText(t('newjob.step.done'))).not.toBeInTheDocument()
+    expect(screen.queryByText(t('newjob.compose.draftSaved'))).not.toBeInTheDocument() // nothing is made on the platform while the message is written
+  })
+
+  it('says the draft is saved once the preview step has made one, and not before; going back for the message takes it away', async () => {
+    await atPreview()
+    expect(current()).toBe(2)
+    expect(screen.getByText(t('newjob.compose.draftSaved'))).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: t('newjob.send.editMessage') }))
+    await screen.findByRole('heading', { level: 2, name: heading(3, 'newjob.step.message') })
+    expect(current()).toBe(1)
+    expect(screen.queryByText(t('newjob.compose.draftSaved'))).not.toBeInTheDocument()
+  })
+
+  it('a draft that is continued has no steps to walk, and says it is saved', async () => {
+    const draft = sendJob({ status: 'draft', preview: null })
+    await open(platform({ 'GET /v1/jobs/job-send': { job: draft }, 'POST /v1/jobs/job-send/preview': { job: sendJob({ content: draft.content }, { samples: samples() }) } }), '/new/send?job=job-send')
+    await screen.findByRole('heading', { name: t('newjob.preview.title') })
+    expect(screen.queryByRole('navigation', { name: t('newjob.step.label') })).not.toBeInTheDocument()
+    expect(screen.getByText(t('newjob.compose.draftSaved'))).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: t('newjob.compose.back') })).toBeInTheDocument()
   })
 })
 
@@ -480,6 +528,102 @@ describe('the send page: the authoring screen', () => {
     write('Hello', '<style>p \\{ color: red \\}</style><p>x</p>')
     const frame = await screen.findByTitle(t('newjob.authoring.previewFrame'), undefined, { timeout: 2000 })
     expect(frame.getAttribute('srcdoc')).toBe('<style>p { color: red }</style><p>x</p>')
+  })
+})
+
+describe('the send page: the writing column and the panel', () => {
+  const fieldChip = (name: string) => screen.getByRole('button', { name: t('newjob.authoring.insertField', { name }) })
+
+  it('says how the message is sent, and has the subject in the mono face', async () => {
+    await open()
+    await atMessage()
+    expect(screen.getByText(t('newjob.compose.sendThrough'))).toBeInTheDocument()
+    expect(screen.getByText(t('newjob.sender.managed'))).toBeInTheDocument()
+    expect(subjectBox().className).toContain('font-mono')
+    expect(htmlBox().className).toContain('font-mono') // the template's own characters are mono in both boxes
+  })
+
+  it("says it is the user's own SMTP when that is what was chosen", async () => {
+    await open()
+    await atList('newjob.sender.own')
+    pick(csvFile(LIST))
+    await screen.findByLabelText(t('newjob.columns.address'))
+    next()
+    await screen.findByRole('heading', { level: 2, name: heading(3, 'newjob.step.message') })
+    expect(screen.getByText(t('newjob.sender.own'))).toBeInTheDocument()
+    expect(screen.queryByText(t('newjob.sender.managed'))).not.toBeInTheDocument()
+  })
+
+  it('shows the fields as chips; a column chip carries the fallback that will be written with it, and the two fields we fill never do', async () => {
+    await open()
+    await atMessage()
+    expect(fieldChip('first_name')).toHaveTextContent(/^first_name$/)
+    fireEvent.change(screen.getByLabelText(new RegExp(t('newjob.authoring.fallback'))), { target: { value: 'there' } })
+    expect(fieldChip('first_name').textContent).toBe('first_name· there')
+    expect(fieldChip('email')).toHaveTextContent(/^email$/)
+    // the name of the control is still the plain one, and what it inserts is the field with that fallback
+    fireEvent.click(fieldChip('first_name'))
+    expect(htmlBox().value).toContain('{{first_name|there}}')
+  })
+
+  it('keeps all eight tools of the toolbar, and puts the live view of the message and the way on in one panel at the side', async () => {
+    await open()
+    await atMessage()
+    const tools = within(screen.getByRole('group', { name: t('newjob.authoring.toolbar') })).getAllByRole('button')
+    expect(tools.map((b) => b.textContent)).toEqual(
+      ['paragraph', 'heading', 'bold', 'italic', 'link', 'lineBreak', 'list', 'unsubscribe'].map((k) => t(`newjob.authoring.tag.${k}` as 'newjob.authoring.tag.bold')),
+    )
+    write('S', '<p>Hi</p>')
+    await checked()
+    const panelHeading = screen.getByRole('heading', { level: 2, name: t('newjob.authoring.previewTitle') })
+    const panel = panelHeading.closest('section')?.parentElement as HTMLElement
+    expect(within(panel).getByTestId('preview-frame')).toHaveAttribute('sandbox', '') // the frame is still the empty sandbox
+    expect(within(panel).getByRole('button', { name: t('newjob.message.next') })).toBeEnabled()
+    expect(within(panel).getByRole('button', { name: t('common.back') })).toBeInTheDocument()
+    // the writing column is outside it
+    expect(panel.contains(subjectBox())).toBe(false)
+    expect(panel.contains(htmlBox())).toBe(false)
+  })
+})
+
+describe('the send page: the panel at the review', () => {
+  it('has the four figures that matter in one grid, each said once, in the words of the list below them', async () => {
+    const answer = sendJob({}, { rows: 10, units: 7, credits: 7, missing_fields: 2, missing_field_names: ['plan'], suppressed: 4, unit_cost: 1, samples: samples() })
+    await atPreview(platform({ 'POST /v1/jobs/job-send/preview': { job: answer } }))
+    const glance = screen.getByRole('region', { name: t('newjob.compose.glance') })
+    const terms = within(glance).getAllByRole('term').map((el) => el.textContent)
+    expect(terms).toEqual([t('newjob.preview.unitsSend'), t('newjob.preview.credits'), t('newjob.preview.missing'), t('newjob.preview.suppressedSend')])
+    for (const label of terms) expect(screen.getAllByText(label ?? '', { selector: 'dt' }), `${label} is said once`).toHaveLength(1)
+    expect(figure(t('newjob.preview.unitsSend'))).toBe('7')
+    expect(figure(t('newjob.preview.missing'))).toContain('2')
+    expect(within(glance).getByText(t('newjob.preview.unitCostSend', { cost: '1' }))).toBeInTheDocument()
+    expect(within(glance).getByText('plan')).toBeInTheDocument() // the field that is missing is named under its figure
+    // what is not one of the four stays in the list
+    expect(figure(t('newjob.preview.rows'))).toBe('10')
+    expect(figure(t('newjob.preview.available'))).toBe('100')
+  })
+
+  it('has the samples, then the figures, then the confirm with its main button, all in the one panel; every sample is on the screen at once', async () => {
+    await atPreview()
+    const glance = screen.getByRole('region', { name: t('newjob.compose.glance') })
+    const confirm = screen.getByRole('button', { name: t('newjob.confirm.submitNow') })
+    const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(follows(screen.getByTestId('sample-1'), glance)).toBe(true)
+    expect(follows(screen.getByTestId('sample-3'), glance)).toBe(true)
+    expect(follows(glance, confirm)).toBe(true)
+    expect(screen.getAllByTestId('preview-frame')).toHaveLength(3)
+    // the quieter way back is beside it, and the unsubscribe line is said once
+    expect(confirm.closest('section')?.contains(screen.getByRole('button', { name: t('newjob.send.editMessage') }))).toBe(true)
+    expect(screen.getAllByText(t('newjob.preview.unsubscribe'))).toHaveLength(1)
+  })
+
+  it('a send that holds no credits says what stands in their place (the entitlement), in the credits tile', async () => {
+    const own = sendJob({}, { metered: false, credits: 0, unit_cost: 0, available: 0, samples: samples() })
+    await atPreview(platform({ 'POST /v1/jobs/job-send/preview': { job: { ...own, module: 'm3' } } }))
+    const glance = screen.getByRole('region', { name: t('newjob.compose.glance') })
+    expect(within(glance).getByText(t('newjob.preview.noCredits'), { selector: 'dt' })).toBeInTheDocument()
+    expect(within(glance).queryByText(t('newjob.preview.credits'), { selector: 'dt' })).not.toBeInTheDocument()
+    expect(within(glance).getByText(t('newjob.entitlement.on'))).toBeInTheDocument()
   })
 })
 

@@ -52,12 +52,12 @@ function EnableForm({ userId, email, onDone }: { userId: string; email: string; 
   const reasonRefused = reasonErrorOf(refused)
   const untilRefused = refused?.code === 'validation_failed' && refused.field === 'until' ? refused.text : null
   return (
-    <form method="post" noValidate aria-labelledby={headingId} onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
+    <form method="post" noValidate aria-labelledby={headingId} onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
       <div>
-        <h3 id={headingId} className="text-base font-semibold text-fg">
+        <h3 id={headingId} className="text-base font-semibold text-ink">
           {t('admin.users.m3.enableTitle')}
         </h3>
-        <p className="mt-1 text-sm text-fg-muted">{t('admin.users.m3.enableIntro')}</p>
+        <p className="mt-1 text-sm text-stone">{t('admin.users.m3.enableIntro')}</p>
       </div>
       <FormField label={t('admin.users.m3.untilLabel')} hint={t('admin.users.m3.untilHint')} error={untilError ?? untilRefused} optional>
         <TextInput name="until" type="datetime-local" autoComplete="off" value={until} onChange={(e) => setUntil(e.target.value)} />
@@ -84,9 +84,9 @@ export interface ModuleThreeSectionProps {
 export function ModuleThreeSection({ userId, email, m3, onChanged }: ModuleThreeSectionProps) {
   return (
     <Card title={t('admin.users.m3.title')}>
-      <div className="flex flex-col gap-4">
-        <dl className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-[max-content_1fr]">
-          <dt className="text-sm font-medium text-fg-muted">{t('admin.users.m3.status')}</dt>
+      <div className="flex flex-col gap-6">
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-[max-content_1fr]">
+          <dt className="text-sm font-medium text-stone">{t('admin.users.m3.status')}</dt>
           <dd>
             {!m3.enabled && t('admin.users.m3.notEnabled')}
             {m3.enabled && m3.until === null && t('admin.users.m3.enabledNoEnd')}
@@ -96,21 +96,21 @@ export function ModuleThreeSection({ userId, email, m3, onChanged }: ModuleThree
               </>
             )}
           </dd>
-          <dt className="text-sm font-medium text-fg-muted">{t('admin.users.m3.wanted')}</dt>
+          <dt className="text-sm font-medium text-stone">{t('admin.users.m3.wanted')}</dt>
           <dd>
             <StatusBadge status={m3WordToken(m3.wanted)} label={m3Word(m3.wanted)} />
           </dd>
-          <dt className="text-sm font-medium text-fg-muted">{t('admin.users.m3.observed')}</dt>
+          <dt className="text-sm font-medium text-stone">{t('admin.users.m3.observed')}</dt>
           <dd>
             <StatusBadge status={m3WordToken(m3.observed)} label={m3Word(m3.observed)} />
           </dd>
-          <dt className="text-sm font-medium text-fg-muted">{t('admin.users.m3.converged')}</dt>
+          <dt className="text-sm font-medium text-stone">{t('admin.users.m3.converged')}</dt>
           <dd>
             <StatusBadge status={m3.converged ? 'valid' : 'risky'} label={t(m3.converged ? 'admin.users.sync.inStep' : 'admin.users.sync.notInStep')} />{' '}
-            <span className="text-sm text-fg-muted">{t(m3.converged ? 'admin.users.m3.convergedNote' : 'admin.users.m3.notConvergedNote')}</span>
+            <span className="text-sm text-stone">{t(m3.converged ? 'admin.users.m3.convergedNote' : 'admin.users.m3.notConvergedNote')}</span>
           </dd>
         </dl>
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid gap-8 border-t border-hairline-soft pt-6 lg:grid-cols-2">
           <EnableForm userId={userId} email={email} onDone={onChanged} />
           <ReasonActionForm
             title={t('admin.users.m3.disableTitle')}

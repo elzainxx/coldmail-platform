@@ -88,10 +88,10 @@ export function JobControlsBar({ job, remote }: { job: Job; remote: Remote<Job> 
   if (!hasButtons && controls.notes.length === 0 && error === null) return null
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       {bannerKind !== null && <HaltedNotice kind={bannerKind} id={haltedId} />}
       {hasButtons && (
-        <div role="group" aria-label={t('jobs.controls.label')} className="flex flex-wrap items-center gap-2">
+        <div role="group" aria-label={t('jobs.controls.label')} className="flex flex-wrap items-center gap-3">
           {controls.pause && (
             <Button onClick={() => void run('pause')} busy={acting === 'pause'}>
               {t('jobs.control.pause')}
@@ -110,7 +110,7 @@ export function JobControlsBar({ job, remote }: { job: Job; remote: Remote<Job> 
         </div>
       )}
       {controls.notes.map((key) => (
-        <p key={key} className="text-sm text-fg-muted">
+        <p key={key} className="text-sm text-stone">
           {t(key)}
         </p>
       ))}

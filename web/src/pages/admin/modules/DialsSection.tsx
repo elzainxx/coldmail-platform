@@ -6,7 +6,7 @@ import { adminModulesApi } from '../../../api/adminModules.ts'
 import type { ConfigDial, ModuleId, OperatedModule } from '../../../api/adminTypesModules.ts'
 import type { ApiError } from '../../../api/errors.ts'
 import { t } from '../../../copy/index.ts'
-import { Button, Checkbox, EmptyState, FormField, StatusBadge, Table, TextArea, TextInput, type Column } from '../../../ui/index.ts'
+import { Button, Checkbox, EmptyState, FormField, Section, StatusBadge, Table, TextArea, TextInput, type Column } from '../../../ui/index.ts'
 import { ErrorNotice } from '../../jobs/ErrorNotice.tsx'
 import { useRemote } from '../../jobs/useRemote.ts'
 import { changedFromDefault, displayValue, editorKind, initialDraft, parseDraft, type Draft } from './dialValue.ts'
@@ -19,16 +19,12 @@ import { isRestartOnly, moduleShort } from './words.ts'
 export function DialsSection() {
   const [module, setModule] = useState<ModuleId>('m2')
   return (
-    <section aria-labelledby="modules-dials-h" className="flex flex-col gap-4">
-      <div>
-        <h2 id="modules-dials-h" className="text-xl font-semibold text-fg">
-          {t('admin.modules.dials.title')}
-        </h2>
-        <p className="mt-1 max-w-prose text-base text-fg-muted">{t('admin.modules.dials.intro')}</p>
+    <Section title={t('admin.modules.dials.title')} description={t('admin.modules.dials.intro')}>
+      <div className="max-w-xs">
+        <ModuleSwitch label={t('admin.modules.dials.module.label')} value={module} onChange={setModule} modules={['m1', 'm2', 'm3'] as const} />
       </div>
-      <ModuleSwitch label={t('admin.modules.dials.module.label')} value={module} onChange={setModule} modules={['m1', 'm2', 'm3'] as const} />
       {module === 'm1' ? <M1Dials /> : <OperatedDials key={module} module={module} />}
-    </section>
+    </Section>
   )
 }
 
@@ -94,7 +90,7 @@ function OperatedDials({ module }: { module: OperatedModule }) {
       key: 'marks',
       header: t('admin.modules.dials.col.marks'),
       cell: (d) => (
-        <div className="flex flex-col items-start gap-1">
+        <div className="flex flex-col items-start gap-1.5">
           {changedFromDefault(d) && <StatusBadge status="sent" label={t('admin.modules.dials.changed')} />}
           {isRestartOnly(module, d.key) && <StatusBadge status="risky" label={t('admin.modules.dials.restart')} />}
           {d.hidden && <StatusBadge status="unknown" label={t('admin.modules.dials.hidden')} />}
@@ -113,8 +109,8 @@ function OperatedDials({ module }: { module: OperatedModule }) {
   ]
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="grid items-end gap-3 sm:grid-cols-2">
+    <div className="flex flex-col gap-4">
+      <div className="grid items-end gap-4 rounded-card bg-surface p-card hairline-ring sm:grid-cols-2">
         <FormField label={t('admin.modules.dials.search.label')} hint={t('admin.modules.dials.search.hint')}>
           <TextInput type="search" name="q" autoComplete="off" spellCheck={false} value={search} onChange={(e) => setSearch(e.target.value)} />
         </FormField>
@@ -125,7 +121,7 @@ function OperatedDials({ module }: { module: OperatedModule }) {
         <ErrorNotice error={list.error} onRetry={list.retry} />
       ) : (
         <>
-          {all !== undefined && <p className="text-sm text-fg-muted">{t('admin.modules.dials.count', { shown: shown.length, total: all.length })}</p>}
+          {all !== undefined && <p className="text-sm text-stone tabular-nums">{t('admin.modules.dials.count', { shown: shown.length, total: all.length })}</p>}
           <Table
             caption={t('admin.modules.dials.caption', { module: moduleShort(module) })}
             columns={columns}
@@ -191,7 +187,7 @@ function DialEditor({ dial, draft, onDraft, error }: EditorProps) {
   if (kind === 'boolean') {
     return (
       <fieldset className="flex flex-col gap-1">
-        <legend className="text-sm font-medium text-fg">{label}</legend>
+        <legend className="text-sm font-medium text-ink">{label}</legend>
         <Checkbox label={t('admin.modules.dials.editor.boolean')} checked={draft.checked} onChange={(e) => onDraft({ ...draft, checked: e.target.checked })} />
       </fieldset>
     )

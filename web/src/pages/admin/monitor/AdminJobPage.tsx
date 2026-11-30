@@ -8,7 +8,7 @@ import { usePolling } from '../../../api/poll.ts'
 import { t } from '../../../copy/index.ts'
 import { jobStatusText } from '../../../copy/words.ts'
 import { Link, pathFor, useRoute } from '../../../router.tsx'
-import { buttonClass, Card, PageHeader, Spinner, StatusBadge, Table, jobStatusToken, type Column } from '../../../ui/index.ts'
+import { Card, PageHeader, Spinner, StatusBadge, Table, jobStatusToken, type Column } from '../../../ui/index.ts'
 import { ErrorNotice } from '../../jobs/ErrorNotice.tsx'
 import { IDLE_POLL_MS, LIVE_POLL_MS, useRemote, type Remote } from '../../jobs/useRemote.ts'
 import { RecipientsSection, TemplateSection } from './ContentSections.tsx'
@@ -30,15 +30,15 @@ import { ViewAsUserButton } from './ViewAsUserButton.tsx'
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-4">
-      <dt className="text-fg-muted sm:w-52 sm:shrink-0">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
+    <div className="flex flex-col gap-0.5 py-2.5 sm:flex-row sm:gap-4">
+      <dt className="text-sm text-stone sm:w-52 sm:shrink-0">{label}</dt>
+      <dd className="min-w-0 text-base break-words text-ink tabular-nums">{children}</dd>
     </div>
   )
 }
 
 function When({ iso }: { iso: string | null }) {
-  return iso === null ? <span className="text-fg-muted">{t('admin.monitor.job.never')}</span> : <time dateTime={iso}>{formatDateTime(iso)}</time>
+  return iso === null ? <span className="text-stone">{t('admin.monitor.job.never')}</span> : <time dateTime={iso}>{formatDateTime(iso)}</time>
 }
 
 function Counts({ job }: { job: AdminJob }) {
@@ -46,18 +46,18 @@ function Counts({ job }: { job: AdminJob }) {
   const states = Object.entries(c.by_state ?? {}).sort(([a], [b]) => a.localeCompare(b))
   return (
     <Card title={t('admin.monitor.job.counts')}>
-      <dl className="flex flex-col gap-1.5">
+      <dl className="flex flex-col divide-y divide-hairline-soft">
         <Field label={t('admin.monitor.job.rows')}>{formatNumber(c.rows)}</Field>
         <Field label={t('admin.monitor.job.units')}>{formatNumber(c.units)}</Field>
         <Field label={t('admin.monitor.job.results')}>
           {formatNumber(c.results)}
-          {c.results_capped && <span className="ml-2 text-sm text-fg-muted">{t('admin.monitor.job.capped')}</span>}
+          {c.results_capped && <span className="ml-2 text-sm text-stone">{t('admin.monitor.job.capped')}</span>}
         </Field>
         {c.charged !== undefined && <Field label={t('admin.monitor.job.charged')}>{formatNumber(c.charged)}</Field>}
         {c.by_state !== undefined && (
           <Field label={t('admin.monitor.job.byState')}>
             {states.length === 0 ? (
-              <span className="text-fg-muted">{t('admin.monitor.job.noResults')}</span>
+              <span className="text-stone">{t('admin.monitor.job.noResults')}</span>
             ) : (
               <ul className="flex flex-col gap-0.5">
                 {states.map(([state, n]) => (
@@ -75,13 +75,13 @@ function Counts({ job }: { job: AdminJob }) {
 function Summary({ job }: { job: AdminJob }) {
   return (
     <Card title={t('admin.monitor.job.summary')}>
-      <dl className="flex flex-col gap-1.5">
+      <dl className="flex flex-col divide-y divide-hairline-soft">
         <Field label={t('admin.monitor.job.status')}>
           <span data-testid={`admin-job-status-${job.id}`}>
             <StatusBadge status={jobStatusToken(job.status)} label={jobStatusText(job.status)} />
           </span>
           {job.status === 'paused' && job.paused_from !== null && (
-            <span className="ml-2 text-sm text-fg-muted">{t('admin.monitor.job.pausedFrom', { status: jobStatusText(job.paused_from) })}</span>
+            <span className="ml-2 text-sm text-stone">{t('admin.monitor.job.pausedFrom', { status: jobStatusText(job.paused_from) })}</span>
           )}
         </Field>
         <Field label={t('admin.monitor.job.user')}>
@@ -140,17 +140,17 @@ const eventColumns: readonly Column<AdminJobEvent>[] = [
 function History({ detail }: { detail: AdminJobDetail }) {
   return (
     <Card title={t('admin.monitor.events.title')}>
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-3">
         <Table
           caption={t('admin.monitor.events.caption')}
           captionHidden
           columns={eventColumns}
           rows={detail.events}
           rowKey={(e) => String(e.id)}
-          empty={<p className="text-fg-muted">{t('admin.monitor.events.empty')}</p>}
+          empty={<p className="text-stone">{t('admin.monitor.events.empty')}</p>}
           maxHeightClass="max-h-[40vh]"
         />
-        {detail.events_truncated && <p className="text-sm text-fg-muted">{t('admin.monitor.events.truncated')}</p>}
+        {detail.events_truncated && <p className="text-sm text-stone">{t('admin.monitor.events.truncated')}</p>}
       </div>
     </Card>
   )
@@ -163,16 +163,18 @@ function JobBody({ detail, remote }: { detail: AdminJobDetail; remote: Remote<Ad
     void remote.refresh() // the move wrote an event: read the whole job again
   }
   return (
-    <>
-      <Summary job={job} />
-      <Counts job={job} />
+    <div className="flex flex-col gap-section">
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <Summary job={job} />
+        <Counts job={job} />
+      </div>
       <Card title={t('admin.monitor.act.title')}>
         <JobActions job={job} onMoved={onMoved} />
       </Card>
       <RecipientsSection job={job} />
       <TemplateSection job={job} />
       <History detail={detail} />
-    </>
+    </div>
   )
 }
 
@@ -184,22 +186,18 @@ function JobDetail({ id }: { id: string }) {
   usePolling((signal) => remote.refresh(signal), job !== undefined && isWorking(job.status) ? LIVE_POLL_MS : IDLE_POLL_MS, { enabled: job !== undefined && isLive(job.status) })
 
   return (
-    <div className="flex flex-col gap-4">
+    <div>
       <PageHeader
         title={t('admin.monitor.job.title')}
         description={job === undefined ? undefined : t('admin.monitor.job.description', { id: shortId(job.id), email: job.user.email })}
-        actions={
-          <>
-            <Link to="/admin/jobs" className={buttonClass('secondary')}>
-              {t('admin.monitor.job.back')}
-            </Link>
-            {job !== undefined && <ViewAsUserButton userId={job.user.id} email={job.user.email} />}
-          </>
-        }
+        back={<Link to="/admin/jobs">{t('admin.monitor.job.back')}</Link>}
+        actions={job !== undefined ? <ViewAsUserButton userId={job.user.id} email={job.user.email} /> : undefined}
       />
-      {remote.error !== null && <ErrorNotice error={remote.error} onRetry={remote.retry} />}
-      {detail === undefined && remote.error === null && <Spinner />}
-      {detail !== undefined && <JobBody detail={detail} remote={remote} />}
+      <div className="flex flex-col gap-6">
+        {remote.error !== null && <ErrorNotice error={remote.error} onRetry={remote.retry} />}
+        {detail === undefined && remote.error === null && <Spinner />}
+        {detail !== undefined && <JobBody detail={detail} remote={remote} />}
+      </div>
     </div>
   )
 }

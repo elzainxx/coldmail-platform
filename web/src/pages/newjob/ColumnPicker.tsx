@@ -43,12 +43,12 @@ export function ColumnPicker({ head, chosen, onChoose, purpose }: ColumnPickerPr
       </FormField>
 
       <section aria-labelledby={`${listId}-title`}>
-        <h3 id={`${listId}-title`} className="text-base font-semibold text-fg">
+        <h3 id={`${listId}-title`} className="text-base font-semibold text-ink">
           {purpose === 'send' ? t('newjob.columns.mergeTitleSend') : t('newjob.columns.mergeTitleVerify')}
         </h3>
-        <p className="text-sm text-fg-muted">{purpose === 'send' ? t('newjob.columns.mergeHintSend') : t('newjob.columns.mergeHintVerify')}</p>
+        <p className="text-sm text-stone">{purpose === 'send' ? t('newjob.columns.mergeHintSend') : t('newjob.columns.mergeHintVerify')}</p>
         {chosen === null ? null : merge.length === 0 ? (
-          <p className="mt-1 text-sm text-fg-muted">{t('newjob.columns.none')}</p>
+          <p className="mt-2 text-sm text-stone">{t('newjob.columns.none')}</p>
         ) : (
           <FieldChips
             columns={merge}

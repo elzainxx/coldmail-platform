@@ -60,6 +60,7 @@ export function SwitchDialog({ name, action, onClose, onDone, onStale }: SwitchD
       title={t(`admin.switches.dialog.${action}.${kind}`, vars)}
       description={t(`admin.switches.dialog.${action}.${kind}.about`, vars)}
       confirmLabel={t(`admin.switches.go.${action}.${kind}`, vars)}
+      confirmVariant={needsWord ? 'danger' : 'primary'}
       onClose={onClose}
       beforeSubmit={check}
       onSubmit={submit}

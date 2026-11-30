@@ -5,7 +5,8 @@ import { session } from '../../auth/session.ts'
 import { useSession } from '../../auth/useSession.ts'
 import { t } from '../../copy/index.ts'
 import { Link, useRoute } from '../../router.tsx'
-import { Button, Card, FormField, PageHeader, TextInput } from '../../ui/index.ts'
+import { Button, FormField, TextInput } from '../../ui/index.ts'
+import { AuthHeading } from './AuthPanel.tsx'
 
 /**
  * Shown while a sign out was not confirmed by the platform (session.ts `signout_unconfirmed`): the cookie that keeps the user signed in may still be there, so the page says so and offers one
@@ -25,7 +26,7 @@ function SignOutUnconfirmed() {
     }
   }
   return (
-    <div className="mb-3 flex flex-col items-start gap-2 rounded-md bg-status-risky-bg px-3 py-2 text-sm text-status-risky">
+    <div className="mb-4 flex flex-col items-start gap-2 rounded-field bg-status-risky-bg px-4 py-3 text-sm text-status-risky">
       <p role="status">{t('auth.notice.signOutUnconfirmed')}</p>
       {failed && <p role="alert">{t('auth.signOutAgain.failed')}</p>}
       <Button type="button" variant="secondary" size="sm" busy={busy} onClick={() => void again()}>
@@ -68,35 +69,35 @@ export function SignInPage() {
 
   return (
     <section>
-      <PageHeader title={t('auth.signIn.title')} description={t('auth.signIn.intro')} />
+      <AuthHeading title={t('auth.signIn.title')} description={t('auth.signIn.intro')} />
       {endedBecause === 'signout_unconfirmed' && <SignOutUnconfirmed />}
       {notice !== null && (
-        <p role="status" className="mb-3 rounded-md bg-status-risky-bg px-3 py-2 text-sm text-status-risky">
+        <p role="status" className="mb-4 rounded-field bg-status-risky-bg px-4 py-3 text-sm text-status-risky">
           {notice}
         </p>
       )}
-      <Card>
-        <form onSubmit={submit} noValidate className="flex flex-col gap-3">
-          {error !== null && (
-            <p role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
-              {error}
-            </p>
-          )}
-          <FormField label={t('auth.field.email')} required>
-            <TextInput type="email" name="email" autoComplete="username" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} />
-          </FormField>
-          <FormField label={t('auth.field.password')} required>
-            <TextInput type="password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </FormField>
-          <Button type="submit" variant="primary" busy={busy}>
-            {busy ? t('auth.signIn.working') : t('auth.signIn.submit')}
-          </Button>
-        </form>
-      </Card>
-      <p className="mt-3 text-sm">
-        <Link to={FORGOT_PASSWORD_PATH}>{t('auth.signIn.forgot')}</Link>
+      <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+        {error !== null && (
+          <p role="alert" className="rounded-field bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
+            {error}
+          </p>
+        )}
+        <FormField label={t('auth.field.email')} required>
+          <TextInput type="email" name="email" autoComplete="username" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} />
+        </FormField>
+        <FormField label={t('auth.field.password')} required>
+          <TextInput type="password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </FormField>
+        <Button type="submit" variant="primary" busy={busy} className="mt-2 w-full">
+          {busy ? t('auth.signIn.working') : t('auth.signIn.submit')}
+        </Button>
+      </form>
+      <p className="mt-4 text-sm">
+        <Link to={FORGOT_PASSWORD_PATH} className="inline-flex min-h-11 items-center">
+          {t('auth.signIn.forgot')}
+        </Link>
       </p>
-      <p className="mt-2 text-xs text-fg-muted">{t('auth.signIn.noAccount')}</p>
+      <p className="mt-2 text-xs text-stone">{t('auth.signIn.noAccount')}</p>
     </section>
   )
 }

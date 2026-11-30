@@ -85,7 +85,7 @@ export function ManageAdminDialog({ admin, kind, onClose, onChanged }: ManageAdm
   const warning = t(kind === 'issue' ? 'admin.admins.issue.warning' : 'admin.admins.deactivate.warning', { name })
   return (
     <Dialog open={open} onClose={close} title={title} description={warning} dismissible={!runner.busy} size="md">
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-5">
         {holder.held !== null ? (
           <>
             <ActionResult runner={runner} />
@@ -102,13 +102,13 @@ export function ManageAdminDialog({ admin, kind, onClose, onChanged }: ManageAdm
             </div>
           </>
         ) : (
-          <form method="post" noValidate onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
+          <form method="post" noValidate onSubmit={(e) => void submit(e)} className="flex flex-col gap-5">
             <FormField label={t('admin.admins.confirm.label')} hint={t('admin.admins.confirm.hint', { name })} error={typedError} required>
               <TextInput name="confirm-name" autoComplete="off" autoCapitalize="none" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
             </FormField>
             <ReasonField value={reason} onChange={setReason} error={reasonError ?? reasonRefused} />
             <ActionResult runner={runner} hideFailure={reasonRefused !== null} />
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-3">
               <Button onClick={close} disabled={runner.busy}>
                 {t('common.cancel')}
               </Button>

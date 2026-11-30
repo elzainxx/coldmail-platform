@@ -56,7 +56,7 @@ export function JobActions({ job, onMoved }: JobActionsProps) {
   return (
     <div className="flex flex-col gap-2">
       {offered.length === 0 ? (
-        <p className="text-sm text-fg-muted">{t('admin.monitor.act.none')}</p>
+        <p className="text-sm text-stone">{t('admin.monitor.act.none')}</p>
       ) : (
         <div role="group" aria-label={t('admin.monitor.act.label')} className="flex flex-wrap items-center gap-2">
           {offered.map((action) => (
@@ -75,7 +75,7 @@ export function JobActions({ job, onMoved }: JobActionsProps) {
         </div>
       )}
       {/* in the page from the start and never removed: a screen reader announces what is put in it, and it stays on screen */}
-      <p role="status" className="text-sm text-fg">
+      <p role="status" className="text-sm text-ink">
         {done === null ? '' : t(WORDS[done].done)}
       </p>
       {asking !== null && (

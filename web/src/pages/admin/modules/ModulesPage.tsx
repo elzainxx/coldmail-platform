@@ -20,7 +20,7 @@ export function ModulesPage() {
   const section: Section = isSection(asked) ? asked : 'health'
 
   return (
-    <div className="flex flex-col gap-4">
+    <div>
       <PageHeader title={t('admin.modules.title')} description={t('admin.modules.intro')} />
       <Tabs
         label={t('admin.modules.tabs.label')}

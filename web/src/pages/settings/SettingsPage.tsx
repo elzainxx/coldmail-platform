@@ -1,4 +1,4 @@
-// Settings: the vendor opt-out (with its disclosure), the account (the address, change the password) and sign out.
+// Settings: the vendor opt-out (with its disclosure), the appearance (the theme switch of the shell), the account (the address, change the password) and sign out.
 //
 // THE PASSWORDS of the change-password form are in uncontrolled inputs: no state holds them, they are read from the form at the submit, handed to the session's
 // client of /session/password and emptied. They are in no address and in no log.
@@ -11,6 +11,7 @@ import { PASSWORD_MAX_BYTES, PASSWORD_MIN_LENGTH, passwordProblem, type Password
 import { session } from '../../auth/session.ts'
 import { errorReference, errorText, t, type CopyKey } from '../../copy/index.ts'
 import { navigate } from '../../router.tsx'
+import { ThemeSwitch } from '../../shell/index.ts'
 import { Button, Card, Checkbox, FormField, PageHeader, Spinner, TextInput, useToast } from '../../ui/index.ts'
 
 interface Failure {
@@ -26,7 +27,7 @@ function failureOf(err: unknown): Failure {
 
 function FailureNote({ failure }: { failure: Failure }) {
   return (
-    <div role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+    <div role="alert" className="rounded-field bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
       <p>{failure.text}</p>
       {failure.reference !== null && <p className="mt-1 text-xs">{failure.reference}</p>}
     </div>
@@ -91,7 +92,7 @@ function VendorCard() {
           <>
             {saveFailure !== null && (
               <>
-                <p className="text-base text-fg">{t('settings.vendor.failed')}</p>
+                <p className="text-base text-ink-2">{t('settings.vendor.failed')}</p>
                 <FailureNote failure={saveFailure} />
               </>
             )}
@@ -102,14 +103,29 @@ function VendorCard() {
               aria-busy={saving || undefined}
               onChange={(e) => void change(e.target.checked)}
             />
-            <p className="text-sm text-fg-muted">{t('settings.vendor.scope')}</p>
+            <p className="text-sm text-stone">{t('settings.vendor.scope')}</p>
             {saving && (
-              <p role="status" className="text-sm text-fg-muted">
+              <p role="status" className="text-sm text-stone">
                 {t('settings.vendor.saving')}
               </p>
             )}
           </>
         )}
+      </div>
+    </Card>
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// The appearance: light, dark or follow the device (the choice stays in this browser: the app keeps nothing about the user)
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+
+function AppearanceCard() {
+  return (
+    <Card title={t('settings.appearance.title')}>
+      <div className="flex max-w-2xl flex-col items-start gap-4">
+        <p className="text-base text-stone">{t('settings.appearance.body')}</p>
+        <ThemeSwitch />
       </div>
     </Card>
   )
@@ -195,16 +211,16 @@ function AccountCard() {
     <Card title={t('settings.account.title')}>
       <div className="flex max-w-xl flex-col gap-4">
         <dl className="flex flex-col gap-0.5">
-          <dt className="text-sm font-medium text-fg">{t('settings.account.email')}</dt>
-          <dd className="text-base break-all text-fg">{email ?? (emailFailed ? t('settings.account.emailUnknown') : <Spinner size={14} label={t('common.loading')} />)}</dd>
+          <dt className="text-sm font-medium text-ink">{t('settings.account.email')}</dt>
+          <dd className="text-base break-all text-ink-2">{email ?? (emailFailed ? t('settings.account.emailUnknown') : <Spinner size={14} label={t('common.loading')} />)}</dd>
         </dl>
 
-        <form method="post" onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-3" aria-labelledby="change-password-title">
-          <h3 id="change-password-title" className="text-base font-semibold text-fg">
+        <form method="post" onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4" aria-labelledby="change-password-title">
+          <h3 id="change-password-title" className="text-base font-semibold text-ink">
             {t('settings.password.title')}
           </h3>
           {failure !== null && (
-            <p role="alert" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+            <p role="alert" className="rounded-field bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
               {failure}
             </p>
           )}
@@ -215,7 +231,7 @@ function AccountCard() {
             <TextInput type="password" name="confirm-password" autoComplete="new-password" />
           </FormField>
           {busy && (
-            <p role="status" className="text-sm text-fg-muted">
+            <p role="status" className="text-sm text-stone">
               {t('settings.password.working')}
             </p>
           )}
@@ -242,7 +258,7 @@ function SessionCard() {
   return (
     <Card title={t('settings.signOut.title')}>
       <div className="flex max-w-xl flex-col items-start gap-3">
-        <p className="text-base text-fg-muted">{t('settings.signOut.body')}</p>
+        <p className="text-base text-stone">{t('settings.signOut.body')}</p>
         <Button onClick={signOut}>{t('common.signOut')}</Button>
       </div>
     </Card>
@@ -251,11 +267,14 @@ function SessionCard() {
 
 export function SettingsPage() {
   return (
-    <section className="flex flex-col gap-4">
+    <section>
       <PageHeader title={t('settings.title')} />
-      <VendorCard />
-      <AccountCard />
-      <SessionCard />
+      <div className="flex flex-col gap-section">
+        <VendorCard />
+        <AppearanceCard />
+        <AccountCard />
+        <SessionCard />
+      </div>
     </section>
   )
 }

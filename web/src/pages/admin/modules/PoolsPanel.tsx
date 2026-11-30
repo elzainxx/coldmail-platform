@@ -52,7 +52,7 @@ export function PoolsPanel() {
     setTarget(null)
   }
 
-  const none = <span className="text-fg-muted">{t('admin.modules.pools.none')}</span>
+  const none = <span className="text-stone">{t('admin.modules.pools.none')}</span>
   const columns: Column<ModulePool>[] = [
     {
       key: 'name',
@@ -61,7 +61,7 @@ export function PoolsPanel() {
       cell: (p) => (
         <span className="flex flex-col">
           <span className="break-words">{p.name}</span>
-          <span className="font-mono text-xs break-all text-fg-muted">{p.id}</span>
+          <span className="mt-0.5 font-mono text-xs break-all text-stone">{p.id}</span>
         </span>
       ),
     },
@@ -86,8 +86,8 @@ export function PoolsPanel() {
   ]
 
   return (
-    <section aria-labelledby="modules-pools-h" className="flex flex-col gap-3">
-      <h3 id="modules-pools-h" className="text-lg font-semibold text-fg">
+    <section aria-labelledby="modules-pools-h" className="flex flex-col gap-4">
+      <h3 id="modules-pools-h" className="text-xl font-semibold text-ink">
         {t('admin.modules.pools.title')}
       </h3>
       <ResultNote result={result} onDismiss={() => setResult(null)} />

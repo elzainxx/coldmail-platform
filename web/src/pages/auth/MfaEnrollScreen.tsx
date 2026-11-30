@@ -4,7 +4,8 @@ import { qrImageSrc } from '../../auth/mfa.ts'
 import { session } from '../../auth/session.ts'
 import { isAuthError, type MfaEnrollment } from '../../auth/sessionClient.ts'
 import { t } from '../../copy/index.ts'
-import { Button, Card, FormField, PageHeader, TextInput } from '../../ui/index.ts'
+import { Button, FormField, TextInput } from '../../ui/index.ts'
+import { AuthHeading, AuthInlineSplit } from './AuthPanel.tsx'
 import { MfaCodeForm } from './MfaCodeForm.tsx'
 import { MFA_REASON_COPY, type MfaReason } from './MfaReason.ts'
 
@@ -38,31 +39,29 @@ export function MfaEnrollScreen({ reason, onVerified }: MfaEnrollScreenProps) {
   const [notice, setNotice] = useState<string | null>(null)
 
   return (
-    <section>
-      <PageHeader title={t('auth.mfa.enroll.title')} description={t(MFA_REASON_COPY[reason])} />
-      <Card>
-        <div className="flex max-w-xl flex-col gap-4">
-          {phase.name === 'code' ? (
-            <CodeStep
-              notice={notice}
-              onEnrolled={(enrollment) => {
-                setNotice(null)
-                setPhase({ name: 'scan', enrollment })
-              }}
-            />
-          ) : (
-            <ScanStep
-              enrollment={phase.enrollment}
-              onVerified={onVerified}
-              onCodeStopped={(text) => {
-                setNotice(text)
-                setPhase({ name: 'code' })
-              }}
-            />
-          )}
-        </div>
-      </Card>
-    </section>
+    <AuthInlineSplit>
+      <AuthHeading title={t('auth.mfa.enroll.title')} description={t(MFA_REASON_COPY[reason])} />
+      <div className="flex flex-col gap-4">
+        {phase.name === 'code' ? (
+          <CodeStep
+            notice={notice}
+            onEnrolled={(enrollment) => {
+              setNotice(null)
+              setPhase({ name: 'scan', enrollment })
+            }}
+          />
+        ) : (
+          <ScanStep
+            enrollment={phase.enrollment}
+            onVerified={onVerified}
+            onCodeStopped={(text) => {
+              setNotice(text)
+              setPhase({ name: 'code' })
+            }}
+          />
+        )}
+      </div>
+    </AuthInlineSplit>
   )
 }
 
@@ -93,8 +92,8 @@ function CodeStep({ notice, onEnrolled }: { notice: string | null; onEnrolled: (
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-3">
-      <p className="text-base text-fg">{t('auth.mfa.enroll.code.intro')}</p>
+    <form onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4">
+      <p className="text-base text-ink-2">{t('auth.mfa.enroll.code.intro')}</p>
       <FormField label={t('auth.mfa.enroll.code.label')} hint={t('auth.mfa.enroll.code.hint')} error={error} required>
         <TextInput
           type="text"
@@ -129,17 +128,17 @@ function ScanStep({ enrollment, onVerified, onCodeStopped }: { enrollment: MfaEn
   }, [])
   return (
     <div ref={stepRef} tabIndex={-1} role="group" aria-labelledby={introId} className="flex flex-col gap-4 outline-none">
-      <p id={introId} className="text-base text-fg">{t('auth.mfa.enroll.intro')}</p>
+      <p id={introId} className="text-base text-ink-2">{t('auth.mfa.enroll.intro')}</p>
       {qr !== null && (
         // The code of a QR picture must be dark on light whatever the theme, so this one frame is white (a colour no page writes anywhere else).
-        <img src={qr} alt={t('auth.mfa.enroll.qrAlt')} width={192} height={192} className="h-48 w-48 rounded-md border border-border p-2" style={{ backgroundColor: 'white' }} />
+        <img src={qr} alt={t('auth.mfa.enroll.qrAlt')} width={192} height={192} className="h-48 w-48 rounded-field border border-hairline p-2" style={{ backgroundColor: 'white' }} />
       )}
       <dl className="flex flex-col gap-0.5">
-        <dt className="text-sm font-medium text-fg">{t('auth.mfa.enroll.secretLabel')}</dt>
-        <dd className="font-mono text-base break-all text-fg select-all" data-testid="mfa-secret">
+        <dt className="text-sm font-medium text-ink">{t('auth.mfa.enroll.secretLabel')}</dt>
+        <dd className="font-mono text-base break-all text-ink select-all" data-testid="mfa-secret">
           {enrollment.secret}
         </dd>
-        <dd className="text-xs text-fg-muted">{t('auth.mfa.enroll.secretHint')}</dd>
+        <dd className="text-xs text-stone">{t('auth.mfa.enroll.secretHint')}</dd>
       </dl>
       <MfaCodeForm
         submitLabel={t('auth.mfa.enroll.submit')}

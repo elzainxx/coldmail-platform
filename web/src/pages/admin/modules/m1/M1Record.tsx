@@ -52,14 +52,14 @@ export function M1Record({ version }: M1RecordProps) {
   ]
 
   return (
-    <section aria-labelledby="modules-m1-record-h" className="flex flex-col gap-3">
+    <section aria-labelledby="modules-m1-record-h" className="flex flex-col gap-4">
       <div>
-        <h3 id="modules-m1-record-h" className="text-lg font-semibold text-fg">
+        <h3 id="modules-m1-record-h" className="text-xl font-semibold text-ink">
           {t('admin.m1.record.title')}
         </h3>
-        <p className="mt-1 max-w-prose text-base text-fg-muted">{t('admin.m1.record.intro')}</p>
+        <p className="mt-1 max-w-prose text-base text-stone">{t('admin.m1.record.intro')}</p>
       </div>
-      <form onSubmit={apply} noValidate aria-label={t('admin.m1.record.title')} className="grid items-end gap-3 rounded-lg border border-border bg-raised p-3 sm:grid-cols-3">
+      <form onSubmit={apply} noValidate aria-label={t('admin.m1.record.title')} className="grid items-end gap-4 rounded-card bg-surface p-card hairline-ring sm:grid-cols-3">
         <FormField label={t('admin.m1.record.filter.action')}>
           <Select value={draft.action} onChange={(e) => setDraft({ ...draft, action: e.target.value })}>
             <option value="">{t('admin.m1.record.filter.any')}</option>

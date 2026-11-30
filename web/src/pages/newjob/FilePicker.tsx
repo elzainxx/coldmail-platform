@@ -19,7 +19,7 @@ function FileInput({ onFile, disabled }: { onFile: (file: File) => void; disable
       accept=".csv,text/csv"
       disabled={disabled}
       onChange={change}
-      className="block w-full cursor-pointer text-base text-fg file:mr-3 file:h-8 file:cursor-pointer file:rounded-md file:border-0 file:bg-accent file:px-3 file:text-sm file:font-medium file:text-on-accent hover:file:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
+      className="block w-full cursor-pointer text-base text-ink-2 file:mr-4 file:h-11 file:cursor-pointer file:rounded-pill file:border-0 file:bg-primary file:px-5 file:text-sm file:font-medium file:text-primary-ink hover:file:bg-ink-2 disabled:cursor-not-allowed disabled:opacity-60"
     />
   )
 }
@@ -49,12 +49,12 @@ export function FilePicker({ onFile, disabled = false }: FilePickerProps) {
       onDragEnter={over}
       onDragLeave={() => setDragging(false)}
       onDrop={drop}
-      className={cx('rounded-lg border-2 border-dashed p-4', dragging ? 'border-accent bg-hover' : 'border-border-strong bg-sunken')}
+      className={cx('rounded-card border-2 border-dashed p-6', dragging ? 'border-ink bg-hairline-soft' : 'border-control bg-surface-sunk')}
     >
       <FormField label={t('newjob.csv.file')} hint={t('newjob.csv.fileHint')}>
         <FileInput onFile={onFile} disabled={disabled} />
       </FormField>
-      <p className="mt-2 text-sm text-fg-muted">{dragging ? t('newjob.csv.dropActive') : t('newjob.csv.dropHint')}</p>
+      <p className="mt-3 text-sm text-stone">{dragging ? t('newjob.csv.dropActive') : t('newjob.csv.dropHint')}</p>
     </div>
   )
 }

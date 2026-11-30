@@ -93,7 +93,8 @@ describe('the table', () => {
     type(searchBox(), 'zed')
     expect(await screen.findByText(t('admin.users.empty.search', { query: 'zed' }))).toBeInTheDocument()
     expect(screen.queryByText(t('admin.users.empty.title'))).not.toBeInTheDocument()
-    expect(lists(fn).at(-1)?.url.searchParams.get('q')).toBe('zed')
+    // the words appear as soon as the search is applied; the request for it leaves a moment later (under load the test used to look before it had)
+    await waitFor(() => expect(lists(fn).at(-1)?.url.searchParams.get('q')).toBe('zed'))
   })
 
   it('says it could not load the list, with the reference, and tries again on request (never the server sentence)', async () => {

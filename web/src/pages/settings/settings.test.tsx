@@ -6,6 +6,7 @@ import { AuthError, type AuthErrorKind, type SessionClient } from '../../auth/se
 import { PASSWORD_MAX_BYTES, PASSWORD_MIN_LENGTH } from '../../auth/password.ts'
 import { session } from '../../auth/session.ts'
 import { t } from '../../copy/index.ts'
+import { clearTheme } from '../../shell/index.ts'
 import { fakeClient, fakeGrant, jsonResponse, mockApi, renderApp, resetForTest, signInForTest } from '../../test/helpers.tsx'
 
 const LEAK = 'LEAK-the-server-sentence'
@@ -233,7 +234,46 @@ describe('the account', () => {
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
     expect(screen.getByRole('heading', { level: 1 })).toHaveAttribute('tabindex', '-1') // so the router can put the user at the top of the page
     const names = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
-    expect(names).toEqual([t('settings.vendor.title'), t('settings.account.title'), t('settings.signOut.title')])
+    // the Appearance card (the theme switch) sits between the vendor opt-out and the account
+    expect(names).toEqual([t('settings.vendor.title'), t('settings.appearance.title'), t('settings.account.title'), t('settings.signOut.title')])
+  })
+})
+
+describe('the appearance', () => {
+  afterEach(() => {
+    clearTheme()
+    localStorage.clear()
+  })
+
+  it('has an Appearance card with the theme switch (Light, Dark, System) and the sentence that says the choice stays in this browser', async () => {
+    await openSettings()
+    const card = (await screen.findByRole('heading', { level: 2, name: t('settings.appearance.title') })).closest('section') as HTMLElement
+    expect(within(card).getByText(t('settings.appearance.body'))).toBeInTheDocument()
+    const group = within(card).getByRole('radiogroup', { name: t('common.theme.label') })
+    expect(within(group).getAllByRole('radio').map((r) => r.closest('label')?.textContent)).toEqual([t('common.theme.light'), t('common.theme.dark'), t('common.theme.system')])
+    expect(within(group).getByRole('radio', { name: t('common.theme.system') })).toBeChecked() // nothing chosen yet: the page follows the system
+    expectNoInternalText()
+  })
+
+  it('choosing Dark applies it at once and keeps it in this browser; choosing System forgets it; nothing is sent to the platform', async () => {
+    const { fn } = await openSettings()
+    const calls = fn.mock.calls.length
+    fireEvent.click(await screen.findByRole('radio', { name: t('common.theme.dark') }))
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+    expect(localStorage.getItem('coldmail-theme')).toBe('dark')
+    expect(screen.getByRole('radio', { name: t('common.theme.dark') })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: t('common.theme.system') }))
+    expect(document.documentElement.getAttribute('data-theme')).toBeNull()
+    expect(localStorage.getItem('coldmail-theme')).toBeNull()
+    expect(fn.mock.calls.length, 'a change of theme asks the platform for nothing').toBe(calls)
+  })
+
+  it('paired control: the switch is on the settings page only (the dashboard has the quick toggle of the rail, not the three-way switch)', async () => {
+    await signInForTest()
+    mockApi({ 'GET /v1/me': { email: EMAIL }, 'GET /v1/balances': { modules: { m1: { available: 1, reserved: 0 }, m2: { available: 1, reserved: 0 } }, m3: { enabled: false, until: null, state: 'unknown' } }, 'GET /v1/jobs': { jobs: [], next_cursor: null } })
+    renderApp('/')
+    await screen.findByRole('heading', { level: 1, name: t('dashboard.title') })
+    expect(screen.queryByRole('radiogroup', { name: t('common.theme.label') })).not.toBeInTheDocument()
   })
 })
 

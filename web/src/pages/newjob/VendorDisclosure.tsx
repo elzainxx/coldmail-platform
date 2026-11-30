@@ -15,11 +15,11 @@ export interface VendorDisclosureProps {
 
 export function VendorDisclosure({ jobOptedOut, settingsOptedOut }: VendorDisclosureProps) {
   return (
-    <div className="rounded-md bg-sunken px-3 py-2 text-sm text-fg">
+    <div className="rounded-panel bg-surface-sunk px-4 py-3 text-sm text-ink-2">
       <p>
         {jobOptedOut ? t('newjob.disclosure.vendorOptedOut') : t('newjob.disclosure.vendor')} <Link to="/settings">{t('newjob.disclosure.settingsLink')}</Link>
       </p>
-      {settingsOptedOut !== null && settingsOptedOut !== jobOptedOut && <p className="mt-1 text-fg-muted">{t('newjob.disclosure.changedSince')}</p>}
+      {settingsOptedOut !== null && settingsOptedOut !== jobOptedOut && <p className="mt-1 text-stone">{t('newjob.disclosure.changedSince')}</p>}
     </div>
   )
 }

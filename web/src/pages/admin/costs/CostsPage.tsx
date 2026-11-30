@@ -55,8 +55,8 @@ function EditPanel({ unit, onClose, onSaved }: { unit: UnitCost; onClose: () => 
   const costRefused = refused?.code === 'validation_failed' && refused.field === 'cost' ? refused.text : refused?.code === 'conflict' ? refused.text : null
 
   return (
-    <form method="post" noValidate onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
-      <p className="text-sm text-fg-muted">{t('admin.costs.edit.current', { cost: formatNumber(unit.cost) })}</p>
+    <form method="post" noValidate onSubmit={(e) => void submit(e)} className="flex max-w-xl flex-col gap-5">
+      <p className="text-sm text-stone tabular-nums">{t('admin.costs.edit.current', { cost: formatNumber(unit.cost) })}</p>
       <FormField
         label={t('admin.costs.edit.cost')}
         hint={isVendor ? `${t('admin.costs.edit.costHint')} ${t('admin.costs.edit.vendorHint')}` : t('admin.costs.edit.costHint')}
@@ -66,7 +66,7 @@ function EditPanel({ unit, onClose, onSaved }: { unit: UnitCost; onClose: () => 
         <TextInput name="cost" inputMode="numeric" autoComplete="off" value={cost} onChange={(e) => setCost(e.target.value)} />
       </FormField>
       <ReasonField value={reason} onChange={setReason} error={reasonError ?? reasonRefused} />
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-3">
         <Button type="submit" variant="primary" busy={runner.busy}>
           {t('admin.costs.edit.submit')}
         </Button>
@@ -123,10 +123,10 @@ function HistoryPanel({ unit, onClose }: { unit: string; onClose: () => void }) 
   ]
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {failure !== null ? (
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-base text-fg">{t('admin.costs.history.loadError')}</p>
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-base text-ink">{t('admin.costs.history.loadError')}</p>
           <FailureNote failure={failure} />
           <Button onClick={() => setRetryKey((k) => k + 1)}>{t('common.retry')}</Button>
         </div>
@@ -214,11 +214,11 @@ export function CostsPage() {
       key: 'actions',
       header: t('admin.costs.col.actions'),
       cell: (u) => (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button size="sm" aria-label={t('admin.costs.editFor', { unit: u.unit })} onClick={(e) => open('edit', u.unit, e.currentTarget)}>
             {t('admin.costs.edit')}
           </Button>
-          <Button size="sm" aria-label={t('admin.costs.historyFor', { unit: u.unit })} onClick={(e) => open('history', u.unit, e.currentTarget)}>
+          <Button size="sm" variant="quiet" aria-label={t('admin.costs.historyFor', { unit: u.unit })} onClick={(e) => open('history', u.unit, e.currentTarget)}>
             {t('admin.costs.historyButton')}
           </Button>
         </div>
@@ -228,60 +228,64 @@ export function CostsPage() {
 
   const target = panel === null ? undefined : units.find((u) => u.unit === panel.unit)
   return (
-    <section className="flex flex-col gap-4">
+    <section>
       <PageHeader title={t('admin.costs.title')} description={t('admin.costs.intro')} />
 
-      {/* in the page from the start, so a screen reader announces what is put in it; it stays until the next change starts */}
-      <div role="status" aria-live="polite" className={saved === null ? undefined : 'rounded-md bg-status-valid-bg px-3 py-2 text-sm text-status-valid'}>
-        {saved}
-      </div>
+      <div className="flex flex-col gap-section">
+        <div className="flex flex-col gap-4">
+          {/* in the page from the start, so a screen reader announces what is put in it; it stays until the next change starts (out of sight while it is empty) */}
+          <div role="status" aria-live="polite" className={saved === null ? 'sr-only' : 'rounded-panel bg-status-valid-bg px-4 py-3 text-sm text-status-valid'}>
+            {saved}
+          </div>
 
-      {failure !== null ? (
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-base text-fg">{t('admin.costs.loadError')}</p>
-          <FailureNote failure={failure} />
-          <Button
-            onClick={() => {
-              setLoading(true)
-              setFailure(null)
-              setReloadKey((k) => k + 1)
-            }}
-          >
-            {t('common.retry')}
-          </Button>
-        </div>
-      ) : (
-        <Table
-          caption={t('admin.costs.table.caption')}
-          columns={columns}
-          rows={units}
-          rowKey={(u) => u.unit}
-          rowTestId={(u) => `admin-unit-row-${u.unit}`}
-          loading={loading}
-          empty={<EmptyState title={t('admin.costs.empty')} />}
-        />
-      )}
-
-      {panel !== null && target !== undefined && (
-        <div ref={panelRef} tabIndex={-1} role="group" aria-label={t(panel.kind === 'edit' ? 'admin.costs.edit.title' : 'admin.costs.history.title', { unit: panel.unit })} className="outline-offset-4">
-          <Card title={t(panel.kind === 'edit' ? 'admin.costs.edit.title' : 'admin.costs.history.title', { unit: panel.unit })}>
-            {panel.kind === 'edit' ? (
-              <EditPanel
-                key={panel.unit}
-                unit={target}
-                onClose={close}
-                onSaved={(message) => {
-                  setSaved(message)
+          {failure !== null ? (
+            <div className="flex flex-col items-start gap-3">
+              <p className="text-base text-ink">{t('admin.costs.loadError')}</p>
+              <FailureNote failure={failure} />
+              <Button
+                onClick={() => {
+                  setLoading(true)
+                  setFailure(null)
                   setReloadKey((k) => k + 1)
-                  close()
                 }}
-              />
-            ) : (
-              <HistoryPanel key={panel.unit} unit={panel.unit} onClose={close} />
-            )}
-          </Card>
+              >
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : (
+            <Table
+              caption={t('admin.costs.table.caption')}
+              columns={columns}
+              rows={units}
+              rowKey={(u) => u.unit}
+              rowTestId={(u) => `admin-unit-row-${u.unit}`}
+              loading={loading}
+              empty={<EmptyState title={t('admin.costs.empty')} />}
+            />
+          )}
         </div>
-      )}
+
+        {panel !== null && target !== undefined && (
+          <div ref={panelRef} tabIndex={-1} role="group" aria-label={t(panel.kind === 'edit' ? 'admin.costs.edit.title' : 'admin.costs.history.title', { unit: panel.unit })} className="rounded-card outline-offset-4">
+            <Card title={t(panel.kind === 'edit' ? 'admin.costs.edit.title' : 'admin.costs.history.title', { unit: panel.unit })}>
+              {panel.kind === 'edit' ? (
+                <EditPanel
+                  key={panel.unit}
+                  unit={target}
+                  onClose={close}
+                  onSaved={(message) => {
+                    setSaved(message)
+                    setReloadKey((k) => k + 1)
+                    close()
+                  }}
+                />
+              ) : (
+                <HistoryPanel key={panel.unit} unit={panel.unit} onClose={close} />
+              )}
+            </Card>
+          </div>
+        )}
+      </div>
     </section>
   )
 }

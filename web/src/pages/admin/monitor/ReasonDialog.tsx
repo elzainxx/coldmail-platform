@@ -77,7 +77,7 @@ function ReasonForm({ confirmLabel, confirmVariant, onSubmit, onClose, onBusy }:
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3" noValidate>
+    <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4" noValidate>
       <FormField
         label={t('admin.monitor.reason.label')}
         required
@@ -95,12 +95,12 @@ function ReasonForm({ confirmLabel, confirmVariant, onSubmit, onClose, onBusy }:
         />
       </FormField>
       {formError !== null && (
-        <div role="alert" className="flex flex-col gap-1 rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+        <div role="alert" className="flex flex-col gap-1 rounded-field bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
           <p>{errorText(formError)}</p>
           {errorReference(formError) !== null && <p className="text-xs">{errorReference(formError)}</p>}
         </div>
       )}
-      <div className="flex justify-end gap-2 border-t border-border pt-3">
+      <div className="flex flex-wrap justify-end gap-3 border-t border-hairline-soft pt-4">
         <Button onClick={onClose} disabled={busy}>
           {t('admin.monitor.reason.back')}
         </Button>

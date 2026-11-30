@@ -11,7 +11,7 @@ import { useState, type ReactNode } from 'react'
 import { adminMonitorApi, hasNextPage } from '../../../api/adminMonitor.ts'
 import type { AdminItemsPage, AdminJob, AdminJobContent, AdminJobItem, AdminJobMessage } from '../../../api/adminTypesMonitor.ts'
 import { t } from '../../../copy/index.ts'
-import { Button, Card, Dialog, Pagination, Spinner, StatusBadge, Table, resultStateToken, type Column } from '../../../ui/index.ts'
+import { Button, Card, Chip, Dialog, Pagination, Spinner, StatusBadge, Table, resultStateToken, type Column } from '../../../ui/index.ts'
 import { ErrorNotice } from '../../jobs/ErrorNotice.tsx'
 import { SandboxedFrame } from '../../newjob/SandboxedFrame.tsx'
 import { decisionLabel, formatDateTime, outcomeLabel } from './format.ts'
@@ -46,8 +46,8 @@ function Section({ title, note, showLabel, hideLabel, open, busy, onShow, onHide
         )
       }
     >
-      <div className="flex flex-col gap-3">
-        <p className="text-sm text-fg-muted">{note}</p>
+      <div className="flex flex-col gap-4">
+        <p className="text-sm text-stone">{note}</p>
         {open && children}
       </div>
     </Card>
@@ -56,10 +56,10 @@ function Section({ title, note, showLabel, hideLabel, open, busy, onShow, onHide
 
 /** The text part of a message: plain preformatted text in a region the keyboard can scroll. */
 function TextPart({ text }: { text: string }) {
-  if (text === '') return <p className="text-sm text-fg-muted">{t('admin.monitor.message.noText')}</p>
+  if (text === '') return <p className="text-sm text-stone">{t('admin.monitor.message.noText')}</p>
   return (
-    <div role="region" aria-label={t('admin.monitor.message.textRegion')} tabIndex={0} className="max-h-64 overflow-auto rounded-md border border-border bg-sunken p-2">
-      <pre className="font-mono text-sm break-words whitespace-pre-wrap">{text}</pre>
+    <div role="region" aria-label={t('admin.monitor.message.textRegion')} tabIndex={0} className="max-h-64 overflow-auto rounded-field bg-surface-sunk p-4 hairline-ring">
+      <pre className="font-mono text-sm break-words whitespace-pre-wrap text-ink">{text}</pre>
     </div>
   )
 }
@@ -69,15 +69,15 @@ function MessageBody({ subject, html, text }: { subject: string; html: string; t
   return (
     <div className="flex flex-col gap-3">
       <div>
-        <h3 className="text-sm font-medium text-fg-muted">{t('admin.monitor.message.subject')}</h3>
-        <p className="break-words">{subject === '' ? t('admin.monitor.message.noSubject') : subject}</p>
+        <h3 className="text-sm font-medium text-stone">{t('admin.monitor.message.subject')}</h3>
+        <p className="break-words text-ink">{subject === '' ? t('admin.monitor.message.noSubject') : subject}</p>
       </div>
       <div className="flex flex-col gap-1">
-        <h3 className="text-sm font-medium text-fg-muted">{t('admin.monitor.message.html')}</h3>
-        {html === '' ? <p className="text-sm text-fg-muted">{t('admin.monitor.message.noHtml')}</p> : <SandboxedFrame html={html} title={t('admin.monitor.message.frame')} />}
+        <h3 className="text-sm font-medium text-stone">{t('admin.monitor.message.html')}</h3>
+        {html === '' ? <p className="text-sm text-stone">{t('admin.monitor.message.noHtml')}</p> : <SandboxedFrame html={html} title={t('admin.monitor.message.frame')} />}
       </div>
       <div className="flex flex-col gap-1">
-        <h3 className="text-sm font-medium text-fg-muted">{t('admin.monitor.message.text')}</h3>
+        <h3 className="text-sm font-medium text-stone">{t('admin.monitor.message.text')}</h3>
         <TextPart text={text} />
       </div>
     </div>
@@ -182,13 +182,13 @@ export function RecipientsSection({ job }: { job: AdminJob }) {
             rows={rows}
             rowKey={(i) => String(i.ordinal)}
             loading={items.status === 'loading' && items.data === undefined}
-            empty={<p className="text-fg-muted">{t('admin.monitor.items.empty')}</p>}
+            empty={<p className="text-stone">{t('admin.monitor.items.empty')}</p>}
             maxHeightClass="max-h-[60vh]"
           />
           {(stack.length > 1 || hasNextPage(items.data)) && (
             <Pagination page={stack.length} hasPrevious={stack.length > 1} hasNext={hasNextPage(items.data)} busy={items.status === 'loading'} onPrevious={previous} onNext={next} />
           )}
-          <p className="text-xs text-fg-muted">{t('admin.monitor.items.eachPage')}</p>
+          <p className="text-xs text-stone">{t('admin.monitor.items.eachPage')}</p>
         </>
       )}
       {viewing !== null && <MessageDialog ordinal={viewing} view={message} onClose={closeMessage} />}
@@ -248,24 +248,24 @@ function TemplateBody({ content }: { content: AdminJobContent }) {
         <p>{t('admin.monitor.template.none')}</p>
       ) : (
         <>
-          {expires !== '' && <p className="text-sm text-fg-muted">{t('admin.monitor.template.keptUntil', { date: expires })}</p>}
+          {expires !== '' && <p className="text-sm text-stone">{t('admin.monitor.template.keptUntil', { date: expires })}</p>}
           <MessageBody subject={template.subject} html={template.html} text={template.text} />
         </>
       )}
       <div>
-        <h3 className="text-sm font-medium text-fg-muted">{t('admin.monitor.template.fields')}</h3>
+        <h3 className="text-sm font-medium text-stone">{t('admin.monitor.template.fields')}</h3>
         {fields.length === 0 ? (
-          <p className="text-sm text-fg-muted">{t('admin.monitor.template.noFields')}</p>
+          <p className="text-sm text-stone">{t('admin.monitor.template.noFields')}</p>
         ) : (
-          <ul className="flex flex-wrap gap-1.5 pt-1">
+          <ul className="flex flex-wrap gap-2 pt-2">
             {fields.map((name) => (
-              <li key={name} className="rounded-md border border-border bg-sunken px-2 py-0.5 font-mono text-sm break-all">
-                {name}
+              <li key={name}>
+                <Chip mono>{name}</Chip>
               </li>
             ))}
           </ul>
         )}
-        <p className="pt-1 text-xs text-fg-muted">{t('admin.monitor.template.fieldsKept')}</p>
+        <p className="pt-2 text-xs text-stone">{t('admin.monitor.template.fieldsKept')}</p>
       </div>
     </div>
   )

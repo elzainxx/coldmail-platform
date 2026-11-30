@@ -1,14 +1,15 @@
 // Section 1: the health of the three modules and of the platform's own loops. The platform asks the three modules at once; a module's alert webhook can fire when its summary is read,
 // so this section asks again every 15 seconds while the tab is visible and never faster (a tab that comes back is asked at once only when the last answer is older than that).
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { adminModulesApi } from '../../../api/adminModules.ts'
 import type { AdminSummary, LoopsView, ModuleHealthRow } from '../../../api/adminTypesModules.ts'
 import { usePolling } from '../../../api/poll.ts'
 import { t } from '../../../copy/index.ts'
-import { Button, EmptyState, Spinner, StatusBadge } from '../../../ui/index.ts'
+import { Button, EmptyState, Section, Spinner, StatusBadge } from '../../../ui/index.ts'
 import { ErrorNotice } from '../../jobs/ErrorNotice.tsx'
-import { AlertsPanel } from './AlertsPanel.tsx'
 import { useRemote } from '../../jobs/useRemote.ts'
+import { AlertsPanel } from './AlertsPanel.tsx'
+import { Fact, Panel } from './panels.tsx'
 import { checkName, formatCount, formatWhen, healthErrorText, humanize, moduleName, rungText, severityText, severityToken } from './words.ts'
 
 /** How often the section asks again while it is visible. The platform keeps a module's summary for 10 seconds; 15 is the floor the API document names. */
@@ -38,56 +39,33 @@ export function HealthSection() {
   }
 
   return (
-    <section aria-labelledby="modules-health-h" className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id="modules-health-h" className="text-xl font-semibold text-fg">
-            {t('admin.modules.health.title')}
-          </h2>
-          <p className="mt-1 max-w-prose text-base text-fg-muted">{t('admin.modules.health.intro')}</p>
-        </div>
-        <div className="flex items-center gap-3">
-          {updated !== '' && <span className="text-sm text-fg-muted">{t('admin.modules.health.updated', { time: updated })}</span>}
+    <Section
+      title={t('admin.modules.health.title')}
+      description={t('admin.modules.health.intro')}
+      actions={
+        <>
+          {updated !== '' && <span className="text-sm text-stone tabular-nums">{t('admin.modules.health.updated', { time: updated })}</span>}
           <Button onClick={refreshNow} busy={health.loading}>
             {t('admin.modules.refresh')}
           </Button>
-        </div>
-      </div>
-
+        </>
+      }
+    >
       {health.error !== null && <ErrorNotice error={health.error} onRetry={health.retry} />}
       {health.data === undefined && health.error === null && <Spinner label={t('common.loading')} />}
       {health.data !== undefined && (
-        <>
-          <div className="grid gap-4 lg:grid-cols-3">
+        <div className="flex flex-col gap-section">
+          {/* three cards side by side where the page is wide enough for them (the summary of a card then stacks); one under another below that */}
+          <div className="grid gap-6 xl:grid-cols-3">
             {health.data.modules.map((row) => (
               <ModuleCard key={row.module} row={row} />
             ))}
           </div>
           <LoopsCard loops={health.data.loops} />
           <AlertsPanel watch={health.data.break_glass} />
-        </>
+        </div>
       )}
-    </section>
-  )
-}
-
-function Panel({ id, title, children, className }: { id: string; title: string; children: ReactNode; className?: string }) {
-  return (
-    <section aria-labelledby={id} className={`rounded-lg border border-border bg-raised p-4 ${className ?? ''}`}>
-      <h3 id={id} className="text-lg font-semibold text-fg">
-        {title}
-      </h3>
-      <div className="mt-3 flex flex-col gap-3">{children}</div>
-    </section>
-  )
-}
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-0.5">
-      <dt className="text-xs font-medium text-fg-muted">{label}</dt>
-      <dd className="text-base text-fg">{children}</dd>
-    </div>
+    </Section>
   )
 }
 
@@ -97,41 +75,41 @@ function ModuleCard({ row }: { row: ModuleHealthRow }) {
   const checks = Object.entries(row.readyz.checks).sort(([a], [b]) => a.localeCompare(b))
   return (
     <Panel id={headingId} title={name} className="min-w-0">
-      <div data-testid={`admin-module-health-${row.module}`} className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm text-fg-muted">{t('admin.modules.health.configured.label')}</span>
+      <div data-testid={`admin-module-health-${row.module}`} className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+          <span className="text-sm text-stone">{t('admin.modules.health.configured.label')}</span>
           <StatusBadge status={row.configured ? 'valid' : 'unknown'} label={t(row.configured ? 'common.yes' : 'common.no')} />
-          <span className="text-sm text-fg-muted">{t('admin.modules.health.operatorKey.label')}</span>
+          <span className="text-sm text-stone">{t('admin.modules.health.operatorKey.label')}</span>
           <StatusBadge
             status={row.admin_configured ? 'valid' : 'risky'}
             label={t(row.admin_configured ? 'admin.modules.health.operatorKey.set' : 'admin.modules.health.operatorKey.notSet')}
           />
         </div>
         {!row.configured ? (
-          <p className="text-base text-fg-muted">{t('admin.modules.health.notConfigured')}</p>
+          <p className="text-base text-stone">{t('admin.modules.health.notConfigured')}</p>
         ) : (
           <>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm text-fg-muted">{t('admin.modules.health.live.label')}</span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+              <span className="text-sm text-stone">{t('admin.modules.health.live.label')}</span>
               <StatusBadge status={row.healthz.ok ? 'valid' : 'invalid'} label={t(row.healthz.ok ? 'admin.modules.health.live.ok' : 'admin.modules.health.live.down')} />
-              <span className="text-sm text-fg-muted">{t('admin.modules.health.ready.label')}</span>
+              <span className="text-sm text-stone">{t('admin.modules.health.ready.label')}</span>
               <StatusBadge status={row.readyz.ready ? 'valid' : row.healthz.ok ? 'risky' : 'invalid'} label={t(row.readyz.ready ? 'admin.modules.health.ready.ok' : 'admin.modules.health.ready.no')} />
             </div>
             {row.error !== null && (
-              <p role="status" className="rounded-md bg-status-invalid-bg px-3 py-2 text-sm text-status-invalid">
+              <p role="status" className="rounded-field bg-status-invalid-bg px-4 py-3 text-sm text-status-invalid">
                 {healthErrorText(row.error)}
               </p>
             )}
             <div>
-              <h4 id={`${headingId}-checks`} className="text-sm font-medium text-fg">
+              <h4 id={`${headingId}-checks`} className="text-sm font-medium text-ink">
                 {t('admin.modules.health.checks.label', { name })}
               </h4>
               {checks.length === 0 ? (
-                <p className="text-sm text-fg-muted">{t('admin.modules.health.checks.none')}</p>
+                <p className="mt-1 text-sm text-stone">{t('admin.modules.health.checks.none')}</p>
               ) : (
-                <ul aria-labelledby={`${headingId}-checks`} className="mt-1 flex flex-col gap-1">
+                <ul aria-labelledby={`${headingId}-checks`} className="mt-2 flex flex-col divide-y divide-hairline-soft">
                   {checks.map(([check, ok]) => (
-                    <li key={check} className="flex items-center justify-between gap-2 text-sm">
+                    <li key={check} className="flex items-center justify-between gap-2 py-2 text-sm text-ink-2">
                       <span>{checkName(check)}</span>
                       <StatusBadge status={ok ? 'valid' : 'invalid'} label={t(ok ? 'admin.modules.health.check.ok' : 'admin.modules.health.check.failing')} />
                     </li>
@@ -149,7 +127,7 @@ function ModuleCard({ row }: { row: ModuleHealthRow }) {
 
 function NoSummary({ row }: { row: ModuleHealthRow }) {
   const key = row.module === 'm1' ? 'admin.modules.health.noSummary.m1' : !row.admin_configured ? 'admin.modules.health.noSummary.key' : 'admin.modules.health.noSummary.failed'
-  return <p className="text-sm text-fg-muted">{t(key)}</p>
+  return <p className="text-sm text-stone">{t(key)}</p>
 }
 
 const QUEUE_KEYS = ['queued', 'assigned', 'sending', 'sent', 'failed', 'bounced', 'cancelled', 'waiting_for_capacity'] as const
@@ -161,31 +139,31 @@ function Summary({ summary }: { summary: AdminSummary }) {
   const errors = Object.entries(summary.errors_last_window ?? {}).sort(([a], [b]) => a.localeCompare(b))
   const oldest = summary.boxes.oldest_active_heartbeat_age_sec
   return (
-    <div className="flex flex-col gap-3 border-t border-border pt-3">
-      <p className="text-sm font-medium text-fg">
+    <div className="flex flex-col gap-4 border-t border-hairline-soft pt-4">
+      <p className="text-sm font-medium text-ink">
         {t('admin.modules.health.summary.title')}
-        <span className="ml-2 font-normal text-fg-muted">{t('admin.modules.health.summary.at', { time: formatWhen(summary.generated_at, true) })}</span>
+        <span className="ml-2 font-normal text-stone">{t('admin.modules.health.summary.at', { time: formatWhen(summary.generated_at, true) })}</span>
       </p>
-      <dl className="grid grid-cols-2 gap-3">
+      <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-1">
         <Fact label={t('admin.modules.health.dispatch.label')}>
           <StatusBadge status={summary.dispatch.paused ? 'risky' : 'valid'} label={t(summary.dispatch.paused ? 'admin.modules.health.dispatch.paused' : 'admin.modules.health.dispatch.running')} />
-          {rung !== null && <span className="mt-1 block text-sm text-fg-muted">{t('admin.modules.health.dispatch.rung', { rung })}</span>}
-          <span className="mt-1 block text-sm text-fg-muted">
+          {rung !== null && <span className="mt-1 block text-sm text-stone">{t('admin.modules.health.dispatch.rung', { rung })}</span>}
+          <span className="mt-1 block text-sm text-stone">
             {t('admin.modules.health.dispatch.rate', { sends: formatCount(summary.dispatch.sends_last_window), rate: String(Math.round(summary.dispatch.send_rate_per_min * 10) / 10) })}
           </span>
         </Fact>
         <Fact label={t('admin.modules.health.boxes.label')}>
-          <span className="block text-sm">
+          <span className="block text-sm text-ink-2">
             {t('admin.modules.health.boxes.active')}: {formatCount(summary.boxes.active)}
           </span>
-          <span className="block text-sm">
+          <span className="block text-sm text-ink-2">
             {t('admin.modules.health.boxes.stale')}: {formatCount(summary.boxes.stale)}
           </span>
-          <span className="block text-sm">
+          <span className="block text-sm text-ink-2">
             {t('admin.modules.health.boxes.disabled')}: {formatCount(summary.boxes.disabled)}
           </span>
           {oldest !== undefined && oldest !== null && (
-            <span className="block text-sm text-fg-muted">
+            <span className="block text-sm text-stone">
               {t('admin.modules.health.boxes.oldest')}: {t('admin.modules.health.boxes.oldestValue', { seconds: formatCount(oldest) })}
             </span>
           )}
@@ -206,16 +184,16 @@ function Summary({ summary }: { summary: AdminSummary }) {
         </Fact>
       </dl>
       <div>
-        <h4 className="text-sm font-medium text-fg">{t('admin.modules.health.conditions.label')}</h4>
+        <h4 className="text-sm font-medium text-ink">{t('admin.modules.health.conditions.label')}</h4>
         {conditions.length === 0 ? (
-          <p className="text-sm text-fg-muted">{t('admin.modules.health.conditions.none')}</p>
+          <p className="mt-1 text-sm text-stone">{t('admin.modules.health.conditions.none')}</p>
         ) : (
-          <ul className="mt-1 flex flex-col gap-1">
+          <ul className="mt-2 flex flex-col gap-2">
             {conditions.map((c, i) => (
-              <li key={`${c.condition}-${i}`} className="flex flex-wrap items-center gap-2 text-sm">
+              <li key={`${c.condition}-${i}`} className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
                 <StatusBadge status={severityToken(c.severity)} label={severityText(c.severity)} />
                 <span>{humanize(c.condition)}</span>
-                {c.since !== undefined && c.since !== '' && <span className="text-fg-muted">{t('admin.modules.health.conditions.since', { time: formatWhen(c.since) })}</span>}
+                {c.since !== undefined && c.since !== '' && <span className="text-stone">{t('admin.modules.health.conditions.since', { time: formatWhen(c.since) })}</span>}
               </li>
             ))}
           </ul>
@@ -223,8 +201,8 @@ function Summary({ summary }: { summary: AdminSummary }) {
       </div>
       {errors.length > 0 && (
         <div>
-          <h4 className="text-sm font-medium text-fg">{t('admin.modules.health.errors.label')}</h4>
-          <ul className="mt-1 flex flex-col gap-0.5 text-sm">
+          <h4 className="text-sm font-medium text-ink">{t('admin.modules.health.errors.label')}</h4>
+          <ul className="mt-2 flex flex-col gap-1 text-sm text-ink-2">
             {errors.map(([cls, n]) => (
               <li key={cls}>
                 {humanize(cls)}: {formatCount(n)}
@@ -273,25 +251,25 @@ function LoopsCard({ loops }: { loops: LoopsView | null }) {
   ] as const
   return (
     <Panel id="platform-loops" title={t('admin.modules.loops.title')}>
-      <div data-testid="admin-platform-loops" className="grid gap-4 md:grid-cols-3">
+      <div data-testid="admin-platform-loops" className="grid gap-6 md:grid-cols-3">
         <dl className="contents">
           <Fact label={t('admin.modules.loops.leader.label')}>
             <StatusBadge
               status={!leader.decided ? 'unknown' : leader.held ? 'valid' : 'sent'}
               label={t(!leader.decided ? 'admin.modules.loops.leader.badge.undecided' : leader.held ? 'admin.modules.loops.leader.badge.held' : 'admin.modules.loops.leader.badge.standby')}
             />
-            <span className="mt-1 block text-sm text-fg-muted">{leaderLine}</span>
+            <span className="mt-1 block text-sm text-stone">{leaderLine}</span>
           </Fact>
           <Fact label={t('admin.modules.loops.engine.label')}>
             <StatusBadge
               status={!engine.enabled ? 'unknown' : engine.running ? 'valid' : 'risky'}
               label={t(!engine.enabled ? 'admin.modules.loops.engine.disabled' : engine.running ? 'admin.modules.loops.engine.running' : 'admin.modules.loops.engine.stopped')}
             />
-            <span className="mt-1 block text-sm text-fg-muted">
+            <span className="mt-1 block text-sm text-stone">
               {engine.last_tick_at !== undefined && engine.last_tick_at !== '' ? t('admin.modules.loops.engine.lastTick', { time: formatWhen(engine.last_tick_at, true) }) : t('admin.modules.loops.engine.noTick')}
             </span>
             {engine.enabled && (
-              <span className="mt-1 block text-sm text-fg-muted">
+              <span className="mt-1 block text-sm text-stone">
                 {counters.map(([k, n]) => `${t(`admin.modules.loops.engine.${k}`)} ${formatCount(n)}`).join(', ')}
               </span>
             )}
@@ -301,8 +279,8 @@ function LoopsCard({ loops }: { loops: LoopsView | null }) {
               status={sync.config_fault ? 'invalid' : sync.unconverged === null ? 'unknown' : sync.unconverged === 0 ? 'valid' : 'risky'}
               label={t(sync.config_fault ? 'admin.modules.loops.sync.badge.fault' : sync.unconverged === null ? 'admin.modules.loops.sync.badge.unknown' : sync.unconverged === 0 ? 'admin.modules.loops.sync.badge.converged' : 'admin.modules.loops.sync.badge.behind')}
             />
-            <span className="mt-1 block text-sm text-fg-muted">{syncLine}</span>
-            <span className="mt-1 block text-sm text-fg-muted">
+            <span className="mt-1 block text-sm text-stone">{syncLine}</span>
+            <span className="mt-1 block text-sm text-stone">
               {sync.last_run_at !== undefined && sync.last_run_at !== '' ? t('admin.modules.loops.sync.lastRun', { time: formatWhen(sync.last_run_at, true) }) : t('admin.modules.loops.sync.noRun')}
             </span>
             {sync.last_error !== undefined && sync.last_error !== '' && (

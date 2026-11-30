@@ -40,7 +40,7 @@ export function ReasonField({ value, onChange, error }: ReasonFieldProps) {
       required
       hint={
         <>
-          {t('admin.users.reason.hint')} <span data-testid="reason-count">{t('admin.users.reason.count', { n })}</span>
+          {t('admin.users.reason.hint')} <span data-testid="reason-count" className="tabular-nums">{t('admin.users.reason.count', { n })}</span>
         </>
       }
       error={error}
@@ -133,7 +133,7 @@ export interface ActionResultProps {
 export function ActionResult({ runner, hideFailure = false }: ActionResultProps): ReactNode {
   return (
     <>
-      <div role="status" aria-live="polite" className={runner.done === null ? undefined : 'rounded-md bg-status-valid-bg px-3 py-2 text-sm text-status-valid'}>
+      <div role="status" aria-live="polite" className={runner.done === null ? 'sr-only' : 'rounded-panel bg-status-valid-bg px-4 py-3 text-sm text-status-valid'}>
         {runner.done}
       </div>
       {runner.failure !== null && !hideFailure && <FailureNote failure={runner.failure} />}

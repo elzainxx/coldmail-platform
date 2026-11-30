@@ -13,7 +13,7 @@ import { saveBlob } from '../../../api/download.ts'
 import { isAbortError, type ApiError } from '../../../api/errors.ts'
 import { t, maybeT } from '../../../copy/index.ts'
 import { useSearchParams } from '../../../router.tsx'
-import { Button, EmptyState, FormField, PageHeader, Pagination, Select, Table, TextInput, useCursorPager, type Column } from '../../../ui/index.ts'
+import { Button, Card, EmptyState, FormField, PageHeader, Pagination, Select, Table, TextInput, useCursorPager, type Column } from '../../../ui/index.ts'
 import { ErrorNotice } from '../../jobs/ErrorNotice.tsx'
 import { asApiError, useRemote } from '../../jobs/useRemote.ts'
 import { DetailsList } from './details.tsx'
@@ -45,8 +45,8 @@ const columns: readonly Column<AuditEntry>[] = [
       return (
         <span className="flex flex-col gap-0.5">
           {label !== null && <span>{label}</span>}
-          <span className="font-mono text-xs text-fg-muted">{e.action}</span>
-          {e.entry_type !== 'action' && <span className="text-xs text-fg-muted">{entryTypeLabel(e.entry_type)}</span>}
+          <span className="font-mono text-xs text-stone">{e.action}</span>
+          {e.entry_type !== 'action' && <span className="text-xs text-stone">{entryTypeLabel(e.entry_type)}</span>}
         </span>
       )
     },
@@ -56,12 +56,12 @@ const columns: readonly Column<AuditEntry>[] = [
     header: t('admin.audit.col.target'),
     cell: (e) => (
       <span className="flex flex-col gap-0.5">
-        <span className="font-mono text-xs text-fg-muted">{e.target_type}</span>
+        <span className="font-mono text-xs text-stone">{e.target_type}</span>
         <span className="font-mono text-xs break-all">{e.target_id}</span>
       </span>
     ),
   },
-  { key: 'user', header: t('admin.audit.col.user'), cell: (e) => (e.target_user === null ? <span className="text-fg-muted">{t('admin.audit.noUser')}</span> : <span className="break-all">{e.target_user.email}</span>) },
+  { key: 'user', header: t('admin.audit.col.user'), cell: (e) => (e.target_user === null ? <span className="text-stone">{t('admin.audit.noUser')}</span> : <span className="break-all">{e.target_user.email}</span>) },
   { key: 'reason', header: t('admin.audit.col.reason'), cell: (e) => <span className="break-words">{e.reason}</span> },
   { key: 'details', header: t('admin.audit.col.details'), cell: (e) => <DetailsList details={e.details} /> },
 ]
@@ -182,9 +182,9 @@ function FilterForm({ applied, admins, filtered }: { applied: AuditFilters; admi
   const listId = 'audit-admins-seen'
 
   return (
-    <form onSubmit={(e) => void apply(e)} role="search" aria-label={t('admin.audit.filters')} className="flex flex-col gap-3" noValidate>
-      <div className="flex flex-wrap items-start gap-3">
-        <FormField label={t('admin.audit.filter.admin')} hint={t('admin.audit.filter.adminHint')} error={errors.admin ?? null} className="w-80">
+    <form onSubmit={(e) => void apply(e)} role="search" aria-label={t('admin.audit.filters')} className="flex flex-col gap-5" noValidate>
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-5">
+        <FormField label={t('admin.audit.filter.admin')} hint={t('admin.audit.filter.adminHint')} error={errors.admin ?? null} className="w-full sm:w-80">
           <TextInput value={draft.admin} onChange={(e) => set({ admin: e.target.value })} list={listId} autoComplete="off" spellCheck={false} />
         </FormField>
         <datalist id={listId}>
@@ -194,10 +194,10 @@ function FilterForm({ applied, admins, filtered }: { applied: AuditFilters; admi
             </option>
           ))}
         </datalist>
-        <FormField label={t('admin.audit.filter.user')} hint={t('admin.audit.filter.userHint')} error={errors.user ?? null} className="w-80">
+        <FormField label={t('admin.audit.filter.user')} hint={t('admin.audit.filter.userHint')} error={errors.user ?? null} className="w-full sm:w-80">
           <TextInput value={draft.user} onChange={(e) => set({ user: e.target.value })} autoComplete="off" spellCheck={false} />
         </FormField>
-        <FormField label={t('admin.audit.filter.action')} className="w-64">
+        <FormField label={t('admin.audit.filter.action')} className="w-full sm:w-64">
           <Select value={draft.action} onChange={(e) => set({ action: e.target.value })}>
             <option value="">{t('admin.audit.filter.any')}</option>
             {AUDIT_ACTIONS.map((a) => (
@@ -207,7 +207,7 @@ function FilterForm({ applied, admins, filtered }: { applied: AuditFilters; admi
             ))}
           </Select>
         </FormField>
-        <FormField label={t('admin.audit.filter.entryType')} className="w-48">
+        <FormField label={t('admin.audit.filter.entryType')} className="w-full sm:w-48">
           <Select value={draft.entryType} onChange={(e) => set({ entryType: e.target.value })}>
             <option value="">{t('admin.audit.filter.any')}</option>
             {ENTRY_TYPES.map((type) => (
@@ -217,15 +217,15 @@ function FilterForm({ applied, admins, filtered }: { applied: AuditFilters; admi
             ))}
           </Select>
         </FormField>
-        <FormField label={t('admin.audit.filter.from')} hint={t('admin.audit.filter.fromHint')} error={errors.from ?? null} className="w-56">
+        <FormField label={t('admin.audit.filter.from')} hint={t('admin.audit.filter.fromHint')} error={errors.from ?? null} className="w-full sm:w-56">
           <TextInput type="datetime-local" value={draft.from} onChange={(e) => set({ from: e.target.value })} />
         </FormField>
-        <FormField label={t('admin.audit.filter.to')} hint={t('admin.audit.filter.toHint')} error={errors.to ?? null} className="w-56">
+        <FormField label={t('admin.audit.filter.to')} hint={t('admin.audit.filter.toHint')} error={errors.to ?? null} className="w-full sm:w-56">
           <TextInput type="datetime-local" value={draft.to} onChange={(e) => set({ to: e.target.value })} />
         </FormField>
       </div>
       {lookupError !== null && <ErrorNotice error={lookupError} />}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" variant="primary" busy={looking}>
           {t('admin.audit.filter.apply')}
         </Button>
@@ -261,14 +261,14 @@ function ExportCsv({ filters }: { filters: AuditFilters }) {
   }
 
   return (
-    <div className="flex flex-col items-start gap-1">
+    <div className="flex flex-col items-start gap-1.5 sm:items-end">
       <Button onClick={() => void run()} busy={busy}>
         {t('admin.audit.export.button')}
       </Button>
-      <p className="text-xs text-fg-muted">{t('admin.audit.export.note')}</p>
+      <p className="text-xs text-stone sm:text-right">{t('admin.audit.export.note')}</p>
       {error !== null && <ErrorNotice error={error} />}
       {/* in the page from the start: what is put in it is announced, and it stays */}
-      <p role="status" className="text-sm">
+      <p role="status" className="text-sm text-ink-2">
         {done ? t('admin.audit.export.done') : ''}
       </p>
     </div>
@@ -302,10 +302,16 @@ export function AuditPage() {
   )
 
   return (
-    <div className="flex flex-col gap-4">
+    <div>
       <PageHeader title={t('admin.audit.title')} description={t('admin.audit.intro')} actions={<ExportCsv filters={applied} />} />
-      <FilterForm key={`form|${key}`} applied={applied} admins={admins} filtered={filtered} />
-      <AuditTable key={`table|${key}`} filters={applied} filtered={filtered} onSeen={onSeen} />
+      <div className="flex flex-col gap-6">
+        <Card>
+          <FilterForm key={`form|${key}`} applied={applied} admins={admins} filtered={filtered} />
+        </Card>
+        <div className="flex flex-col gap-4">
+          <AuditTable key={`table|${key}`} filters={applied} filtered={filtered} onSeen={onSeen} />
+        </div>
+      </div>
     </div>
   )
 }

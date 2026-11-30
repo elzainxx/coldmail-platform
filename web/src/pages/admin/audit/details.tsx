@@ -43,16 +43,16 @@ export function detailItems(details: unknown): DetailItem[] {
 
 export function DetailsList({ details }: { details: unknown }) {
   const items = detailItems(details)
-  if (items.length === 0) return <span className="text-fg-muted">{t('admin.audit.details.empty')}</span>
+  if (items.length === 0) return <span className="text-stone">{t('admin.audit.details.empty')}</span>
   // details that are not an object (a bare value or a list) have no names to list: one line
   const [only] = items
-  if (items.length === 1 && only !== undefined && only.key === '') return <span className="text-sm break-all text-fg-muted">{only.text}</span>
+  if (items.length === 1 && only !== undefined && only.key === '') return <span className="text-sm break-all text-stone">{only.text}</span>
   return (
     <dl className="flex flex-col gap-0.5 text-sm">
       {items.map((item, i) => (
         <div key={`${item.key}:${i}`} className="flex flex-wrap gap-x-1.5">
-          <dt className="font-mono text-fg-muted">{item.key}</dt>
-          <dd className={item.nested ? 'text-fg-muted' : 'break-all'}>{item.text}</dd>
+          <dt className="font-mono text-stone">{item.key}</dt>
+          <dd className={item.nested ? 'text-stone' : 'break-all'}>{item.text}</dd>
         </div>
       ))}
     </dl>

@@ -28,13 +28,14 @@ function Controlled({ onChange = () => {} }: { onChange?: (v: string) => void })
 }
 
 describe('Pill', () => {
-  it('is a radio group with a name, one radio per option, and the chosen one checked', () => {
+  it('is a radio group with a name, one NATIVE radio per option sharing one name, and the chosen one checked', () => {
     render(<Controlled />)
     const group = screen.getByRole('radiogroup', { name: 'Show results' })
-    const radios = within(group).getAllByRole('radio')
-    expect(radios.map((r) => r.textContent)).toEqual(['All120', 'Valid100', 'Risky20'])
-    expect(radios.map((r) => r.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false'])
-    expect(radios.map((r) => r.getAttribute('tabindex'))).toEqual(['0', '-1', '-1']) // one tab stop: the chosen option
+    const radios = within(group).getAllByRole('radio') as HTMLInputElement[]
+    expect(radios.map((r) => r.closest('label')?.textContent)).toEqual(['All120', 'Valid100', 'Risky20'])
+    expect(radios.every((r) => r.tagName === 'INPUT' && r.type === 'radio')).toBe(true) // the audits that count radios by element and by role must agree
+    expect(new Set(radios.map((r) => r.name)).size).toBe(1) // one name: the browser makes one tab stop and the arrow keys move the choice
+    expect(radios.map((r) => r.checked)).toEqual([true, false, false])
   })
 
   it('a click chooses, and only that option is checked afterwards', () => {
@@ -42,28 +43,16 @@ describe('Pill', () => {
     render(<Controlled onChange={onChange} />)
     fireEvent.click(screen.getByRole('radio', { name: /Risky/ }))
     expect(onChange).toHaveBeenCalledWith('risky')
-    expect(screen.getByRole('radio', { name: /Risky/ })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByRole('radio', { name: /^All/ })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('radio', { name: /Risky/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /^All/ })).not.toBeChecked()
   })
 
-  it('the arrow keys, Home and End move the choice and the focus, and wrap around', () => {
+  it('each option is named by its label (the word, then its count), so a screen reader hears what the pill says', () => {
     render(<Controlled />)
-    const first = screen.getByRole('radio', { name: /^All/ })
-    first.focus()
-    fireEvent.keyDown(first, { key: 'ArrowRight' })
-    expect(screen.getByRole('radio', { name: /^Valid/ })).toHaveFocus()
-    expect(screen.getByRole('radio', { name: /^Valid/ })).toHaveAttribute('aria-checked', 'true')
-    fireEvent.keyDown(screen.getByRole('radio', { name: /^Valid/ }), { key: 'End' })
-    expect(screen.getByRole('radio', { name: /Risky/ })).toHaveFocus()
-    fireEvent.keyDown(screen.getByRole('radio', { name: /Risky/ }), { key: 'ArrowRight' })
-    expect(screen.getByRole('radio', { name: /^All/ })).toHaveFocus() // wrapped
-    fireEvent.keyDown(screen.getByRole('radio', { name: /^All/ }), { key: 'ArrowLeft' })
-    expect(screen.getByRole('radio', { name: /Risky/ })).toHaveFocus()
-    fireEvent.keyDown(screen.getByRole('radio', { name: /Risky/ }), { key: 'Home' })
-    expect(screen.getByRole('radio', { name: /^All/ })).toHaveFocus()
+    expect(screen.getByRole('radio', { name: /^Valid/ })).toBeInTheDocument()
   })
 
-  it('paired control: another key does nothing, and a disabled option is skipped and cannot be chosen', () => {
+  it('paired control: a disabled option is disabled (a browser never activates it), another option still chooses', () => {
     const onChange = vi.fn()
     render(
       <Pill
@@ -77,26 +66,24 @@ describe('Pill', () => {
         ]}
       />,
     )
-    const a = screen.getByRole('radio', { name: 'A' })
-    fireEvent.keyDown(a, { key: 'x' })
-    expect(onChange).not.toHaveBeenCalled()
-    fireEvent.keyDown(a, { key: 'ArrowRight' })
-    expect(onChange).toHaveBeenCalledWith('c')
     expect(screen.getByRole('radio', { name: 'B' })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'A' })).not.toBeDisabled()
+    fireEvent.click(screen.getByRole('radio', { name: 'C' }))
+    expect(onChange).toHaveBeenCalledWith('c')
   })
 
-  it('a value that is none of the options still leaves one tab stop: the first option that can be chosen', () => {
+  it('a value that is none of the options leaves every radio unchecked (the browser then gives the first one the tab stop)', () => {
     render(<Pill label="Show" value="none" onChange={() => {}} options={OPTIONS} />)
-    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('tabindex'))).toEqual(['0', '-1', '-1'])
+    expect((screen.getAllByRole('radio') as HTMLInputElement[]).map((r) => r.checked)).toEqual([false, false, false])
   })
 
   it('is a pill group on the sunk fill with 44 px options, and the chosen one a white pill with a hairline', () => {
     render(<Controlled />)
     expect(screen.getByRole('radiogroup').className).toContain('rounded-pill')
-    const [chosen, other] = screen.getAllByRole('radio') as [HTMLElement, HTMLElement]
-    expect(chosen.className).toContain('hairline-ring')
-    expect(chosen.className).toContain('min-h-11')
-    expect(other.className).not.toContain('hairline-ring')
+    const pill = screen.getAllByRole('radio')[0]?.nextElementSibling as HTMLElement
+    expect(pill.className).toContain('peer-checked:hairline-ring')
+    expect(pill.className).toContain('min-h-11')
+    expect(pill.className).toContain('rounded-pill')
   })
 })
 

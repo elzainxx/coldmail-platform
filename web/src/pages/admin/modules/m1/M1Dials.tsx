@@ -77,7 +77,7 @@ export function M1Dials() {
   if (list.error?.code === 'module_unconfigured') {
     return (
       <section aria-labelledby="m1-dials-h" className="flex flex-col gap-4">
-        <h3 id="m1-dials-h" className="text-lg font-semibold text-fg">
+        <h3 id="m1-dials-h" className="text-xl font-semibold text-ink">
           {t('admin.m1.dials.title')}
         </h3>
         <M1Unconfigured />
@@ -153,8 +153,8 @@ export function M1Dials() {
       cell: (d) => (
         <div className="flex max-w-sm flex-col gap-0.5">
           <span className="font-mono text-sm break-all">{d.key}</span>
-          {d.description !== '' && <span className="text-sm font-normal text-fg-muted">{d.description}</span>}
-          {d.constraint !== '' && <span className="text-xs font-normal text-fg-muted">{t('admin.m1.dials.rule', { rule: d.constraint })}</span>}
+          {d.description !== '' && <span className="text-sm font-normal text-stone">{d.description}</span>}
+          {d.constraint !== '' && <span className="text-xs font-normal text-stone">{t('admin.m1.dials.rule', { rule: d.constraint })}</span>}
         </div>
       ),
     },
@@ -164,7 +164,7 @@ export function M1Dials() {
       cell: (d) => (
         <div className="flex flex-col gap-0.5">
           <span className="font-mono text-sm break-all whitespace-pre-wrap">{dialText(d.value)}</span>
-          {!d.hidden && <span className="text-xs text-fg-muted">{t('admin.m1.dials.default', { value: dialText(d.default_value) })}</span>}
+          {!d.hidden && <span className="text-xs text-stone">{t('admin.m1.dials.default', { value: dialText(d.default_value) })}</span>}
         </div>
       ),
     },
@@ -174,7 +174,7 @@ export function M1Dials() {
       header: t('admin.m1.dials.col.change'),
       cell: (d) =>
         d.reloadable ? (
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-2">
             <Button size="sm" aria-label={t('admin.m1.dials.edit.for', { key: d.key })} onClick={() => openEdit(d)}>
               {t('admin.m1.dials.edit')}
             </Button>
@@ -185,9 +185,9 @@ export function M1Dials() {
             )}
           </div>
         ) : (
-          <div className="flex max-w-xs flex-col items-start gap-1">
+          <div className="flex max-w-xs flex-col items-start gap-1.5">
             <StatusBadge status="risky" label={t('admin.m1.dials.restartOnly')} />
-            <span className="text-xs text-fg-muted">{d.restart_reason !== null && d.restart_reason !== '' ? t('admin.m1.dials.restartWhy', { reason: d.restart_reason }) : t('admin.m1.dials.restartNoWhy')}</span>
+            <span className="text-xs text-stone">{d.restart_reason !== null && d.restart_reason !== '' ? t('admin.m1.dials.restartWhy', { reason: d.restart_reason }) : t('admin.m1.dials.restartNoWhy')}</span>
             {d.hidden && <StatusBadge status="unknown" label={t('admin.m1.dials.hidden')} />}
           </div>
         ),
@@ -197,16 +197,16 @@ export function M1Dials() {
   return (
     <section aria-labelledby="m1-dials-h" className="flex flex-col gap-4">
       <div>
-        <h3 id="m1-dials-h" className="text-lg font-semibold text-fg">
+        <h3 id="m1-dials-h" className="text-xl font-semibold text-ink">
           {t('admin.m1.dials.title')}
         </h3>
-        <p className="mt-1 max-w-prose text-base text-fg-muted">{t('admin.m1.dials.intro')}</p>
+        <p className="mt-1 max-w-prose text-base text-stone">{t('admin.m1.dials.intro')}</p>
       </div>
-      <div className="grid items-end gap-3 sm:grid-cols-2">
+      <div className="grid items-end gap-4 rounded-card bg-surface p-card hairline-ring sm:grid-cols-2">
         <FormField label={t('admin.m1.dials.search.label')} hint={t('admin.m1.dials.search.hint')}>
           <TextInput type="search" name="q" autoComplete="off" spellCheck={false} value={search} onChange={(e) => setSearch(e.target.value)} />
         </FormField>
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col">
           <Checkbox label={t('admin.m1.dials.onlyOverridden')} checked={onlyOverridden} onChange={(e) => setOnlyOverridden(e.target.checked)} />
           <Checkbox label={t('admin.m1.dials.onlyChangeable')} checked={onlyChangeable} onChange={(e) => setOnlyChangeable(e.target.checked)} />
         </div>
@@ -216,7 +216,7 @@ export function M1Dials() {
       {list.data === undefined && list.error === null && <Spinner label={t('common.loading')} />}
       {list.data !== undefined && (
         <>
-          <p className="text-sm text-fg-muted">{t('admin.m1.dials.count', { shown: shown.length, total: all?.length ?? 0 })}</p>
+          <p className="text-sm text-stone tabular-nums">{t('admin.m1.dials.count', { shown: shown.length, total: all?.length ?? 0 })}</p>
           <Table
             caption={t('admin.m1.dials.caption')}
             columns={columns}
@@ -268,11 +268,11 @@ function SourceCell({ dial: d }: { dial: M1Dial }) {
   }
   const o = d.override
   return (
-    <div className="flex max-w-xs flex-col items-start gap-1">
+    <div className="flex max-w-xs flex-col items-start gap-1.5">
       <StatusBadge status="sent" label={t('admin.m1.dials.source.override')} />
-      <span className="text-xs text-fg-muted">{t('admin.m1.dials.override.by', { name: o.set_by, time: formatWhen(o.set_at) })}</span>
-      <span className="text-xs break-words text-fg-muted">{t('admin.m1.dials.override.reason', { reason: o.reason })}</span>
-      <span className="text-xs break-all text-fg-muted">{t('admin.m1.dials.override.back', { value: dialText(d.env_value) })}</span>
+      <span className="text-xs text-stone">{t('admin.m1.dials.override.by', { name: o.set_by, time: formatWhen(o.set_at) })}</span>
+      <span className="text-xs break-words text-stone">{t('admin.m1.dials.override.reason', { reason: o.reason })}</span>
+      <span className="text-xs break-all text-stone">{t('admin.m1.dials.override.back', { value: dialText(d.env_value) })}</span>
     </div>
   )
 }
@@ -302,7 +302,7 @@ function DialEditor({ dial, draft, onDraft, error }: EditorProps) {
   if (kind === 'boolean') {
     return (
       <fieldset className="flex flex-col gap-1">
-        <legend className="text-sm font-medium text-fg">{label}</legend>
+        <legend className="text-sm font-medium text-ink">{label}</legend>
         <Checkbox label={t('admin.m1.dials.editor.boolean')} checked={draft.checked} onChange={(e) => onDraft({ ...draft, checked: e.target.checked })} />
       </fieldset>
     )

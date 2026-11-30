@@ -4,9 +4,9 @@ import { t } from '../../../../copy/index.ts'
 
 export function M1Unconfigured() {
   return (
-    <div role="status" data-testid="admin-m1-unconfigured" className="max-w-prose rounded-lg border border-border bg-raised p-4">
-      <h3 className="text-lg font-semibold text-fg">{t('admin.m1.unconfigured.title')}</h3>
-      <p className="mt-1 text-base text-fg">{t('admin.m1.unconfigured.body')}</p>
+    <div role="status" data-testid="admin-m1-unconfigured" className="max-w-prose rounded-card bg-surface p-card hairline-ring">
+      <h3 className="text-lg font-semibold text-ink">{t('admin.m1.unconfigured.title')}</h3>
+      <p className="mt-1 text-base text-ink-2">{t('admin.m1.unconfigured.body')}</p>
     </div>
   )
 }

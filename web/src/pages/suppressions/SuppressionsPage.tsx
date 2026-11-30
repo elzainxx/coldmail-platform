@@ -156,7 +156,15 @@ export function SuppressionsPage() {
       key: 'actions',
       header: t('suppressions.col.actions'),
       cell: (r) => (
-        <Button size="sm" aria-label={t('suppressions.remove.buttonFor', { email: r.email })} onClick={() => { setRemoveFailure(null); setRemoving(r) }}>
+        <Button
+          size="sm"
+          variant="quiet"
+          aria-label={t('suppressions.remove.buttonFor', { email: r.email })}
+          onClick={() => {
+            setRemoveFailure(null)
+            setRemoving(r)
+          }}
+        >
           {t('suppressions.remove.button')}
         </Button>
       ),
@@ -164,67 +172,71 @@ export function SuppressionsPage() {
   ]
 
   return (
-    <section className="flex flex-col gap-4">
+    <section>
       <PageHeader title={t('suppressions.title')} description={t('suppressions.intro')} />
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card title={t('suppressions.add.title')}>
-          <form method="post" onSubmit={(e) => void add(e)} noValidate className="flex flex-col gap-3">
-            {addFailure !== null && <FailureNote failure={addFailure} />}
-            <FormField label={t('suppressions.add.label')} hint={t('suppressions.add.hint')} error={addError}>
-              <TextInput
-                name="email"
-                type="email"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </FormField>
-            <div>
-              <Button type="submit" variant="primary" busy={adding}>
-                {t('suppressions.add.submit')}
-              </Button>
-            </div>
-          </form>
-        </Card>
-        <ImportPanel onImported={reload} />
-      </div>
-
-      <FormField label={t('suppressions.search.label')} hint={t('suppressions.search.hint')}>
-        <TextInput type="search" name="q" autoComplete="off" spellCheck={false} maxLength={MAX_SEARCH} value={search} onChange={(e) => setSearch(e.target.value)} />
-      </FormField>
-
-      {removeFailure !== null && <FailureNote failure={removeFailure} />}
-      {loadFailure !== null ? (
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-base text-fg">{t('suppressions.loadError')}</p>
-          <FailureNote failure={loadFailure} />
-          <Button onClick={reload}>{t('common.retry')}</Button>
+      <div className="flex flex-col gap-section">
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card title={t('suppressions.add.title')}>
+            <form method="post" onSubmit={(e) => void add(e)} noValidate className="flex flex-col gap-5">
+              {addFailure !== null && <FailureNote failure={addFailure} />}
+              <FormField label={t('suppressions.add.label')} hint={t('suppressions.add.hint')} error={addError}>
+                <TextInput
+                  name="email"
+                  type="email"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </FormField>
+              <div>
+                <Button type="submit" variant="primary" busy={adding}>
+                  {t('suppressions.add.submit')}
+                </Button>
+              </div>
+            </form>
+          </Card>
+          <ImportPanel onImported={reload} />
         </div>
-      ) : (
-        <>
-          <Table
-            caption={t('suppressions.table.caption')}
-            columns={columns}
-            rows={rows}
-            rowKey={(r) => r.email}
-            rowTestId={(r) => `suppression-row-${r.n}`}
-            loading={loading}
-            empty={
-              query === '' ? (
-                <EmptyState title={t('suppressions.empty.title')} description={t('suppressions.empty.body')} />
-              ) : (
-                <EmptyState title={t('suppressions.empty.search', { query })} />
-              )
-            }
-          />
-          {(pager.hasPrevious || nextCursor !== null) && (
-            <Pagination page={pager.page} hasPrevious={pager.hasPrevious} hasNext={nextCursor !== null} busy={loading} onPrevious={pager.goPrevious} onNext={() => pager.goNext(nextCursor)} />
+
+        <div className="flex flex-col gap-4">
+          <FormField label={t('suppressions.search.label')} hint={t('suppressions.search.hint')} className="max-w-md">
+            <TextInput type="search" name="q" autoComplete="off" spellCheck={false} maxLength={MAX_SEARCH} value={search} onChange={(e) => setSearch(e.target.value)} />
+          </FormField>
+
+          {removeFailure !== null && <FailureNote failure={removeFailure} />}
+          {loadFailure !== null ? (
+            <div className="flex flex-col items-start gap-3">
+              <p className="text-base text-ink">{t('suppressions.loadError')}</p>
+              <FailureNote failure={loadFailure} />
+              <Button onClick={reload}>{t('common.retry')}</Button>
+            </div>
+          ) : (
+            <>
+              <Table
+                caption={t('suppressions.table.caption')}
+                columns={columns}
+                rows={rows}
+                rowKey={(r) => r.email}
+                rowTestId={(r) => `suppression-row-${r.n}`}
+                loading={loading}
+                empty={
+                  query === '' ? (
+                    <EmptyState title={t('suppressions.empty.title')} description={t('suppressions.empty.body')} />
+                  ) : (
+                    <EmptyState title={t('suppressions.empty.search', { query })} />
+                  )
+                }
+              />
+              {(pager.hasPrevious || nextCursor !== null) && (
+                <Pagination page={pager.page} hasPrevious={pager.hasPrevious} hasNext={nextCursor !== null} busy={loading} onPrevious={pager.goPrevious} onNext={() => pager.goNext(nextCursor)} />
+              )}
+            </>
           )}
-        </>
-      )}
+        </div>
+      </div>
 
       <ConfirmDialog
         open={removing !== null}

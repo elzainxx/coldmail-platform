@@ -21,14 +21,15 @@ export function JobProgress({ job }: { job: Job }) {
   usePolling((signal) => count.refresh(signal), PROGRESS_POLL_MS, { enabled: working && isLive(job.status) && !capped })
 
   if (!working || answer === undefined || answer === null) return null
-  if (!answer.complete) return <p className="text-sm text-fg-muted">{t('jobs.progress.large')}</p>
+  if (!answer.complete) return <p className="text-sm text-stone">{t('jobs.progress.large')}</p>
 
   const total = job.preview?.rows ?? 0
-  if (total <= 0) return <p className="text-sm text-fg-muted">{t('jobs.progress.done', { done: formatNumber(answer.count) })}</p>
+  if (total <= 0) return <p className="text-sm text-stone">{t('jobs.progress.done', { done: formatNumber(answer.count) })}</p>
   return (
-    <div className="flex flex-col gap-1">
-      <ProgressBar value={answer.count} max={total} label={t('jobs.progress.label')} showValue />
-      <p className="text-sm text-fg-muted">{t('jobs.progress.value', { done: formatNumber(answer.count), total: formatNumber(total) })}</p>
+    <div className="flex flex-col gap-2">
+      {/* the accent for a verification, graphite for a send */}
+      <ProgressBar value={answer.count} max={total} label={t('jobs.progress.label')} showValue tone={job.module === 'm1' ? 'accent' : 'graphite'} />
+      <p className="text-sm text-stone tabular-nums">{t('jobs.progress.value', { done: formatNumber(answer.count), total: formatNumber(total) })}</p>
     </div>
   )
 }

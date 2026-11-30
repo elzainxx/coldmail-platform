@@ -81,10 +81,10 @@ export function AccountPicker({ chosen, onChoose }: AccountPickerProps) {
   ]
 
   return (
-    <div className="flex flex-col gap-3 rounded-md border border-border p-3">
-      <h3 className="text-base font-semibold text-fg">{t('admin.breakglass.picker.title')}</h3>
-      <form onSubmit={search} noValidate className="flex flex-wrap items-end gap-3">
-        <FormField label={t('admin.breakglass.picker.user')} hint={t('admin.breakglass.picker.userHint')} className="min-w-72 flex-1">
+    <div className="flex flex-col gap-4 rounded-panel bg-surface-sunk p-card">
+      <h3 className="text-base font-semibold text-ink">{t('admin.breakglass.picker.title')}</h3>
+      <form onSubmit={search} noValidate className="flex flex-wrap items-end gap-4">
+        <FormField label={t('admin.breakglass.picker.user')} hint={t('admin.breakglass.picker.userHint')} className="w-full sm:w-auto sm:min-w-72 sm:flex-1">
           <TextInput name="user_id" autoComplete="off" spellCheck={false} value={userId} onChange={(e) => setUserId(e.target.value)} />
         </FormField>
         <Button type="submit" busy={busy}>

@@ -16,7 +16,7 @@ import { fieldColumns, mergeFieldsOf } from './mergeFields.ts'
 import { ListStep, type ListKind } from './ListStep.tsx'
 import { ReviewSection } from './ReviewSection.tsx'
 import { SenderStep, type Sender } from './SenderStep.tsx'
-import { StepFrame, StepNav, Stepper, type StepInfo } from './Steps.tsx'
+import { ComposeBar, StepFrame, StepNav, type StepInfo } from './Steps.tsx'
 import { useCsvSource } from './useCsvSource.ts'
 import { useDraft } from './useDraft.ts'
 import { useAccountsFact, useBalances } from './useSenderFacts.ts'
@@ -28,6 +28,17 @@ function stepLabel(id: StepId): string {
   return t(
     id === 'sender' ? 'newjob.step.sender' : id === 'list' ? 'newjob.step.list' : id === 'message' ? 'newjob.step.message' : 'newjob.step.preview',
   )
+}
+
+/**
+ * The four steps of the page as the three words of the bar above it: who sends and the list are "Recipients", the message is "Message", the preview and the confirm are "Review & send".
+ * The steps themselves are the four they always were (each has its own heading, Back and Continue); only the bar groups them.
+ */
+const BAR_STEPS = ['recipients', 'message', 'review'] as const
+const BAR_OF: Record<StepId, number> = { sender: 0, list: 0, message: 1, preview: 2 }
+
+function barSteps(): StepInfo[] {
+  return BAR_STEPS.map((id) => ({ id, label: t(id === 'recipients' ? 'newjob.compose.recipients' : id === 'message' ? 'newjob.compose.message' : 'newjob.compose.review') }))
 }
 
 export function NewSendPage() {
@@ -125,44 +136,49 @@ export function NewSendPage() {
     navigate('/new/send', { replace: true })
   }
 
+  // The draft is kept on the platform from the moment it was made (the preview step) until it is confirmed or let go: that is when the bar says so.
+  const draftKept = draft.job !== null && draft.job.module !== 'm1' && draft.result === null && (draft.job.status === 'previewed' || draft.job.status === 'draft')
+
   if (continuing) {
     const content = draft.job?.content
     return (
-      <section className="flex flex-col gap-4">
+      <section>
+        <ComposeBar draftSaved={draftKept} />
         <PageHeader title={t('newjob.send.title')} description={t('newjob.send.introContinue')} />
-        {content !== undefined && draft.result === null && (
-          <Card title={t('newjob.send.yourMessage')}>
-            <dl className="m-0 flex flex-col gap-2">
-              <div>
-                <dt className="text-sm font-medium text-fg-muted">{t('newjob.samples.subject')}</dt>
-                <dd className="m-0 text-base text-fg">{content.subject}</dd>
-              </div>
-              {content.reply_to !== '' && (
+        <div className="flex flex-col gap-6">
+          {content !== undefined && draft.result === null && (
+            <Card title={t('newjob.send.yourMessage')}>
+              <dl className="m-0 flex flex-col gap-3">
                 <div>
-                  <dt className="text-sm font-medium text-fg-muted">{t('newjob.authoring.replyTo')}</dt>
-                  <dd className="m-0 text-base text-fg">{content.reply_to}</dd>
+                  <dt className="text-sm font-medium text-stone">{t('newjob.samples.subject')}</dt>
+                  <dd className="m-0 text-base text-ink">{content.subject}</dd>
                 </div>
-              )}
-            </dl>
-          </Card>
-        )}
-        <ReviewSection draft={draft} expect="send" balances={balances} settingsOptedOut={null} onRestart={restartContinued} restartLabel={t('newjob.send.startOver')} />
+                {content.reply_to !== '' && (
+                  <div>
+                    <dt className="text-sm font-medium text-stone">{t('newjob.authoring.replyTo')}</dt>
+                    <dd className="m-0 text-base text-ink">{content.reply_to}</dd>
+                  </div>
+                )}
+              </dl>
+            </Card>
+          )}
+          <ReviewSection draft={draft} expect="send" balances={balances} settingsOptedOut={null} onRestart={restartContinued} restartLabel={t('newjob.send.startOver')} />
+        </div>
       </section>
     )
   }
 
   const index = STEP_IDS.indexOf(step)
-  const steps: StepInfo[] = STEP_IDS.map((id) => ({ id, label: stepLabel(id) }))
-  const frame = (children: ReactNode) => (
-    <StepFrame key={step} index={index + 1} total={STEP_IDS.length} title={stepLabel(step)} focusOnShow={moved}>
+  const frame = (children: ReactNode, surface = true) => (
+    <StepFrame key={step} index={index + 1} total={STEP_IDS.length} title={stepLabel(step)} focusOnShow={moved} surface={surface}>
       {children}
     </StepFrame>
   )
 
   return (
-    <section className="flex flex-col gap-4">
+    <section>
+      <ComposeBar steps={barSteps()} current={BAR_OF[step]} draftSaved={step === 'preview' && draftKept} />
       <PageHeader title={t('newjob.send.title')} description={t('newjob.send.intro')} />
-      <Stepper steps={steps} current={index} />
 
       {step === 'sender' &&
         frame(
@@ -193,6 +209,7 @@ export function NewSendPage() {
           <MessageStep
             message={message}
             onChange={edit}
+            sender={sender}
             columns={columns}
             hasColumns={listKind === 'csv' || columns.length > 0}
             paletteNote={listKind === 'verification' && columns.length > 0 ? t('newjob.palette.verifiedNote') : undefined}
@@ -201,6 +218,7 @@ export function NewSendPage() {
             onBack={() => go('list')}
             onNext={toPreview}
           />,
+          false,
         )}
 
       {step === 'preview' &&
@@ -214,6 +232,7 @@ export function NewSendPage() {
             restartLabel={t('newjob.send.editMessage')}
             fileHint={t('newjob.upload.checkFile')}
           />,
+          false,
         )}
     </section>
   )

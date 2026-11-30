@@ -97,7 +97,8 @@ describe('the table', () => {
     type(searchBox(), 'zed')
     expect(await screen.findByText(t('suppressions.empty.search', { query: 'zed' }))).toBeInTheDocument()
     expect(screen.queryByText(t('suppressions.empty.title'))).not.toBeInTheDocument() // control: the two empty states are not the same one
-    expect(lists(fn).at(-1)?.url.searchParams.get('q')).toBe('zed')
+    // the words appear as soon as the search is applied; the request for it leaves a moment later (under load the test used to look before it had)
+    await waitFor(() => expect(lists(fn).at(-1)?.url.searchParams.get('q')).toBe('zed'))
   })
 
   it('says it could not load the list, in words, and tries again on request', async () => {
