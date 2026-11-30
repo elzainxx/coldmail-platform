@@ -9,24 +9,28 @@ export interface CardProps {
   className?: string
   /** padding of the body (default true) */
   padded?: boolean
+  /** the padding of the body and of the title row: 24 px (md, the default) or 28 px (lg) */
+  size?: 'md' | 'lg'
   children: ReactNode
 }
 
-export function Card({ title, actions, className, padded = true, children }: CardProps) {
+/** A card: the surface colour, a 1 px hairline ring (no shadow), a 16 px radius and 24 px of padding. */
+export function Card({ title, actions, className, padded = true, size = 'md', children }: CardProps) {
   const id = useId()
+  const pad = size === 'lg' ? 'p-card-lg' : 'p-card'
   return (
-    <section aria-labelledby={title === undefined ? undefined : id} className={cx('rounded-lg border border-border bg-raised shadow-sm', className)}>
+    <section aria-labelledby={title === undefined ? undefined : id} className={cx('rounded-card bg-surface hairline-ring', className)}>
       {(title !== undefined || actions !== undefined) && (
-        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+        <div className={cx('flex items-center justify-between gap-3 border-b border-hairline-soft', size === 'lg' ? 'px-card-lg py-5' : 'px-card py-4')}>
           {title !== undefined && (
-            <h2 id={id} className="text-lg font-semibold text-fg">
+            <h2 id={id} className="text-lg font-semibold text-ink">
               {title}
             </h2>
           )}
           {actions !== undefined && <div className="flex items-center gap-2">{actions}</div>}
         </div>
       )}
-      <div className={cx(padded && 'p-4')}>{children}</div>
+      <div className={cx(padded && pad)}>{children}</div>
     </section>
   )
 }

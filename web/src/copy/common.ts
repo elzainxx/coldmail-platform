@@ -1,9 +1,11 @@
 // Copy shared by every screen: the shell, the words of a status, a job state, a result state and a reason, the buttons everybody has.
 // Keys start with 'common.'. Customer wording only (copy.test.ts holds the rules): no internal word, no code word, no snake_case.
+import { BRAND_NAME } from '../brand/name.ts'
 import type { AreaCopy } from './types.ts'
 
 export const common = {
-  'common.brand': 'Coldmail',
+  // the product name is written in the brand file (src/brand/name.ts) and nowhere else: this key only carries it into the catalogue
+  'common.brand': BRAND_NAME,
 
   // ---- the shell ----
   'common.skipToContent': 'Skip to the main content',
@@ -21,6 +23,10 @@ export const common = {
   'common.signedInAs': 'Signed in as {email}',
   'common.theme.toLight': 'Switch to the light theme',
   'common.theme.toDark': 'Switch to the dark theme',
+  'common.theme.label': 'Theme',
+  'common.theme.light': 'Light',
+  'common.theme.dark': 'Dark',
+  'common.theme.system': 'System',
   'common.banner.offline': 'You appear to be offline. Your changes are not lost; we will keep trying.',
   'common.banner.unavailable': 'The service is not answering right now. Nothing you have done is lost; we will try again shortly.',
   'common.boundary.title': 'This page ran into a problem',
@@ -62,7 +68,7 @@ export const common = {
   'common.codeBlock.label': 'Text, read only',
   'common.unitCredits': '{count} credits',
 
-  // ---- the seven status words (each is also a colour: ui/StatusBadge) ----
+  // ---- the status words (each is also a colour: ui/StatusBadge). Seven are the families of the design; Bounced and Failed share the colours of Invalid, Cancelled those of Unknown ----
   'common.status.valid': 'Valid',
   'common.status.risky': 'Risky',
   'common.status.invalid': 'Invalid',
@@ -70,6 +76,8 @@ export const common = {
   'common.status.sent': 'Sent',
   'common.status.bounced': 'Bounced',
   'common.status.failed': 'Failed',
+  'common.status.paused': 'Paused',
+  'common.status.cancelled': 'Cancelled',
 
   // ---- the state of a job ----
   'common.jobStatus.draft': 'Draft',

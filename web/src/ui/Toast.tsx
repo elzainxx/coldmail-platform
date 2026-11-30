@@ -33,10 +33,11 @@ const ToastContext = createContext<ToastApi | null>(null)
 
 const MAX_VISIBLE = 4
 
+// A toast has no shadow: it is a hairline ring (info) or a tint with the dot colour of its family as the edge (success, error).
 const TONE_CLASS: Record<ToastTone, string> = {
-  info: 'border-border bg-raised text-fg',
-  success: 'border-transparent bg-status-valid-bg text-status-valid',
-  error: 'border-transparent bg-status-invalid-bg text-status-invalid',
+  info: 'border-transparent bg-surface text-ink hairline-ring',
+  success: 'border-status-valid-dot bg-status-valid-bg text-status-valid',
+  error: 'border-status-invalid-dot bg-status-invalid-bg text-status-invalid',
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
@@ -81,10 +82,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div
             key={item.id}
             role={item.tone === 'error' ? 'alert' : undefined}
-            className={cx('pointer-events-auto flex items-start justify-between gap-2 rounded-md border px-3 py-2 text-base shadow-md', TONE_CLASS[item.tone])}
+            className={cx('pointer-events-auto flex items-start justify-between gap-2 rounded-panel border py-2 pr-2 pl-4 text-base', TONE_CLASS[item.tone])}
           >
-            <p className="min-w-0 py-1">{item.message}</p>
-            <IconButton label={t('common.toast.dismiss')} onClick={() => dismiss(item.id)} className="size-7">
+            <p className="min-w-0 py-2.5">{item.message}</p>
+            <IconButton label={t('common.toast.dismiss')} onClick={() => dismiss(item.id)}>
               <CloseIcon />
             </IconButton>
           </div>

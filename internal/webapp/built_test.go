@@ -1,9 +1,12 @@
 package webapp
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -222,4 +225,74 @@ func TestBuiltApp_TheRealBuildHoldsNothingThePolicyRefuses(t *testing.T) {
 		t.Fatalf("the built app holds what its Content-Security-Policy refuses:\n  %s", strings.Join(violations, "\n  "))
 	}
 	t.Logf("the built index.html holds %d script(s), all of this origin, no inline script, no handler, no foreign address; %d stylesheet(s) load nothing from another origin. NOT CHECKED: the bodies of the scripts (web/scripts/check-csp.mjs), what a browser does with the policy (the Playwright suite)", scripts, len(sheets))
+}
+
+// fontURL matches a font file the built stylesheet loads: a path of this origin under /assets/ that ends in .woff2.
+var fontURL = regexp.MustCompile(`url\(\s*["']?(/assets/[^"')\s]+\.woff2)["']?\s*\)`)
+
+// THE FONTS OF THE BUILD (the reskin, chunk R1). The app is self-hosted down to its typefaces: the build copies the woff2 files into assets/ with a content hash in the name and the stylesheet names them by path,
+// and the policy says `font-src 'self'`. This test asks the service to serve every font file the real built stylesheet names, and holds it to what a font needs to load and to be cached for a year: a 200, the type
+// font/woff2 (not octet-stream: a browser may refuse a font served as the wrong type under nosniff), the immutable cache header of a hashed asset, the sniffing switched off, the policy that allows only this
+// origin's fonts, and the woff2 signature at the start of the body. With PLATFORM_WEB_DIR unset the real build is NOT read (the `web` workflow sets it) and the test says so.
+func TestBuiltApp_TheFontsOfTheBuildAreServedAsFonts(t *testing.T) {
+	dir := os.Getenv("PLATFORM_WEB_DIR")
+	if dir == "" {
+		t.Log("PLATFORM_WEB_DIR is not set: the real build was NOT read here (the `web` workflow sets it to web/dist after the build and runs this test); the serving of a woff2 file is proved on a fixture by webapp_test.go")
+		return
+	}
+	sheets, err := filepath.Glob(filepath.Join(dir, "assets", "*.css"))
+	if err != nil || len(sheets) == 0 {
+		t.Fatalf("the build has no stylesheet under assets/ (%v)", err)
+	}
+	seen := map[string]bool{}
+	var fonts []string
+	for _, s := range sheets {
+		css, err := os.ReadFile(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range fontURL.FindAllStringSubmatch(string(css), -1) {
+			if !seen[m[1]] {
+				seen[m[1]] = true
+				fonts = append(fonts, m[1])
+			}
+		}
+	}
+	sort.Strings(fonts)
+	// a build with no font is a build whose typefaces are not self-hosted any more: an empty subject must not pass. The design names four files (Instrument Serif regular and italic, Inter, JetBrains Mono).
+	if len(fonts) < 4 {
+		t.Fatalf("the built stylesheet names %d font file(s) under /assets/ %v, want at least 4: the fonts are not in the build", len(fonts), fonts)
+	}
+	app, err := New(Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	for _, f := range fonts {
+		w := httptest.NewRecorder()
+		if !app.Serve(w, httptest.NewRequest(http.MethodGet, f, nil)) {
+			t.Errorf("%s: the service did not serve a font file the stylesheet names", f)
+			continue
+		}
+		h := w.Header()
+		if w.Code != http.StatusOK {
+			t.Errorf("%s: status %d, want 200", f, w.Code)
+		}
+		if got := h.Get("Content-Type"); got != "font/woff2" {
+			t.Errorf("%s: Content-Type %q, want font/woff2", f, got)
+		}
+		if got := h.Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+			t.Errorf("%s: Cache-Control %q, want the immutable header of a hashed asset", f, got)
+		}
+		if got := h.Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options %q, want nosniff", f, got)
+		}
+		if got := h.Get("Content-Security-Policy"); !strings.Contains(got, "font-src 'self'") {
+			t.Errorf("%s: the policy %q does not say font-src 'self'", f, got)
+		}
+		if !strings.HasPrefix(w.Body.String(), "wOF2") {
+			t.Errorf("%s: the body does not start with the woff2 signature (is it the font?)", f)
+		}
+	}
+	t.Logf("%d font file(s) named by the built stylesheet were served as font/woff2, immutable, under font-src 'self'. NOT CHECKED: that a browser accepts them (the Playwright suite), their licences (SIL Open Font License 1.1, in each @fontsource package)", len(fonts))
 }

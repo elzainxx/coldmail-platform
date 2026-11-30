@@ -12,8 +12,8 @@ function NavLink({ item, onNavigate }: { item: Pick<NavItem, 'to' | 'label' | 'e
       aria-current={active ? 'page' : undefined}
       onClick={onNavigate}
       className={cx(
-        'flex h-8 items-center rounded-md px-3 text-base no-underline',
-        active ? 'bg-hover font-medium text-fg' : 'text-fg-muted hover:bg-hover hover:text-fg',
+        'flex min-h-11 items-center rounded-pill px-4 text-base no-underline hover:no-underline',
+        active ? 'bg-surface font-medium text-ink hairline-ring' : 'text-nav-idle hover:bg-hairline-soft hover:text-ink',
       )}
     >
       {t(item.label)}
@@ -28,13 +28,18 @@ export interface NavProps {
   onNavigate?: () => void
 }
 
-/** The main navigation: the seven areas of the app. */
+/**
+ * The main navigation: the areas of the app as text items, the current one a white pill with a hairline. Settings is the last item of the list and sits at the bottom of
+ * the navigation (the account follows it in the rail); the Admin entry, for an administrator, comes just above it.
+ */
 export function Nav({ id, className, onNavigate }: NavProps) {
   const isAdmin = useIsAdmin()
+  const main = NAV_ITEMS.filter((item) => item.area !== 'settings')
+  const settings = NAV_ITEMS.filter((item) => item.area === 'settings')
   return (
     <nav id={id} aria-label={t('common.nav.label')} className={className}>
-      <ul className="flex flex-col gap-0.5">
-        {NAV_ITEMS.map((item) => (
+      <ul className="flex flex-1 flex-col gap-1">
+        {main.map((item) => (
           <li key={item.id}>
             <NavLink item={item} onNavigate={onNavigate} />
           </li>
@@ -44,6 +49,11 @@ export function Nav({ id, className, onNavigate }: NavProps) {
             <NavLink item={ADMIN_NAV_ITEM} onNavigate={onNavigate} />
           </li>
         ) : null}
+        {settings.map((item, i) => (
+          <li key={item.id} className={cx('mt-4', i === 0 && 'md:mt-auto')}>
+            <NavLink item={item} onNavigate={onNavigate} />
+          </li>
+        ))}
       </ul>
     </nav>
   )

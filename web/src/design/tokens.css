@@ -1,204 +1,316 @@
 /*
- * THE design tokens: the one place a colour, a size, a radius or a shadow is decided.
+ * THE design tokens (the "quiet luxury" reskin): the one place a colour, a size, a radius or a space is decided. A page never writes a colour, a shadow or a gradient.
  *
- *   1. Runtime variables (--c-*, including --c-shadow-*) for the light theme, then the dark theme twice:
- *      once under the system preference (unless the user chose light) and once under
- *      [data-theme="dark"] (the user's explicit choice, see src/shell/theme.ts).
- *   2. A Tailwind @theme block that maps those variables to utilities (bg-surface, text-fg,
- *      border-border, text-status-valid, bg-status-valid-bg, ...). It is `inline` so the utility
- *      reads the runtime variable and a theme switch needs no rebuild.
+ *   1. Runtime variables (--c-*) for the light theme, then the dark theme twice: once under the system preference (unless the user chose light) and once under
+ *      the attribute data-theme="dark" (the user's explicit choice, see src/shell/theme.ts). The two dark blocks are identical.
+ *   2. A Tailwind @theme block that maps those variables to utilities. It is `inline`, so a utility reads the runtime variable and a theme switch needs no rebuild.
+ *   3. One utility for the card edge: `hairline-ring` is `box-shadow: 0 0 0 1px var(--c-hairline)`. There are no drop shadows: the shadow tokens are removed.
  *
- * Rules (src/design/tokens.test.ts holds them):
- *   - every colour is a #rrggbb hex, so contrast can be computed from this file;
- *   - the two dark blocks are identical, every light variable has a dark value;
- *   - body text, muted text, link text, button text and every status badge are 4.5:1 or better in
- *     both themes; focus ring and input borders are 3:1 or better.
- * Change a value here and the tests say whether it is still allowed. A page never writes a colour.
+ * Rules (src/design/tokens.test.ts and scripts/check-contrast.sh hold them, from the pair list scripts/check-contrast-pairs.psv):
+ *   - every colour is a #rrggbb hex, so contrast can be computed from this file; every light variable has a dark value;
+ *   - every text token is 4.5:1 or better on every background it is used on, in both themes (3:1 for large text, 24 px and up: the serif titles and figures);
+ *   - the focus ring is 3:1 on every ground. The owner's hairline, divider and control-border colours are decorative edges, kept at the owner's values (see the pair list).
+ * The owner's values are used exactly as given. The few tokens that are not in the owner's table are marked "added" below, and each reuses a value of the table.
+ *
+ * THE VOCABULARY (use these names in a page; each works as bg-*, text-*, border-*, and so on where it makes sense):
+ *   ground            the page background                         bg-ground
+ *   surface           a card, a panel, an input's fill, the active nav pill   bg-surface
+ *   surface-sunk      chips, segmented controls, a table header   bg-surface-sunk
+ *   hairline          the 1 px edge of a card, a divider          border-hairline, hairline-ring (the card edge as a shadow ring)
+ *   hairline-soft     a row divider inside a table or a list; a hover fill   border-hairline-soft, bg-hairline-soft
+ *   control           the border of a field and of a secondary button   border-control
+ *   ink               headings, the strongest text                text-ink
+ *   ink-2             body text (the page default)                text-ink-2
+ *   stone             secondary text, captions, hints             text-stone
+ *   nav-idle          a navigation item that is not current       text-nav-idle
+ *   accent            the champagne seal: fills, marks, progress (never body text)   bg-accent, border-accent, accent-accent
+ *   accent-text       champagne as TEXT on the ground or a surface (4.5:1)   text-accent-text
+ *   accent-light      champagne as text on the graphite panel     text-accent-light                                                   (added)
+ *   on-accent         text on an accent fill                      text-on-accent                                                       (added)
+ *   chip, chip-ink    the merge-field chip: fill and text         bg-chip text-chip-ink
+ *   primary, primary-ink   the primary button: graphite fill, white text (inverted in the dark theme)   bg-primary text-primary-ink
+ *   panel, panel-ink, panel-stone   the graphite brand panel of the sign-in screens and the text on it   bg-panel text-panel-ink                   (added)
+ *   focus             the focus ring colour (the global :focus-visible outline)   outline-focus                                         (added)
+ *   scrim             the dialog backdrop                         bg-scrim/50                                                           (added)
+ *   status-<family>-bg / status-<family> / status-<family>-dot   the tint, the ink (text) and the dot of a status; a status is always a word AND a colour.
+ *                     families: valid, risky, invalid (also: bounced, failed), unknown (also: cancelled), sent, paused (champagne: Paused, Scheduled)
+ *   Older names that still work (mapped to the new values): raised (surface), sunken (surface-sunk), hover (hairline-soft), border (hairline), border-strong (control),
+ *   fg (ink), fg-muted (stone), danger (the invalid ink: error text and the border of an invalid field).
+ *
+ *   Type:    font-serif (Instrument Serif: page titles, the greeting, big figures), font-sans (Inter: everything else), font-mono (JetBrains Mono: a subject line, a template).
+ *            text-xs 12 px (captions), text-sm 13 px (labels), text-base 15 px (body), text-lg 17, text-xl 20, text-2xl 24,
+ *            text-title 40 px / md:text-title-lg 48 px (a page title), text-figure 48 px / text-figure-sm 44 px (big figures), text-wordmark 26 px.
+ *   Space:   gap-section / mt-section / py-section = 48 px between page sections; p-card 24 px and p-card-lg 28 px inside a card; px-page 56 px, px-page-lg 64 px, px-gutter 24 px
+ *            (the page padding at desktop, wide and phone widths); max-w-content 1120 px (the page column), max-w-column 720 px (a writing column), w-rail 232 px (the navigation).
+ *   Radius:  rounded-field 12 px (a field), rounded-card 16 px (a card), rounded-panel 14 px (a smaller panel), rounded-pill (every button, filter and segmented control).
+ *   Targets: a button, a pill and a nav item are at least 44 px tall (min-h-11); a field is 48 to 52 px (h-12).
  */
 
 :root {
   color-scheme: light;
 
-  --c-surface: #f6f7f9;
-  --c-surface-raised: #ffffff;
-  --c-surface-sunken: #eef0f4;
-  --c-surface-hover: #e8ebf0;
-  --c-border: #dde1e8;
-  --c-border-strong: #7a8496;
-  --c-text: #12151c;
-  --c-text-muted: #4f5868;
-  --c-accent: #3451d1;
-  --c-accent-hover: #2b44b3;
-  --c-accent-text: #ffffff;
-  --c-focus: #2f4bd0;
-  --c-danger: #b3261e;
-  --c-danger-hover: #961e17;
-  --c-danger-text: #ffffff;
-  --c-scrim: #12151c;
+  --c-ground: #f6f6f4;
+  --c-surface: #ffffff;
+  --c-surface-sunk: #f6f6f4;
+  --c-hairline: #e4e3df;
+  --c-hairline-soft: #efeeea;
+  --c-control-border: #d6d4cf;
+  --c-ink: #1c1c1e;
+  --c-ink-2: #2a2a2a;
+  --c-stone: #6b6b6b;
+  --c-nav-idle: #5e5e5e;
+  --c-accent: #a88b5c;
+  --c-accent-text: #7a6235;
+  --c-accent-light: #c9b08a;
+  --c-on-accent: #1c1c1e;
+  --c-chip-bg: #f3eee4;
+  --c-chip-ink: #6a5430;
+  --c-primary-bg: #1c1c1e;
+  --c-primary-ink: #ffffff;
+  --c-panel: #1c1c1e;
+  --c-panel-ink: #ecebe7;
+  --c-panel-stone: #a3a29d;
+  --c-focus: #7a6235;
+  --c-scrim: #1c1c1e;
 
-  --c-status-valid-fg: #0f6b3a;
-  --c-status-valid-bg: #e2f4e9;
-  --c-status-risky-fg: #7d4400;
-  --c-status-risky-bg: #fcefd6;
-  --c-status-invalid-fg: #b3261e;
-  --c-status-invalid-bg: #fde7e5;
-  --c-status-unknown-fg: #4a5363;
-  --c-status-unknown-bg: #eaedf2;
-  --c-status-sent-fg: #1a5bbd;
-  --c-status-sent-bg: #e3edfb;
-  --c-status-bounced-fg: #85309a;
-  --c-status-bounced-bg: #f3e6f7;
-  --c-status-failed-fg: #a0124f;
-  --c-status-failed-bg: #fbe5ee;
-
-  --c-shadow-sm: 0 1px 2px rgb(18 21 28 / 0.06);
-  --c-shadow-md: 0 4px 12px rgb(18 21 28 / 0.1);
-  --c-shadow-lg: 0 12px 32px rgb(18 21 28 / 0.18);
+  --c-status-valid-tint: #eaf2ed;
+  --c-status-valid-ink: #24553e;
+  --c-status-valid-dot: #2f6b4f;
+  --c-status-risky-tint: #f6efe0;
+  --c-status-risky-ink: #6e5320;
+  --c-status-risky-dot: #b08a3a;
+  --c-status-invalid-tint: #f5e7e6;
+  --c-status-invalid-ink: #7a2f2f;
+  --c-status-invalid-dot: #8e3b3b;
+  --c-status-unknown-tint: #efeff1;
+  --c-status-unknown-ink: #4a4d55;
+  --c-status-unknown-dot: #a7a9b0;
+  --c-status-sent-tint: #ededec;
+  --c-status-sent-ink: #1c1c1e;
+  --c-status-sent-dot: #1c1c1e;
+  --c-status-paused-tint: #f3eee4;
+  --c-status-paused-ink: #6a5430;
+  --c-status-paused-dot: #a88b5c;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
 
-    --c-surface: #0d0f13;
-    --c-surface-raised: #161a20;
-    --c-surface-sunken: #11141a;
-    --c-surface-hover: #1d222a;
-    --c-border: #272d37;
-    --c-border-strong: #6f7a8c;
-    --c-text: #e9ebef;
-    --c-text-muted: #a0a9b8;
-    --c-accent: #8ea3ff;
-    --c-accent-hover: #a9b9ff;
-    --c-accent-text: #0a1030;
-    --c-focus: #9db0ff;
-    --c-danger: #ff8f87;
-    --c-danger-hover: #ffaaa4;
-    --c-danger-text: #2b0a08;
+    --c-ground: #121213;
+    --c-surface: #1a1a1c;
+    --c-surface-sunk: #232326;
+    --c-hairline: #2a2a2d;
+    --c-hairline-soft: #222225;
+    --c-control-border: #38383c;
+    --c-ink: #ecebe7;
+    --c-ink-2: #d6d5d0;
+    --c-stone: #a3a29d;
+    --c-nav-idle: #a3a29d;
+    --c-accent: #c9b08a;
+    --c-accent-text: #c9b08a;
+    --c-accent-light: #c9b08a;
+    --c-on-accent: #121213;
+    --c-chip-bg: #2b261d;
+    --c-chip-ink: #d9c29c;
+    --c-primary-bg: #ecebe7;
+    --c-primary-ink: #121213;
+    --c-panel: #1c1c1e;
+    --c-panel-ink: #ecebe7;
+    --c-panel-stone: #a3a29d;
+    --c-focus: #c9b08a;
     --c-scrim: #000000;
 
-    --c-status-valid-fg: #6fdc9a;
-    --c-status-valid-bg: #12301f;
-    --c-status-risky-fg: #f3c26b;
-    --c-status-risky-bg: #3a2a0c;
-    --c-status-invalid-fg: #ff9a92;
-    --c-status-invalid-bg: #3d1715;
-    --c-status-unknown-fg: #b6bdca;
-    --c-status-unknown-bg: #262b34;
-    --c-status-sent-fg: #8fb8ff;
-    --c-status-sent-bg: #14284a;
-    --c-status-bounced-fg: #dcaaed;
-    --c-status-bounced-bg: #35173f;
-    --c-status-failed-fg: #ff9bc2;
-    --c-status-failed-bg: #3f1228;
-
-    --c-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.5);
-    --c-shadow-md: 0 4px 12px rgb(0 0 0 / 0.55);
-    --c-shadow-lg: 0 12px 32px rgb(0 0 0 / 0.65);
+    --c-status-valid-tint: #16261d;
+    --c-status-valid-ink: #8fcba9;
+    --c-status-valid-dot: #5fa882;
+    --c-status-risky-tint: #2a2316;
+    --c-status-risky-ink: #e0c489;
+    --c-status-risky-dot: #c9a257;
+    --c-status-invalid-tint: #2c1918;
+    --c-status-invalid-ink: #e3a3a0;
+    --c-status-invalid-dot: #c46a66;
+    --c-status-unknown-tint: #222327;
+    --c-status-unknown-ink: #b9bbc3;
+    --c-status-unknown-dot: #8a8d96;
+    --c-status-sent-tint: #26262a;
+    --c-status-sent-ink: #ecebe7;
+    --c-status-sent-dot: #ecebe7;
+    --c-status-paused-tint: #2b261d;
+    --c-status-paused-ink: #d9c29c;
+    --c-status-paused-dot: #c9b08a;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --c-surface: #0d0f13;
-  --c-surface-raised: #161a20;
-  --c-surface-sunken: #11141a;
-  --c-surface-hover: #1d222a;
-  --c-border: #272d37;
-  --c-border-strong: #6f7a8c;
-  --c-text: #e9ebef;
-  --c-text-muted: #a0a9b8;
-  --c-accent: #8ea3ff;
-  --c-accent-hover: #a9b9ff;
-  --c-accent-text: #0a1030;
-  --c-focus: #9db0ff;
-  --c-danger: #ff8f87;
-  --c-danger-hover: #ffaaa4;
-  --c-danger-text: #2b0a08;
+  --c-ground: #121213;
+  --c-surface: #1a1a1c;
+  --c-surface-sunk: #232326;
+  --c-hairline: #2a2a2d;
+  --c-hairline-soft: #222225;
+  --c-control-border: #38383c;
+  --c-ink: #ecebe7;
+  --c-ink-2: #d6d5d0;
+  --c-stone: #a3a29d;
+  --c-nav-idle: #a3a29d;
+  --c-accent: #c9b08a;
+  --c-accent-text: #c9b08a;
+  --c-accent-light: #c9b08a;
+  --c-on-accent: #121213;
+  --c-chip-bg: #2b261d;
+  --c-chip-ink: #d9c29c;
+  --c-primary-bg: #ecebe7;
+  --c-primary-ink: #121213;
+  --c-panel: #1c1c1e;
+  --c-panel-ink: #ecebe7;
+  --c-panel-stone: #a3a29d;
+  --c-focus: #c9b08a;
   --c-scrim: #000000;
 
-  --c-status-valid-fg: #6fdc9a;
-  --c-status-valid-bg: #12301f;
-  --c-status-risky-fg: #f3c26b;
-  --c-status-risky-bg: #3a2a0c;
-  --c-status-invalid-fg: #ff9a92;
-  --c-status-invalid-bg: #3d1715;
-  --c-status-unknown-fg: #b6bdca;
-  --c-status-unknown-bg: #262b34;
-  --c-status-sent-fg: #8fb8ff;
-  --c-status-sent-bg: #14284a;
-  --c-status-bounced-fg: #dcaaed;
-  --c-status-bounced-bg: #35173f;
-  --c-status-failed-fg: #ff9bc2;
-  --c-status-failed-bg: #3f1228;
-
-  --c-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.5);
-  --c-shadow-md: 0 4px 12px rgb(0 0 0 / 0.55);
-  --c-shadow-lg: 0 12px 32px rgb(0 0 0 / 0.65);
+  --c-status-valid-tint: #16261d;
+  --c-status-valid-ink: #8fcba9;
+  --c-status-valid-dot: #5fa882;
+  --c-status-risky-tint: #2a2316;
+  --c-status-risky-ink: #e0c489;
+  --c-status-risky-dot: #c9a257;
+  --c-status-invalid-tint: #2c1918;
+  --c-status-invalid-ink: #e3a3a0;
+  --c-status-invalid-dot: #c46a66;
+  --c-status-unknown-tint: #222327;
+  --c-status-unknown-ink: #b9bbc3;
+  --c-status-unknown-dot: #8a8d96;
+  --c-status-sent-tint: #26262a;
+  --c-status-sent-ink: #ecebe7;
+  --c-status-sent-dot: #ecebe7;
+  --c-status-paused-tint: #2b261d;
+  --c-status-paused-ink: #d9c29c;
+  --c-status-paused-dot: #c9b08a;
 }
 
-/* The Tailwind side. The default palette is removed on purpose: a screen can only use these. */
+/* The Tailwind side. The default palette and the default shadows are removed on purpose: a screen can only use these. */
 @theme inline {
   --color-*: initial;
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+
+  --color-ground: var(--c-ground);
   --color-surface: var(--c-surface);
-  --color-raised: var(--c-surface-raised);
-  --color-sunken: var(--c-surface-sunken);
-  --color-hover: var(--c-surface-hover);
-  --color-border: var(--c-border);
-  --color-border-strong: var(--c-border-strong);
-  --color-fg: var(--c-text);
-  --color-fg-muted: var(--c-text-muted);
+  --color-surface-sunk: var(--c-surface-sunk);
+  --color-hairline: var(--c-hairline);
+  --color-hairline-soft: var(--c-hairline-soft);
+  --color-control: var(--c-control-border);
+  --color-ink: var(--c-ink);
+  --color-ink-2: var(--c-ink-2);
+  --color-stone: var(--c-stone);
+  --color-nav-idle: var(--c-nav-idle);
   --color-accent: var(--c-accent);
-  --color-accent-hover: var(--c-accent-hover);
-  --color-on-accent: var(--c-accent-text);
+  --color-accent-text: var(--c-accent-text);
+  --color-accent-light: var(--c-accent-light);
+  --color-on-accent: var(--c-on-accent);
+  --color-chip: var(--c-chip-bg);
+  --color-chip-ink: var(--c-chip-ink);
+  --color-primary: var(--c-primary-bg);
+  --color-primary-ink: var(--c-primary-ink);
+  --color-panel: var(--c-panel);
+  --color-panel-ink: var(--c-panel-ink);
+  --color-panel-stone: var(--c-panel-stone);
   --color-focus: var(--c-focus);
-  --color-danger: var(--c-danger);
-  --color-danger-hover: var(--c-danger-hover);
-  --color-on-danger: var(--c-danger-text);
   --color-scrim: var(--c-scrim);
 
-  --color-status-valid: var(--c-status-valid-fg);
-  --color-status-valid-bg: var(--c-status-valid-bg);
-  --color-status-risky: var(--c-status-risky-fg);
-  --color-status-risky-bg: var(--c-status-risky-bg);
-  --color-status-invalid: var(--c-status-invalid-fg);
-  --color-status-invalid-bg: var(--c-status-invalid-bg);
-  --color-status-unknown: var(--c-status-unknown-fg);
-  --color-status-unknown-bg: var(--c-status-unknown-bg);
-  --color-status-sent: var(--c-status-sent-fg);
-  --color-status-sent-bg: var(--c-status-sent-bg);
-  --color-status-bounced: var(--c-status-bounced-fg);
-  --color-status-bounced-bg: var(--c-status-bounced-bg);
-  --color-status-failed: var(--c-status-failed-fg);
-  --color-status-failed-bg: var(--c-status-failed-bg);
+  /* the names the app already uses, mapped to the new values */
+  --color-raised: var(--c-surface);
+  --color-sunken: var(--c-surface-sunk);
+  --color-hover: var(--c-hairline-soft);
+  --color-border: var(--c-hairline);
+  --color-border-strong: var(--c-control-border);
+  --color-fg: var(--c-ink);
+  --color-fg-muted: var(--c-stone);
+  --color-danger: var(--c-status-invalid-ink);
 
-  /* System font stacks only: the content security policy allows no web font. */
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --color-status-valid: var(--c-status-valid-ink);
+  --color-status-valid-bg: var(--c-status-valid-tint);
+  --color-status-valid-dot: var(--c-status-valid-dot);
+  --color-status-risky: var(--c-status-risky-ink);
+  --color-status-risky-bg: var(--c-status-risky-tint);
+  --color-status-risky-dot: var(--c-status-risky-dot);
+  --color-status-invalid: var(--c-status-invalid-ink);
+  --color-status-invalid-bg: var(--c-status-invalid-tint);
+  --color-status-invalid-dot: var(--c-status-invalid-dot);
+  --color-status-unknown: var(--c-status-unknown-ink);
+  --color-status-unknown-bg: var(--c-status-unknown-tint);
+  --color-status-unknown-dot: var(--c-status-unknown-dot);
+  --color-status-sent: var(--c-status-sent-ink);
+  --color-status-sent-bg: var(--c-status-sent-tint);
+  --color-status-sent-dot: var(--c-status-sent-dot);
+  --color-status-paused: var(--c-status-paused-ink);
+  --color-status-paused-bg: var(--c-status-paused-tint);
+  --color-status-paused-dot: var(--c-status-paused-dot);
+  /* Bounced and Failed are the invalid family; Cancelled and Expired are the unknown family (the owner's table gives them the same colours) */
+  --color-status-bounced: var(--c-status-invalid-ink);
+  --color-status-bounced-bg: var(--c-status-invalid-tint);
+  --color-status-bounced-dot: var(--c-status-invalid-dot);
+  --color-status-failed: var(--c-status-invalid-ink);
+  --color-status-failed-bg: var(--c-status-invalid-tint);
+  --color-status-failed-dot: var(--c-status-invalid-dot);
+  --color-status-cancelled: var(--c-status-unknown-ink);
+  --color-status-cancelled-bg: var(--c-status-unknown-tint);
+  --color-status-cancelled-dot: var(--c-status-unknown-dot);
 
-  /* Type scale: 14px is the base. rem, so the browser's text size setting still works. */
+  /* Self-hosted faces (src/design/fonts.css): the content security policy allows only this origin's fonts. The system stacks follow as the fallback while a face loads. */
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-serif: "Instrument Serif", ui-serif, Georgia, "Times New Roman", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Type scale: 15 px is the body. rem, so the browser's text size setting still works. */
   --text-xs: 0.75rem;
-  --text-xs--line-height: 1.25rem;
+  --text-xs--line-height: 1.125rem;
   --text-sm: 0.8125rem;
   --text-sm--line-height: 1.25rem;
-  --text-base: 0.875rem;
-  --text-base--line-height: 1.375rem;
-  --text-lg: 1rem;
-  --text-lg--line-height: 1.5rem;
-  --text-xl: 1.125rem;
-  --text-xl--line-height: 1.625rem;
-  --text-2xl: 1.375rem;
-  --text-2xl--line-height: 1.875rem;
+  --text-base: 0.9375rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.0625rem;
+  --text-lg--line-height: 1.625rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2rem;
+  --text-wordmark: 1.625rem;
+  --text-wordmark--line-height: 1;
+  --text-title: 2.5rem;
+  --text-title--line-height: 1.1;
+  --text-title-lg: 3rem;
+  --text-title-lg--line-height: 1.05;
+  --text-figure: 3rem;
+  --text-figure--line-height: 1;
+  --text-figure-sm: 2.75rem;
+  --text-figure-sm--line-height: 1;
 
-  /* One spacing unit is 4px (the Tailwind default): p-2 is 8px, gap-3 is 12px. */
+  /* One spacing unit is 4 px (the Tailwind default): p-2 is 8 px, gap-3 is 12 px. The named spaces are the design's. */
   --spacing: 0.25rem;
+  --spacing-section: 3rem;
+  --spacing-card: 1.5rem;
+  --spacing-card-lg: 1.75rem;
+  --spacing-page: 3.5rem;
+  --spacing-page-lg: 4rem;
+  --spacing-gutter: 1.5rem;
 
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
+  --container-content: 70rem;
+  --container-column: 45rem;
+  --container-rail: 14.5rem;
 
-  --shadow-sm: var(--c-shadow-sm);
-  --shadow-md: var(--c-shadow-md);
-  --shadow-lg: var(--c-shadow-lg);
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-field: 0.75rem;
+  --radius-panel: 0.875rem;
+  --radius-card: 1rem;
+  --radius-pill: 999px;
+}
+
+/* A card's edge: a hairline drawn as a shadow ring, so it takes no room and needs no border. The one place the design uses box-shadow. */
+@utility hairline-ring {
+  box-shadow: 0 0 0 1px var(--c-hairline);
 }

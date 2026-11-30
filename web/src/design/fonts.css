@@ -1,0 +1,45 @@
+/*
+ * The fonts, self-hosted: the platform's content security policy allows `font-src 'self'` and nothing else, so no font is fetched from another origin and there is no
+ * stylesheet link to a font service. Vite copies the files below into dist/assets with a content hash in the name, and the service serves them as font/woff2, immutable.
+ *
+ *   Instrument Serif  400 regular (page titles, the greeting, big figures) and 400 italic (the tagline of the sign-in screens, one word)
+ *   Inter             one variable file, weights 400 to 600 (body, labels, buttons); it has the tabular figures (font-variant-numeric: tabular-nums)
+ *   JetBrains Mono    400 (the subject line and the template grammar only)
+ *
+ * Only the Latin subset is declared, and only woff2 (no woff fallback: every browser the app supports reads woff2). font-display: swap shows the fallback stack at once and
+ * swaps when the file arrives, so no text is ever held back. The files come from the @fontsource packages (SIL Open Font License 1.1, the licence text is in each package).
+ * A file is downloaded only when text on the page uses its face, so the italic and the mono cost nothing on a screen that has none.
+ */
+
+@font-face {
+  font-family: "Instrument Serif";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Instrument Serif";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url("../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../../node_modules/@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+}

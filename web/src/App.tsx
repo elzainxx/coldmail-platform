@@ -89,7 +89,7 @@ export function App({ landing = null, boot: ask = defaultBoot }: AppProps) {
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <div className="flex min-h-screen flex-col bg-surface text-fg">
+        <div className="flex min-h-screen flex-col bg-ground text-ink-2">
           {boot === 'ready' && <Routed />}
           {boot === 'booting' && (
             <div className="flex flex-1 items-center justify-center">

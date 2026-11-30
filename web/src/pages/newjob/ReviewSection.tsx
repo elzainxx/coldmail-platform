@@ -57,7 +57,7 @@ function Done({ result }: { result: ConfirmResult }) {
     result.unrenderable > 0 ? t('newjob.done.unrenderable', { count: fmt(result.unrenderable) }) : null,
   ].filter((s): s is string => s !== null)
   return (
-    <section aria-labelledby="done-title" className="rounded-lg border border-border bg-raised p-4 shadow-sm">
+    <section aria-labelledby="done-title" className="rounded-lg border border-border bg-raised p-4">
       <h2 id="done-title" ref={heading} tabIndex={-1} className="text-lg font-semibold text-fg">
         {when === null ? t('newjob.done.title') : t('newjob.done.titleScheduled')}
       </h2>

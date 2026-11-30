@@ -9,6 +9,7 @@ import { usePolling } from '../api/poll.ts'
 import { t } from '../copy/index.ts'
 import { formatDateTime } from '../pages/admin/users/words.ts'
 import { useRemote } from '../pages/jobs/useRemote.ts'
+import { StatusDot } from '../ui/index.ts'
 
 /** How often the bar asks the platform again while the tab is visible. */
 export const BREAKGLASS_POLL_MS = 60_000
@@ -21,7 +22,8 @@ export function BreakGlassBanner() {
   return (
     <div role="status" aria-live="polite" data-testid="breakglass-banner-region">
       {on && (
-        <div data-testid="breakglass-banner" className="rounded-md border-2 border-danger bg-status-risky-bg px-4 py-2 text-sm text-status-risky">
+        <div data-testid="breakglass-banner" className="flex items-start gap-3 rounded-panel border border-status-risky-dot bg-status-risky-bg px-5 py-3 text-sm text-status-risky">
+          <StatusDot status="risky" size={10} className="mt-1.5" />
           <p>
             <strong className="font-semibold">{t('admin.banner.breakglass.title')}</strong> {t('admin.banner.breakglass.body')}
             {watch.since !== null && watch.since !== undefined && <> {t('admin.banner.breakglass.since', { time: formatDateTime(watch.since) })}</>}

@@ -47,7 +47,7 @@ export function AlertsPanel({ watch }: { watch: BreakGlassWatch | undefined }) {
 
   const refused = reasonErrorOf(runner.failure)
   return (
-    <section aria-labelledby="modules-alerts-h" className="rounded-lg border border-border bg-raised p-4 shadow-sm">
+    <section aria-labelledby="modules-alerts-h" className="rounded-lg border border-border bg-raised p-4">
       <h3 id="modules-alerts-h" className="text-lg font-semibold text-fg">
         {t('admin.modules.alerts.title')}
       </h3>

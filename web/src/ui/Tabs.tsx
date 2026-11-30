@@ -19,7 +19,10 @@ export interface TabsProps {
   className?: string
 }
 
-/** Tabs by the WAI-ARIA pattern: one tab stop for the list, the arrow keys, Home and End move between tabs (and select them), the panel is focusable. */
+/**
+ * Tabs by the WAI-ARIA pattern: one tab stop for the list, the arrow keys, Home and End move between tabs (and select them), the panel is focusable.
+ * The tab list is a segmented control: a pill group on the sunk fill, the selected tab a white pill with a hairline.
+ */
 export function Tabs({ label, tabs, value, defaultValue, onChange, className }: TabsProps) {
   const base = useId()
   const [inner, setInner] = useState(defaultValue ?? tabs[0]?.id ?? '')
@@ -47,7 +50,7 @@ export function Tabs({ label, tabs, value, defaultValue, onChange, className }: 
   const current = tabs.find((t) => t.id === selected) ?? tabs[0]
   return (
     <div className={className}>
-      <div role="tablist" aria-label={label} className="flex gap-1 border-b border-border">
+      <div role="tablist" aria-label={label} className="inline-flex max-w-full flex-wrap gap-1 rounded-pill bg-surface-sunk p-1">
         {tabs.map((tab, i) => {
           const isSelected = tab.id === current?.id
           return (
@@ -66,8 +69,8 @@ export function Tabs({ label, tabs, value, defaultValue, onChange, className }: 
               onClick={() => select(tab.id, false)}
               onKeyDown={(e) => onKeyDown(e, i)}
               className={cx(
-                '-mb-px cursor-pointer border-b-2 px-3 py-1.5 text-sm font-medium transition-colors',
-                isSelected ? 'border-accent text-fg' : 'border-transparent text-fg-muted hover:text-fg',
+                'min-h-11 cursor-pointer rounded-pill px-5 text-sm font-medium transition-colors',
+                isSelected ? 'bg-surface text-ink hairline-ring' : 'text-stone hover:text-ink',
               )}
             >
               {tab.label}
@@ -76,7 +79,7 @@ export function Tabs({ label, tabs, value, defaultValue, onChange, className }: 
         })}
       </div>
       {current && (
-        <div role="tabpanel" id={`${base}-panel-${current.id}`} aria-labelledby={`${base}-tab-${current.id}`} tabIndex={0} className="pt-3">
+        <div role="tabpanel" id={`${base}-panel-${current.id}`} aria-labelledby={`${base}-tab-${current.id}`} tabIndex={0} className="pt-4">
           {current.panel}
         </div>
       )}

@@ -1,0 +1,10 @@
+# The reskin, chunk R1: the brand gate must go red when the product name is written anywhere under web/ but the brand file and the copy catalogue.
+# The fault adds a comment that spells the name to web/src/main.tsx (the app's entry file). The gate (scripts/check-brand.sh) reads the name from the constant BRAND_NAME of web/src/brand/name.ts and searches every file git knows under web/ for it, as a case-insensitive whole word, and must name the file and the line.
+# The leg's copy is `git archive HEAD`, which has no .git, and the gate reads the files git knows: the command makes the copy a work tree first (git init; nothing is committed, the files are untracked and not ignored, which the gate reads). The control side is the real repository, where the same command is green. The gate needs bash, git, grep and sed only.
+GATE=brand-name-in-main
+TARGET=platform
+SETUP=
+STEP=check-brand (the name is written in the brand file and the copy catalogue only)
+CMD=git init -q . && bash scripts/check-brand.sh --min-files 300
+MESSAGE=the product name is written in web/src/main.tsx (outside the brand file and the copy catalogue), line 1:
+MESSAGE=check-brand: RED

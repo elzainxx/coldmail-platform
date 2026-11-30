@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { Button, IconButton, CloseIcon } from './index.ts'
+import { Button, buttonClass, IconButton, CloseIcon } from './index.ts'
 
 describe('Button', () => {
   it('is a button named by its text, and takes keyboard focus', () => {
@@ -61,17 +61,36 @@ describe('Button', () => {
     expect(screen.getByRole('button', { name: 'Nope' })).toBeDisabled()
   })
 
-  it('has four variants that look different', () => {
+  it('has five variants that look different', () => {
     const { container } = render(
       <>
         <Button variant="primary">a</Button>
         <Button variant="secondary">b</Button>
         <Button variant="ghost">c</Button>
-        <Button variant="danger">d</Button>
+        <Button variant="quiet">d</Button>
+        <Button variant="danger">e</Button>
       </>,
     )
     const classes = [...container.querySelectorAll('button')].map((b) => b.className)
-    expect(new Set(classes).size).toBe(4)
+    expect(new Set(classes).size).toBe(5)
+  })
+
+  it('is a pill, 44 px tall at least, in every variant and size (the touch target of the design)', () => {
+    for (const variant of ['primary', 'secondary', 'ghost', 'quiet', 'danger'] as const) {
+      for (const size of ['md', 'sm'] as const) {
+        const cls = buttonClass(variant, size)
+        expect(cls, `${variant} ${size}`).toContain('rounded-pill')
+        expect(cls, `${variant} ${size}`).toContain('min-h-11')
+      }
+    }
+  })
+
+  it('the primary is the graphite button with inverted text, the danger one stays in the invalid family, and no variant writes a colour of its own', () => {
+    expect(buttonClass('primary')).toContain('bg-primary')
+    expect(buttonClass('primary')).toContain('text-primary-ink')
+    expect(buttonClass('danger')).toContain('bg-status-invalid-bg')
+    expect(buttonClass('danger')).toContain('border-status-invalid-dot')
+    for (const variant of ['primary', 'secondary', 'ghost', 'quiet', 'danger'] as const) expect(buttonClass(variant)).not.toMatch(/#[0-9a-f]{3,6}|shadow|gradient/i)
   })
 })
 
@@ -99,6 +118,17 @@ describe('IconButton', () => {
   it('does not accept a missing label (checked by tsc)', () => {
     // @ts-expect-error label is required: an icon button without a name must not compile
     render(<IconButton>x</IconButton>)
+  })
+
+  it('is a round 44 px target', () => {
+    render(
+      <IconButton label="Close">
+        <CloseIcon />
+      </IconButton>,
+    )
+    const cls = screen.getByRole('button', { name: 'Close' }).className
+    expect(cls).toContain('size-11')
+    expect(cls).toContain('rounded-pill')
   })
 
   it('is operated like a button', () => {

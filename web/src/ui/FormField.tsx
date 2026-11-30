@@ -59,14 +59,14 @@ export function FormField({ label, hint, error, required = false, optional = fal
   const describedBy = [hasHint ? hintId : '', hasError ? errorId : ''].filter(Boolean).join(' ')
   return (
     <FieldContext value={{ id, describedBy: describedBy === '' ? undefined : describedBy, invalid: hasError, required }}>
-      <div className={cx('flex flex-col gap-1', className)}>
-        <label htmlFor={id} className="text-sm font-medium text-fg">
+      <div className={cx('flex flex-col gap-1.5', className)}>
+        <label htmlFor={id} className="text-sm font-medium text-ink">
           {label}
-          {optional && <span className="ml-1 font-normal text-fg-muted">({t('common.optional')})</span>}
+          {optional && <span className="ml-1 font-normal text-stone">({t('common.optional')})</span>}
         </label>
         {children}
         {hasHint && (
-          <p id={hintId} className="text-xs text-fg-muted">
+          <p id={hintId} className="text-xs text-stone">
             {hint}
           </p>
         )}

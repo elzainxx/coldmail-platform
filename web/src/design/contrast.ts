@@ -1,7 +1,6 @@
-// WCAG 2 contrast, computed from the values in tokens.css. Used by tokens.test.ts only: nothing in the app imports this
-// file, so it is not in the bundle.
-
-import { STATUS_TOKENS } from '../ui/status.ts'
+// WCAG 2 contrast, computed from the values in tokens.css and judged against the pair list scripts/check-contrast-pairs.psv. Used by tokens.test.ts only: nothing in the
+// app imports this file, so it is not in the bundle. The same list and the same file are judged, independently, by the gate scripts/check-contrast.sh (awk): two
+// implementations of the arithmetic, one list of pairs.
 
 export type TokenMap = Record<string, string>
 
@@ -34,19 +33,25 @@ export function contrastRatio(a: string, b: string): number {
 
 // ---- reading tokens.css ----
 
-/** The text between the braces that follow `header` (balanced), or null when the header is not in the css. */
+/** The css with every block comment removed: a block header named in a comment is not a block. */
+export function stripComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, '')
+}
+
+/** The text between the braces that follow `header` (balanced), or null when the header is not in the css. Comments are ignored. */
 export function blockBody(css: string, header: string): string | null {
-  const at = css.indexOf(header)
+  const clean = stripComments(css)
+  const at = clean.indexOf(header)
   if (at < 0) return null
-  const open = css.indexOf('{', at)
+  const open = clean.indexOf('{', at)
   if (open < 0) return null
   let depth = 0
-  for (let i = open; i < css.length; i++) {
-    const ch = css[i]
+  for (let i = open; i < clean.length; i++) {
+    const ch = clean[i]
     if (ch === '{') depth++
     else if (ch === '}') {
       depth--
-      if (depth === 0) return css.slice(open + 1, i)
+      if (depth === 0) return clean.slice(open + 1, i)
     }
   }
   return null
@@ -55,8 +60,7 @@ export function blockBody(css: string, header: string): string | null {
 /** The custom properties declared directly in a block body (`--name: value;`), comments removed. */
 export function declarations(body: string): TokenMap {
   const out: TokenMap = {}
-  const clean = body.replace(/\/\*[\s\S]*?\*\//g, '')
-  for (const m of clean.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;{}]+);/gi)) {
+  for (const m of stripComments(body).matchAll(/(--[a-z0-9-]+)\s*:\s*([^;{}]+);/gi)) {
     out[m[1] as string] = (m[2] as string).trim()
   }
   return out
@@ -81,40 +85,36 @@ export function readThemeBlocks(css: string): ThemeBlocks {
   return { light: declarations(light), darkMedia: declarations(darkMedia), darkAttr: declarations(darkAttr) }
 }
 
-// ---- what must hold ----
+// ---- the pair list ----
+
+/** The minimum ratio of each class of pair (the header of scripts/check-contrast-pairs.psv says what each class is for). */
+export const CLASS_MIN: Readonly<Record<string, number>> = { normal: 4.5, large: 3, ring: 3, mark: 2, edge: 1.05, 'field-edge': 1.3 }
 
 export interface Pair {
-  /** the foreground token (text, or the line or ring for a non-text pair) */
+  klass: string
+  /** the foreground token (text, a ring, a dot, a line) */
   fg: string
   /** the background it sits on */
   bg: string
-  /** 4.5 for text, 3 for a boundary or a ring that must be seen */
-  min: number
   what: string
 }
 
-const SURFACES = ['--c-surface', '--c-surface-raised', '--c-surface-sunken', '--c-surface-hover'] as const
-
-export function requiredPairs(): Pair[] {
+/** The pairs of the list: `class|fg|bg|what` per line, `#` comments and blank lines ignored. A malformed line or an unknown class throws: a list that is half read is not a list. */
+export function parsePairs(text: string): Pair[] {
   const pairs: Pair[] = []
-  for (const s of SURFACES) {
-    pairs.push({ fg: '--c-text', bg: s, min: 4.5, what: `body text on ${s}` })
-    pairs.push({ fg: '--c-text-muted', bg: s, min: 4.5, what: `muted text on ${s}` })
-    pairs.push({ fg: '--c-accent', bg: s, min: 4.5, what: `link text on ${s}` })
-    pairs.push({ fg: '--c-danger', bg: s, min: 4.5, what: `error text on ${s}` })
-    pairs.push({ fg: '--c-border-strong', bg: s, min: 3, what: `input and control boundary on ${s}` })
-    pairs.push({ fg: '--c-focus', bg: s, min: 3, what: `focus ring on ${s}` })
-  }
-  pairs.push({ fg: '--c-accent-text', bg: '--c-accent', min: 4.5, what: 'text on an accent button' })
-  pairs.push({ fg: '--c-accent-text', bg: '--c-accent-hover', min: 4.5, what: 'text on a hovered accent button' })
-  pairs.push({ fg: '--c-danger-text', bg: '--c-danger', min: 4.5, what: 'text on a danger button' })
-  pairs.push({ fg: '--c-danger-text', bg: '--c-danger-hover', min: 4.5, what: 'text on a hovered danger button' })
-  for (const s of STATUS_TOKENS) {
-    pairs.push({ fg: `--c-status-${s}-fg`, bg: `--c-status-${s}-bg`, min: 4.5, what: `the ${s} badge text` })
-    for (const surface of ['--c-surface', '--c-surface-raised']) {
-      pairs.push({ fg: `--c-status-${s}-fg`, bg: surface, min: 3, what: `the ${s} colour as a mark on ${surface}` })
-    }
-  }
+  text
+    .replace(/\r/g, '')
+    .split('\n')
+    .forEach((raw, i) => {
+      const line = raw.trim()
+      if (line === '' || line.startsWith('#')) return
+      const f = line.split('|')
+      if (f.length !== 4 || f.some((x) => x.trim() === '')) throw new Error(`pair list line ${i + 1}: want class|fg|bg|what, got "${line}"`)
+      const [klass, fg, bg, what] = f.map((x) => x.trim()) as [string, string, string, string]
+      if (CLASS_MIN[klass] === undefined) throw new Error(`pair list line ${i + 1}: unknown class "${klass}" (want one of ${Object.keys(CLASS_MIN).join(', ')})`)
+      if (!fg.startsWith('--c-') || !bg.startsWith('--c-')) throw new Error(`pair list line ${i + 1}: a token starts with --c-, got "${fg}" and "${bg}"`)
+      pairs.push({ klass, fg, bg, what })
+    })
   return pairs
 }
 
@@ -122,15 +122,20 @@ export function requiredPairs(): Pair[] {
 export function failingPairs(theme: TokenMap, pairs: Pair[]): string[] {
   const failures: string[] = []
   for (const p of pairs) {
+    const min = CLASS_MIN[p.klass]
     const fg = theme[p.fg]
     const bg = theme[p.bg]
+    if (min === undefined) {
+      failures.push(`${p.what}: unknown class ${p.klass}`)
+      continue
+    }
     if (fg === undefined || bg === undefined) {
       failures.push(`${p.what}: ${fg === undefined ? p.fg : p.bg} is not defined`)
       continue
     }
     try {
       const ratio = contrastRatio(fg, bg)
-      if (ratio < p.min) failures.push(`${p.what}: ${fg} on ${bg} is ${ratio.toFixed(2)}:1, needs ${p.min}:1`)
+      if (ratio < min) failures.push(`${p.what} (${p.klass}): ${p.fg} ${fg} on ${p.bg} ${bg} is ${ratio.toFixed(2)}:1, needs ${min}:1`)
     } catch (e) {
       failures.push(`${p.what}: ${(e as Error).message}`)
     }

@@ -10,7 +10,7 @@ export function OfflineBanner() {
   const state = useSyncExternalStore(subscribeConnectivity, getConnectivity)
   const text = state === 'offline' ? t('common.banner.offline') : state === 'unavailable' ? t('common.banner.unavailable') : ''
   return (
-    <div role="status" aria-live="polite" className={text === '' ? undefined : 'border-b border-border bg-status-risky-bg px-4 py-2 text-center text-sm text-status-risky'}>
+    <div role="status" aria-live="polite" className={text === '' ? undefined : 'border-b border-status-risky-dot bg-status-risky-bg px-6 py-3 text-center text-sm text-status-risky'}>
       {text}
     </div>
   )

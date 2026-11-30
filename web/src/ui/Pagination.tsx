@@ -46,9 +46,9 @@ export interface PaginationProps {
 
 export function Pagination({ hasPrevious, hasNext, onPrevious, onNext, page, busy = false, className }: PaginationProps) {
   return (
-    <nav aria-label={t('common.pagination.label')} className={cx('flex items-center justify-end gap-2', className)}>
+    <nav aria-label={t('common.pagination.label')} className={cx('flex flex-wrap items-center justify-end gap-2', className)}>
       {page !== undefined && (
-        <span className="mr-2 text-sm text-fg-muted" aria-live="polite">
+        <span className="mr-2 text-sm text-stone tabular-nums" aria-live="polite">
           {t('common.pagination.page', { n: page })}
         </span>
       )}

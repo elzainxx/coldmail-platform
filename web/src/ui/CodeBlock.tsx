@@ -31,7 +31,7 @@ export function CodeBlock({ children, label, copyable = false, className }: Code
         tabIndex={0}
         role="region"
         aria-label={label ?? t('common.codeBlock.label')}
-        className="max-h-96 overflow-auto rounded-md border border-border bg-sunken p-3 font-mono text-sm whitespace-pre-wrap text-fg"
+        className="max-h-96 overflow-auto rounded-field border border-hairline bg-surface-sunk p-4 font-mono text-sm whitespace-pre-wrap text-ink"
       >
         <code>{children}</code>
       </pre>
@@ -40,7 +40,7 @@ export function CodeBlock({ children, label, copyable = false, className }: Code
           <Button size="sm" onClick={copy}>
             {t('common.copy')}
           </Button>
-          <span role="status" className="text-xs text-fg-muted">
+          <span role="status" className="text-xs text-stone">
             {copied ? t('common.copied') : ''}
           </span>
         </div>

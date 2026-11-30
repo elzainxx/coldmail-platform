@@ -50,7 +50,7 @@ export function StepFrame({ index, total, title, focusOnShow, children }: StepFr
     if (focusOnShow) heading.current?.focus()
   }, [focusOnShow])
   return (
-    <section aria-labelledby={id} className="flex flex-col gap-4 rounded-lg border border-border bg-raised p-4 shadow-sm">
+    <section aria-labelledby={id} className="flex flex-col gap-4 rounded-lg border border-border bg-raised p-4">
       <h2 id={id} ref={heading} tabIndex={-1} className="text-lg font-semibold text-fg">
         {t('newjob.step.heading', { n: index, total, title })}
       </h2>

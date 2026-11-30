@@ -9,6 +9,7 @@ export interface IconButtonProps extends Omit<ComponentProps<'button'>, 'aria-la
   variant?: 'ghost' | 'secondary'
 }
 
+/** A round icon button with a 44 px target (size-11). */
 export function IconButton({ label, children, variant = 'ghost', type = 'button', className, ...rest }: IconButtonProps) {
   return (
     <button
@@ -17,8 +18,8 @@ export function IconButton({ label, children, variant = 'ghost', type = 'button'
       aria-label={label}
       title={label}
       className={cx(
-        'inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-fg transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-        variant === 'secondary' ? 'border border-border-strong bg-raised hover:bg-hover' : 'bg-transparent hover:bg-hover',
+        'inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-pill border text-ink transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+        variant === 'secondary' ? 'border-control bg-surface hover:bg-surface-sunk' : 'border-transparent bg-transparent hover:bg-hairline-soft',
         className,
       )}
     >

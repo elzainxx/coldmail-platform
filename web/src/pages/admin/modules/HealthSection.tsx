@@ -73,7 +73,7 @@ export function HealthSection() {
 
 function Panel({ id, title, children, className }: { id: string; title: string; children: ReactNode; className?: string }) {
   return (
-    <section aria-labelledby={id} className={`rounded-lg border border-border bg-raised p-4 shadow-sm ${className ?? ''}`}>
+    <section aria-labelledby={id} className={`rounded-lg border border-border bg-raised p-4 ${className ?? ''}`}>
       <h3 id={id} className="text-lg font-semibold text-fg">
         {title}
       </h3>

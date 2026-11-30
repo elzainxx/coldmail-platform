@@ -17,7 +17,7 @@ import { errorReference, errorText, t } from '../copy/index.ts'
 import { dismissImpersonationNotice, endBecauseInvalid, finishImpersonation, restoreImpersonation, useImpersonation } from '../pages/admin/monitor/impersonation.ts'
 import { asApiError } from '../pages/jobs/useRemote.ts'
 import { navigate } from '../router.tsx'
-import { Button } from '../ui/index.ts'
+import { Button, StatusDot } from '../ui/index.ts'
 
 /** How often the countdown is drawn and the platform is asked whether the window is still open. */
 export const BANNER_TICK_MS = 30_000
@@ -106,9 +106,12 @@ function ActiveBanner({ id, email, expiresAt }: { id: string; email: string; exp
       // a status region is read whole when anything in it changes, unless it says otherwise: only the line put in the polite part below is to be read
       aria-atomic="false"
       data-testid="impersonation-banner"
-      className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-status-risky bg-status-risky-bg px-4 py-2 text-base text-status-risky"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-status-risky-dot bg-status-risky-bg px-6 py-3 text-base text-status-risky"
     >
-      <p className="font-semibold">{t('admin.impersonation.banner.viewing', { email })}</p>
+      <p className="flex items-center gap-2 font-semibold">
+        <StatusDot status="risky" size={10} />
+        {t('admin.impersonation.banner.viewing', { email })}
+      </p>
       <p>{t('admin.impersonation.banner.readOnly')}</p>
       <p aria-live="off">{remainingText(minutes)}</p>
       {/* in the banner from the start and empty: what is put in it at 5 minutes and at the last minute is read out politely */}
@@ -129,7 +132,7 @@ function ActiveBanner({ id, email, expiresAt }: { id: string; email: string; exp
 
 function EndedNotice() {
   return (
-    <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-sunken px-4 py-2 text-base text-fg">
+    <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-hairline bg-surface-sunk px-6 py-3 text-base text-ink">
       <p>{t('admin.impersonation.ended.notice')}</p>
       <Button size="sm" className="ml-auto" onClick={dismissImpersonationNotice}>
         {t('admin.impersonation.ended.dismiss')}

@@ -1,15 +1,15 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { EmptyState, ProgressBar, Spinner, STATUS_TOKENS, StatusBadge, ToastProvider, jobStatusToken, resultStateToken, useToast } from './index.ts'
+import { EmptyState, ProgressBar, Spinner, STATUS_FAMILY, STATUS_TOKENS, StatusBadge, ToastProvider, jobStatusToken, resultStateToken, useToast } from './index.ts'
 
 afterEach(() => {
   vi.useRealTimers()
 })
 
 describe('StatusBadge', () => {
-  it('shows a WORD and a colour for each of the seven statuses', () => {
-    const words: Record<string, string> = { valid: 'Valid', risky: 'Risky', invalid: 'Invalid', unknown: 'Unknown', sent: 'Sent', bounced: 'Bounced', failed: 'Failed' }
-    expect(STATUS_TOKENS.length).toBe(7)
+  it('shows a WORD, a colour and a dot for each of the nine status tokens', () => {
+    const words: Record<string, string> = { valid: 'Valid', risky: 'Risky', invalid: 'Invalid', unknown: 'Unknown', sent: 'Sent', bounced: 'Bounced', failed: 'Failed', paused: 'Paused', cancelled: 'Cancelled' }
+    expect(STATUS_TOKENS.length).toBe(9)
     for (const s of STATUS_TOKENS) {
       const { unmount, container } = render(<StatusBadge status={s} />)
       const badge = screen.getByText(words[s] as string)
@@ -17,32 +17,46 @@ describe('StatusBadge', () => {
       expect(badge.className, s).toContain(`text-status-${s}`)
       expect(badge.className, s).toContain(`bg-status-${s}-bg`)
       expect(container.textContent?.trim(), s).toBe(words[s])
+      const dot = container.querySelector('[data-dot]')
+      expect(dot, `${s}: a dot beside the word`).toHaveAttribute('data-dot', s)
+      expect(dot?.className, s).toContain(`bg-status-${s}-dot`)
+      expect(dot, `${s}: the dot is decorative`).toHaveAttribute('aria-hidden', 'true')
       unmount()
     }
   })
 
-  it('paired control: the seven look different from one another (colour classes are distinct)', () => {
-    const classes = STATUS_TOKENS.map((s) => {
+  it('paired control: the six colour families look different from one another (and Bounced, Failed, Cancelled wear the family of Invalid, Invalid, Unknown)', () => {
+    const family = (s: (typeof STATUS_TOKENS)[number]) => STATUS_FAMILY[s]
+    expect(new Set(STATUS_TOKENS.map(family)).size).toBe(6)
+    expect([family('bounced'), family('failed'), family('cancelled')]).toEqual(['invalid', 'invalid', 'unknown'])
+    const classOf = (s: (typeof STATUS_TOKENS)[number]) => {
       const { container, unmount } = render(<StatusBadge status={s} />)
       const c = (container.firstElementChild as HTMLElement).className
       unmount()
       return c
-    })
-    expect(new Set(classes).size).toBe(7)
+    }
+    const one = ['valid', 'risky', 'invalid', 'unknown', 'sent', 'paused'] as const
+    expect(new Set(one.map(classOf)).size).toBe(6)
   })
 
   it('takes the word of a job or result state, but never drops the word', () => {
     render(<StatusBadge status={jobStatusToken('paused')} label="Paused" />)
-    expect(screen.getByText('Paused')).toHaveAttribute('data-status', 'risky')
+    expect(screen.getByText('Paused')).toHaveAttribute('data-status', 'paused')
   })
 
   it('colours the states the API names the same way everywhere, and an unknown one grey', () => {
-    expect(jobStatusToken('succeeded')).toBe('valid')
-    expect(jobStatusToken('running')).toBe('sent')
+    expect(jobStatusToken('running')).toBe('sent') // graphite: in progress ...
+    expect(jobStatusToken('succeeded')).toBe('sent') // ... and done
+    expect(jobStatusToken('paused')).toBe('paused') // champagne: a wait ...
+    expect(jobStatusToken('scheduled')).toBe('paused') // ... and a start that is still to come
+    expect(jobStatusToken('cancelling')).toBe('risky')
+    expect(jobStatusToken('cancelled')).toBe('cancelled')
+    expect(jobStatusToken('expired')).toBe('cancelled')
     expect(jobStatusToken('failed')).toBe('failed')
     expect(jobStatusToken('something_new')).toBe('unknown')
     expect(resultStateToken('malformed')).toBe('invalid')
     expect(resultStateToken('bounced')).toBe('bounced')
+    expect(resultStateToken('expired')).toBe('cancelled')
     expect(resultStateToken('something_new')).toBe('unknown')
   })
 })
@@ -79,6 +93,20 @@ describe('ProgressBar', () => {
     expect(bar).toHaveAttribute('aria-valuemin', '0')
     expect(bar).toHaveAttribute('aria-valuemax', '120')
     expect(screen.getByText('25%')).toBeInTheDocument()
+  })
+
+  it('is graphite for a send and champagne for a verification, and says which in its markup', () => {
+    const { container, unmount } = render(<ProgressBar label="Sending" value={1} max={4} />)
+    const fill = () => container.querySelector('[data-tone]') as HTMLElement
+    expect(fill()).toHaveAttribute('data-tone', 'graphite')
+    expect(fill().className).toContain('bg-primary')
+    expect(fill().style.width).toBe('25%')
+    unmount()
+    const again = render(<ProgressBar label="Checking" value={1} max={4} tone="accent" />)
+    const accent = again.container.querySelector('[data-tone]') as HTMLElement
+    expect(accent).toHaveAttribute('data-tone', 'accent')
+    expect(accent.className).toContain('bg-accent')
+    expect(accent.className).not.toContain('bg-primary')
   })
 
   it('keeps a value out of range and a max of zero inside the bar', () => {

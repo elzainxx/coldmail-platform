@@ -1,0 +1,13 @@
+diff --git a/web/src/design/tokens.css b/web/src/design/tokens.css
+index 1fa435f..2090db3 100644
+--- a/web/src/design/tokens.css
++++ b/web/src/design/tokens.css
+@@ -57,7 +57,7 @@
+   --c-control-border: #d6d4cf;
+   --c-ink: #1c1c1e;
+   --c-ink-2: #2a2a2a;
+-  --c-stone: #6b6b6b;
++  --c-stone: #9c9c9c;
+   --c-nav-idle: #5e5e5e;
+   --c-accent: #a88b5c;
+   --c-accent-text: #7a6235;

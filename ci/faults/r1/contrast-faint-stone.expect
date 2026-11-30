@@ -1,0 +1,11 @@
+# The reskin, chunk R1: the contrast gate must go red when a text colour of the tokens file is too faint for the grounds it is used on.
+# The fault changes the light value of the secondary text colour (--c-stone, the "stone" of the design) from the owner's #6b6b6b to #9c9c9c, which is 2.9:1 on a white card where the design needs 4.5:1. The gate (scripts/check-contrast.sh) computes every pair of scripts/check-contrast-pairs.psv from web/src/design/tokens.css in both themes and must name the pair, the theme, the two colours, the ratio and the minimum. The dark theme is untouched, so only the light judgements fail.
+# The control side is the real repository, where the same command is green (172 judgements). The gate needs bash and awk only: no Node, no database, no module.
+GATE=contrast-faint-stone
+TARGET=platform
+SETUP=
+STEP=check-contrast (the pairs of the list, light and dark, from the tokens file)
+CMD=bash scripts/check-contrast.sh --min-pairs 80
+MESSAGE=(normal, light): --c-stone #9c9c9c on --c-surface #ffffff
+MESSAGE=needs 4.5:1
+MESSAGE=check-contrast: RED

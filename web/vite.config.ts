@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { findViolations } from './scripts/check-csp.mjs'
+import { BRAND_NAME } from './src/brand/name.ts'
 
 // The platform serves this app under script-src 'self' (Docs/phase-6-spec.md, decision 1). A build whose page holds an inline script or an inline event
 // handler would not run there, so the build itself fails on one: the same function as scripts/check-csp.mjs (which CI runs on dist/ as well).
@@ -25,8 +26,17 @@ function cspGuard(): Plugin {
   }
 }
 
+// The static <title> of index.html (what the tab says before the app has started) takes the product name from the brand file at build time, so the name is written in no other
+// file (scripts/check-brand.sh). The page holds the placeholder %BRAND_NAME%.
+function brandTitle(): Plugin {
+  return {
+    name: 'brand-title',
+    transformIndexHtml: { order: 'pre', handler: (html) => html.replaceAll('%BRAND_NAME%', BRAND_NAME) },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), cspGuard()],
+  plugins: [react(), tailwindcss(), brandTitle(), cspGuard()],
   build: {
     // The polyfill for <link rel=modulepreload> is a script injected into the entry: the supported browsers need none.
     modulePreload: { polyfill: false },

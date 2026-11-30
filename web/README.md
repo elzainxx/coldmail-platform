@@ -12,14 +12,16 @@ node scripts/check-csp.mjs && node scripts/check-csp.mjs --selftest           # 
 
 | Path | What |
 |---|---|
-| `src/design/tokens.css` | THE tokens: colour (light, dark, status), type, spacing, radius, shadow. A page never writes a colour. `tokens.test.ts` computes WCAG contrast from it |
+| `src/design/tokens.css` | THE tokens: colour (light, dark, status), type, space, radius; no shadows (a card is a hairline ring). A page never writes a colour. The header of the file lists the vocabulary (`bg-ground`, `bg-surface`, `text-ink`, `text-stone`, `border-hairline`, `bg-primary`, `text-status-valid`, ...). `tokens.test.ts` and the gate `scripts/check-contrast.sh` compute WCAG contrast from it, for the pairs of `scripts/check-contrast-pairs.psv` |
+| `src/design/fonts.css` | the three self-hosted faces (Instrument Serif, Inter, JetBrains Mono), from the `@fontsource` packages, woff2 only; Vite bundles them into `dist/assets` |
+| `src/brand/` | the brand file: the product name (`name.ts`), the seal (`Seal.tsx`) and the wordmark (`Wordmark.tsx`). The name is written here and nowhere else under `web/` except the copy catalogue, which takes it from here (gate `scripts/check-brand.sh`) |
 | `src/ui/` | the components (import from `src/ui/index.ts`) |
 | `src/router.tsx`, `src/routes.ts` | the router and the route registry |
 | `src/pages/<area>/` | one folder per area; `routes.ts` in each is **the only file that registers a page** |
 | `src/copy/` | the catalogue: `common.ts`, `auth.ts`, `errors.ts` (mine) and one file per area (the area's agent) |
 | `src/api/` | `client.ts` (`api.get/post/put/del`), `endpoints.ts` (one typed function per route), `types.ts`, `errors.ts`, `poll.ts` |
 | `src/auth/` | the session (access token in memory; the refresh token is the platform's httpOnly cookie), the client of the platform's `/session/*` routes (`sessionClient.ts`: the browser never talks to the sign-in service), the guard, the second step (`mfa.ts`, `useAal`, `useIsAdmin`) |
-| `src/shell/` | the frames (top bar, navigation, skip link), theme, error boundary, offline banner |
+| `src/shell/` | the frames (the left rail with the brand, the navigation and the account; the sign-in frame), the skip link, the theme (`theme.ts`, the toggle of the rail and `ThemeSwitch`, the Light / Dark / System control for the settings, kept per browser), the error boundary and the banners |
 | `src/test/helpers.tsx` | `renderApp(path)`, `signInForTest()`, `mockApi({...})`, `resetForTest()`: for your page tests |
 
 ## Building a screen (areas: dashboard, jobs, newjob, accounts, suppressions, settings)
@@ -43,8 +45,8 @@ You touch **only** `src/pages/<your area>/` and `src/copy/<your area>.ts` (and y
    reference); never `err.message`, never `err.code`. A template mistake is `templateProblem(err)`. Poll with `usePolling(fn, ms, { enabled })` (stops with the tab and the page).
    A confirm needs `newIdempotencyKey()` made **once per intent** and sent again on a retry. The CSV upload takes the `File` itself: `jobsApi.createCsv(file, { module, email_column })`.
    A download is `saveBlob(await jobsApi.resultsCsv(id), 'job.csv')`.
-6. **Compose from `src/ui/`** and the tokens (`bg-surface`, `bg-raised`, `text-fg`, `text-fg-muted`, `border-border`, `bg-accent`, `text-status-valid` ...). The default Tailwind palette
-   is removed on purpose. Wrap every input in `FormField`; every icon button has a required `label`; a row action opens a `ConfirmDialog` when it cannot be undone.
+6. **Compose from `src/ui/`** and the tokens (`bg-surface` for a card, `bg-ground` for the page, `text-ink`, `text-stone`, `border-hairline`, `bg-accent`, `text-status-valid` ...; the older `bg-raised`, `text-fg`, `text-fg-muted`, `border-border` still work). The default Tailwind palette
+   and the default shadows are removed on purpose. Wrap every input in `FormField`; every icon button has a required `label`; a row action opens a `ConfirmDialog` when it cannot be undone.
 7. **Test it** with `renderApp('/jobs')` after `await signInForTest()` and `mockApi({ 'GET /v1/jobs': { jobs: [], next_cursor: null } })`. Find elements by role and
    accessible name (the words come from the catalogue: `t('jobs.title')`). `data-testid` only for the ones the spec lists (`job-row-<id>`, `job-status-<id>`,
    `balance-<module>`, `sample-<n>`, `preview-frame`, `results-row-<ordinal>`, `account-row-<id>`, `suppression-row-<n>`). Every test has a paired control.

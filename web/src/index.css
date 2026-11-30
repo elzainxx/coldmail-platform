@@ -1,17 +1,18 @@
 /*
  * Tailwind v4, CSS-first. Class scanning is limited to this directory plus index.html,
  * and test files are excluded, so a utility only reaches the built CSS if app code uses it.
- * Every colour, size, radius and shadow comes from design/tokens.css (the one tokens file).
+ * Every colour, size, radius and space comes from design/tokens.css (the one tokens file); the self-hosted faces are design/fonts.css.
  */
 @import "tailwindcss" source("./");
 @import "./design/tokens.css";
+@import "./design/fonts.css";
 @source "../index.html";
 @source not "./**/*.test.{ts,tsx}";
 
 @layer base {
   html {
-    background-color: var(--c-surface);
-    color: var(--c-text);
+    background-color: var(--c-ground);
+    color: var(--c-ink-2);
     font-family: var(--font-sans);
     font-size: 100%;
     -webkit-text-size-adjust: 100%;
@@ -21,8 +22,9 @@
     margin: 0;
     font-size: var(--text-base);
     line-height: var(--text-base--line-height);
-    background-color: var(--c-surface);
-    color: var(--c-text);
+    background-color: var(--c-ground);
+    color: var(--c-ink-2);
+    -webkit-font-smoothing: antialiased;
   }
 
   /* A link inside running text must be told apart by more than colour (axe rule link-in-text-block): underlined by default; a component that wants a bare link (a nav item, a button-like link) says no-underline itself. */
@@ -43,18 +45,19 @@
     outline: none;
   }
 
+  /* A link is champagne TEXT (accent-text, 4.5:1), never the accent fill. */
   a {
-    color: var(--c-accent);
+    color: var(--c-accent-text);
     text-underline-offset: 2px;
   }
 
   a:hover {
-    color: var(--c-accent-hover);
+    color: var(--c-ink);
   }
 
   ::selection {
     background-color: var(--c-accent);
-    color: var(--c-accent-text);
+    color: var(--c-on-accent);
   }
 
   @media (prefers-reduced-motion: reduce) {

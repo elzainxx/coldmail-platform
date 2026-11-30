@@ -14,7 +14,7 @@ export function Spinner({ size = 20, label, className }: SpinnerProps) {
   return (
     <span role={text === '' ? undefined : 'status'} className={cx('inline-flex items-center', className)}>
       <svg
-        className="animate-spin text-fg-muted"
+        className="animate-spin text-stone"
         width={size}
         height={size}
         viewBox="0 0 24 24"

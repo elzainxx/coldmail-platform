@@ -19,14 +19,14 @@ export function Checkbox({ label, description, className, id, 'aria-describedby'
     'aria-invalid': invalid,
   })
   return (
-    <div className={cx('flex items-start gap-2', className)}>
-      <input {...rest} {...a11y} type="checkbox" className="mt-0.5 size-4 shrink-0 cursor-pointer accent-accent disabled:cursor-not-allowed" />
+    <div className={cx('flex min-h-11 items-start gap-3 py-2.5', className)}>
+      <input {...rest} {...a11y} type="checkbox" className="mt-0.5 size-5 shrink-0 cursor-pointer accent-accent disabled:cursor-not-allowed" />
       <div className="flex flex-col">
-        <label htmlFor={a11y.id} className="cursor-pointer text-base text-fg">
+        <label htmlFor={a11y.id} className="cursor-pointer text-base text-ink">
           {label}
         </label>
         {hasDescription && (
-          <span id={descId} className="text-xs text-fg-muted">
+          <span id={descId} className="text-xs text-stone">
             {description}
           </span>
         )}

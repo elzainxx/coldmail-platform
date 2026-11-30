@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { lazy, useEffect, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BRAND_NAME } from './brand/name.ts'
 import { Link, Router, matchPath, matchRoute, navigate, pathFor, useIsActive, useRoute, useSearchParams, type LayoutProps, type RouteDef } from './router.tsx'
 
 beforeEach(() => {
@@ -134,10 +135,10 @@ describe('Router', () => {
 
   it('sets the document title from the route\'s copy key, and says so for a page that is not there', () => {
     const { unmount } = renderAt('/jobs')
-    expect(document.title).toBe('Jobs - Coldmail')
+    expect(document.title).toBe(`Jobs - ${BRAND_NAME}`)
     unmount()
     renderAt('/nowhere')
-    expect(document.title).toBe('Page not found - Coldmail')
+    expect(document.title).toBe(`Page not found - ${BRAND_NAME}`)
   })
 
   it('follows a Link without a reload, then the back button', () => {

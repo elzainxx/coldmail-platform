@@ -108,14 +108,14 @@ export function Dialog({ open, onClose, title, description, children, footer, ro
         aria-describedby={description === undefined ? undefined : descId}
         tabIndex={-1}
         className={cx(
-          'flex max-h-full w-full flex-col rounded-lg border border-border bg-raised shadow-lg',
+          'flex max-h-full w-full flex-col rounded-card bg-surface hairline-ring',
           size === 'sm' && 'max-w-sm',
           size === 'md' && 'max-w-lg',
           size === 'lg' && 'max-w-3xl',
         )}
       >
-        <div ref={headerRef} className="flex items-start justify-between gap-3 px-4 pt-4">
-          <h2 id={titleId} className="text-lg font-semibold text-fg">
+        <div ref={headerRef} className="flex items-start justify-between gap-3 px-card pt-card">
+          <h2 id={titleId} className="text-xl font-semibold text-ink">
             {title}
           </h2>
           {dismissible && (
@@ -125,12 +125,12 @@ export function Dialog({ open, onClose, title, description, children, footer, ro
           )}
         </div>
         {description !== undefined && (
-          <div id={descId} className="px-4 pt-2 text-base text-fg-muted">
+          <div id={descId} className="px-card pt-2 text-base text-stone">
             {description}
           </div>
         )}
-        {children !== undefined && <div className="overflow-auto px-4 py-3">{children}</div>}
-        {footer !== undefined && <div className="flex justify-end gap-2 border-t border-border px-4 py-3">{footer}</div>}
+        {children !== undefined && <div className="overflow-auto px-card py-4">{children}</div>}
+        {footer !== undefined && <div className="flex flex-wrap justify-end gap-3 border-t border-hairline-soft px-card py-4">{footer}</div>}
       </div>
     </div>,
     document.body,

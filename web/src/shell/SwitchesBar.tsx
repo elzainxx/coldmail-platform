@@ -14,7 +14,7 @@ import { formatDateTime } from '../pages/admin/users/words.ts'
 import { moduleShort } from '../pages/admin/modules/words.ts'
 import { useRemote } from '../pages/jobs/useRemote.ts'
 import { Link } from '../router.tsx'
-import { cx } from '../ui/index.ts'
+import { cx, StatusDot } from '../ui/index.ts'
 
 export function SwitchesBar() {
   const remote = useRemote((signal) => adminSwitchesApi.get({ signal }), [])
@@ -61,16 +61,19 @@ export function SwitchesBar() {
           data-testid="switches-bar"
           data-tone={tone}
           className={cx(
-            'flex flex-wrap items-center justify-between gap-2 rounded-md px-4 py-2 text-sm',
-            tone === 'engaged' ? 'border-2 border-danger bg-status-invalid-bg text-status-invalid' : 'border border-border bg-status-risky-bg text-status-risky',
+            'flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-panel border px-5 py-3 text-sm',
+            tone === 'engaged' ? 'border-status-invalid-dot bg-status-invalid-bg text-status-invalid' : 'border-status-risky-dot bg-status-risky-bg text-status-risky',
           )}
         >
-          <p>
-            <strong className="font-semibold">{title}</strong> {body}
-            {by !== null && tone === 'engaged' && <> {t('admin.switches.bar.by', { name: by })}</>}
-            {since !== null && tone === 'engaged' && <> {t('admin.switches.bar.since', { time: formatDateTime(since) })}</>}
+          <p className="flex items-start gap-3">
+            <StatusDot status={tone === 'engaged' ? 'invalid' : 'risky'} size={10} className="mt-1.5" />
+            <span>
+              <strong className="font-semibold">{title}</strong> {body}
+              {by !== null && tone === 'engaged' && <> {t('admin.switches.bar.by', { name: by })}</>}
+              {since !== null && tone === 'engaged' && <> {t('admin.switches.bar.since', { time: formatDateTime(since) })}</>}
+            </span>
           </p>
-          <Link to="/admin/switches" className="font-medium underline">
+          <Link to="/admin/switches" className="font-medium text-current underline">
             {t('admin.switches.bar.open')}
           </Link>
         </div>

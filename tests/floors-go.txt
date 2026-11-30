@@ -42,7 +42,7 @@ go|github.com/coldmail-platform/platform/internal/usersettings|9
 go|github.com/coldmail-platform/platform/internal/watch|25
 go|github.com/coldmail-platform/platform/tests/harness/fx|14
 go|github.com/coldmail-platform/platform/tests/harness/sink|21
-go|github.com/coldmail-platform/platform/internal/webapp|10
+go|github.com/coldmail-platform/platform/internal/webapp|11
 go|github.com/coldmail-platform/platform/internal/actor|2
 go|github.com/coldmail-platform/platform/internal/actor/guardcheck|6
 go|github.com/coldmail-platform/platform/internal/admin|61

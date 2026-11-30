@@ -1,0 +1,110 @@
+# The pairs scripts/check-contrast.sh and web/src/design/tokens.test.ts judge, from web/src/design/tokens.css, in the light theme AND the dark theme.
+# One pair per line:  class | foreground token | background token | what it is.  Blank lines and lines that start with # are ignored.
+# A pair is declared, never inferred: a text colour on a background that is not listed here is not judged (the gate says so on every run).
+# The classes (the minimum is the WCAG 2 contrast ratio):
+#   normal       4.5   text below 24 px (and below 19 px bold): body, labels, captions, buttons, badges, links
+#   large        3.0   text of 24 px and up: the serif page titles, the greeting and the big figures
+#   ring         3.0   the focus ring against every ground it can sit on (WCAG 1.4.11). Not claimed on the graphite panel: no control sits on it in the light theme
+#   mark         2.0   a status dot, a progress fill or a verdict segment. It never stands alone (a status is always a word AND a colour, a bar has its counts), so this is a floor
+#                      against disappearing, not the 3:1 of WCAG 1.4.11 (the owner's Unknown dot is 2.35:1 on white by the owner's own value)
+#   edge         1.05  the 1 px hairline of a card and the soft divider of a row: decorative edges at the owner's values; the floor stops them being made identical to the ground
+#   field-edge   1.3   the border of a field and of a secondary button at the owner's value (1.4 to 1.6:1). WCAG 1.4.11 asks 3:1 for the edge that identifies a field; the owner's
+#                      colour does not give it, axe does not test it, and the field also has a label above it and a 3:1 focus ring. A recorded decision, not a pass: see the report
+
+# ---- normal: text on every background it is used on
+normal|--c-ink|--c-ground|headings and strong text on the page ground
+normal|--c-ink|--c-surface|headings and strong text on a card or a field
+normal|--c-ink|--c-surface-sunk|headings and strong text on a chip, a segmented control, a table header
+normal|--c-ink|--c-hairline-soft|headings and strong text on a hover fill
+normal|--c-ink-2|--c-ground|body text on the page ground
+normal|--c-ink-2|--c-surface|body text on a card or a field
+normal|--c-ink-2|--c-surface-sunk|body text on a chip, a segmented control, a table header
+normal|--c-ink-2|--c-hairline-soft|body text on a hover fill
+normal|--c-stone|--c-ground|secondary text on the page ground
+normal|--c-stone|--c-surface|secondary text on a card or a field
+normal|--c-stone|--c-surface-sunk|secondary text on a chip, a segmented control, a table header
+normal|--c-stone|--c-hairline-soft|secondary text on a hover fill
+normal|--c-nav-idle|--c-ground|an idle navigation item on the page ground
+normal|--c-nav-idle|--c-surface|an idle navigation item on a card or a field
+normal|--c-nav-idle|--c-surface-sunk|an idle navigation item on a chip, a segmented control, a table header
+normal|--c-nav-idle|--c-hairline-soft|an idle navigation item on a hover fill
+normal|--c-accent-text|--c-ground|champagne as text (links, the active step) on the page ground
+normal|--c-accent-text|--c-surface|champagne as text (links, the active step) on a card or a field
+normal|--c-accent-text|--c-surface-sunk|champagne as text (links, the active step) on a chip, a segmented control, a table header
+normal|--c-accent-text|--c-hairline-soft|champagne as text (links, the active step) on a hover fill
+normal|--c-status-invalid-ink|--c-ground|error text on the page ground
+normal|--c-status-invalid-ink|--c-surface|error text on a card or a field
+normal|--c-status-invalid-ink|--c-surface-sunk|error text on a chip, a segmented control, a table header
+normal|--c-status-invalid-ink|--c-hairline-soft|error text on a hover fill
+normal|--c-chip-ink|--c-chip-bg|the text of a merge-field chip
+normal|--c-primary-ink|--c-primary-bg|the text of a primary button
+normal|--c-primary-ink|--c-ink-2|the text of a primary button while it is hovered
+normal|--c-on-accent|--c-accent|text on an accent fill
+normal|--c-panel-ink|--c-panel|text on the graphite brand panel
+normal|--c-panel-stone|--c-panel|secondary text on the graphite brand panel
+normal|--c-accent-light|--c-panel|the italic word of the tagline on the graphite brand panel
+
+# ---- normal: a status, as the word of a badge (ink on its tint) and as text on the grounds (a notice, an error line)
+normal|--c-status-valid-ink|--c-status-valid-tint|the valid badge text
+normal|--c-status-valid-ink|--c-ground|the valid ink as text on the page ground
+normal|--c-status-valid-ink|--c-surface|the valid ink as text on a card
+normal|--c-status-valid-ink|--c-surface-sunk|the valid ink as text on a sunk fill
+normal|--c-status-risky-ink|--c-status-risky-tint|the risky badge text
+normal|--c-status-risky-ink|--c-ground|the risky ink as text on the page ground
+normal|--c-status-risky-ink|--c-surface|the risky ink as text on a card
+normal|--c-status-risky-ink|--c-surface-sunk|the risky ink as text on a sunk fill
+normal|--c-status-invalid-ink|--c-status-invalid-tint|the invalid badge text
+normal|--c-status-invalid-ink|--c-ground|the invalid ink as text on the page ground
+normal|--c-status-invalid-ink|--c-surface|the invalid ink as text on a card
+normal|--c-status-invalid-ink|--c-surface-sunk|the invalid ink as text on a sunk fill
+normal|--c-status-unknown-ink|--c-status-unknown-tint|the unknown badge text
+normal|--c-status-unknown-ink|--c-ground|the unknown ink as text on the page ground
+normal|--c-status-unknown-ink|--c-surface|the unknown ink as text on a card
+normal|--c-status-unknown-ink|--c-surface-sunk|the unknown ink as text on a sunk fill
+normal|--c-status-sent-ink|--c-status-sent-tint|the sent badge text
+normal|--c-status-sent-ink|--c-ground|the sent ink as text on the page ground
+normal|--c-status-sent-ink|--c-surface|the sent ink as text on a card
+normal|--c-status-sent-ink|--c-surface-sunk|the sent ink as text on a sunk fill
+normal|--c-status-paused-ink|--c-status-paused-tint|the paused badge text
+normal|--c-status-paused-ink|--c-ground|the paused ink as text on the page ground
+normal|--c-status-paused-ink|--c-surface|the paused ink as text on a card
+normal|--c-status-paused-ink|--c-surface-sunk|the paused ink as text on a sunk fill
+
+# ---- large: the serif titles and the big figures (24 px and up)
+large|--c-ink|--c-ground|a serif title or figure on the page ground
+large|--c-ink|--c-surface|a serif title or figure on a card or a field
+large|--c-ink|--c-surface-sunk|a serif title or figure on a chip, a segmented control, a table header
+
+# ---- ring: the focus ring
+ring|--c-focus|--c-ground|the focus ring on the page ground
+ring|--c-focus|--c-surface|the focus ring on a card or a field
+ring|--c-focus|--c-surface-sunk|the focus ring on a chip, a segmented control, a table header
+ring|--c-focus|--c-hairline-soft|the focus ring on a hover fill
+
+# ---- mark: a dot, a fill, a verdict segment (always beside a word or a count)
+mark|--c-status-valid-dot|--c-surface|the valid dot on a card
+mark|--c-status-valid-dot|--c-status-valid-tint|the valid dot in its badge
+mark|--c-status-risky-dot|--c-surface|the risky dot on a card
+mark|--c-status-risky-dot|--c-status-risky-tint|the risky dot in its badge
+mark|--c-status-invalid-dot|--c-surface|the invalid dot on a card
+mark|--c-status-invalid-dot|--c-status-invalid-tint|the invalid dot in its badge
+mark|--c-status-unknown-dot|--c-surface|the unknown dot on a card
+mark|--c-status-unknown-dot|--c-status-unknown-tint|the unknown dot in its badge
+mark|--c-status-sent-dot|--c-surface|the sent dot on a card
+mark|--c-status-sent-dot|--c-status-sent-tint|the sent dot in its badge
+mark|--c-status-paused-dot|--c-surface|the paused dot on a card
+mark|--c-status-paused-dot|--c-status-paused-tint|the paused dot in its badge
+mark|--c-accent|--c-ground|the accent progress fill and seal on the page ground
+mark|--c-primary-bg|--c-ground|the graphite progress fill on the page ground
+mark|--c-accent|--c-surface|the accent progress fill and seal on a card or a field
+mark|--c-primary-bg|--c-surface|the graphite progress fill on a card or a field
+mark|--c-accent|--c-surface-sunk|the accent progress fill and seal on a chip, a segmented control, a table header
+mark|--c-primary-bg|--c-surface-sunk|the graphite progress fill on a chip, a segmented control, a table header
+
+# ---- edge and field-edge: the owner's decorative lines, see the header
+edge|--c-hairline|--c-ground|a card edge on the page ground
+edge|--c-hairline|--c-surface|a divider on a card
+edge|--c-hairline-soft|--c-ground|a soft divider on the page ground
+edge|--c-hairline-soft|--c-surface|a row divider on a card
+field-edge|--c-control-border|--c-ground|the border of a field on the page ground
+field-edge|--c-control-border|--c-surface|the border of a field or a secondary button on a card
