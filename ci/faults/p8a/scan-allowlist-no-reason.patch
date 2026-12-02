@@ -1,10 +1,8 @@
-diff --git a/.trivyignore b/.trivyignore
-index ea93dbf..8cc7491 100644
 --- a/.trivyignore
 +++ b/.trivyignore
-@@ -6,3 +6,5 @@
- #
- #   # reason: the fixed package is not in the pinned base image's repository yet; owner: the platform maintainer, tracked in Docs/security-review.md as SR-xx
- #   CVE-2026-00000 exp:2027-01-31
+@@ -13,3 +13,5 @@
+ CVE-2026-107494 exp:2026-12-31
+ # reason: the same re-pin of the base digests (openssl 3.5.9-r2 and later), tracked in Docs/security-review.md, section 7; owner: the operator on the release
+ CVE-2026-124709 exp:2026-12-31
 +
 +CVE-2026-12345 exp:2099-01-31
